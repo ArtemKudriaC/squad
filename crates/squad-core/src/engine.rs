@@ -10,10 +10,14 @@ pub trait Store {
     fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()>;
     fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>>;
     fn is_dir(&self, path: &str) -> bool;
+    fn list(&self, dir: &str) -> io::Result<Vec<String>>;
 }
 
 pub trait Clock {
     fn now(&self) -> f64;
+    fn sleep(&self, secs: f64) {
+        std::thread::sleep(std::time::Duration::from_secs_f64(secs.max(0.0)));
+    }
 }
 
 pub const LEASE_SEC: f64 = 300.0;

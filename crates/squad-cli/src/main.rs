@@ -1,4 +1,8 @@
-use squad_adapters::{lease_hook_output, FileStore, SystemClock, STATE_DIR};
+use squad_adapters::{
+    lease_hook_output, AdapterForge, CommandLaunch, FileStore, SystemClock, SystemLoad,
+    FORGE_TIMEOUT, STATE_DIR,
+};
+use squad_core::queue::{Host, TICK_SEC};
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
 use std::io::{self, IsTerminal, Read};
@@ -9,8 +13,9 @@ fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
+        Some("tick") => tick(&a),
         _ => {
-            eprintln!("usage: squad lease <project> <key>");
+            eprintln!("usage: squad lease <project> <key> | squad tick <project> [--loop]");
             ExitCode::from(2)
         }
     }
@@ -69,4 +74,80 @@ fn state_root() -> Option<PathBuf> {
             .find(|d| d.join(STATE_DIR).is_dir())
             .map(PathBuf::from)
     })
+}
+
+fn tick(a: &[String]) -> ExitCode {
+    let looping = a.get(2).map(String::as_str) == Some("--loop");
+    if a.len() < 2 || !slug(&a[1], 61) || a.len() > 3 || a.len() == 3 && !looping {
+        eprintln!("usage: squad tick <project> [--loop]");
+        return ExitCode::from(2);
+    }
+    let every = match number("SQUAD_TICK_SEC") {
+        Ok(None) => TICK_SEC,
+        Ok(Some(n)) if (60.0..=120.0).contains(&n) => n,
+        Ok(Some(n)) => {
+            eprintln!("squad: SQUAD_TICK_SEC is {n}; it is 60 to 120 seconds");
+            return ExitCode::from(1);
+        }
+        Err(code) => return code,
+    };
+    let load_max = match number("SQUAD_LOAD_MAX") {
+        Ok(Some(n)) if !n.is_finite() || n < 0.0 => {
+            eprintln!("squad: SQUAD_LOAD_MAX is {n}; it is a number from 0 up");
+            return ExitCode::from(1);
+        }
+        Ok(n) => n,
+        Err(code) => return code,
+    };
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    let state = root.join(STATE_DIR);
+    let engine = Engine {
+        store: FileStore::new(&state),
+        clock: SystemClock,
+    };
+    let launch = CommandLaunch {
+        state,
+        command: env::var("SQUAD_WORKER_COMMAND").ok(),
+    };
+    let forge = AdapterForge {
+        root,
+        command: env::var("SQUAD_FORGE_COMMAND").ok(),
+        timeout: FORGE_TIMEOUT,
+    };
+    let host = Host {
+        load: &SystemLoad,
+        forge: &forge,
+        launch: &launch,
+        load_max,
+    };
+    let p = &a[1];
+    let mut failed = false;
+    let rounds = if looping { None } else { Some(1) };
+    engine.tick_loop(p, &host, every, rounds, &mut |r| match r {
+        Ok(steps) => steps.iter().for_each(|s| println!("{s}")),
+        Err(e) => {
+            eprintln!("squad: {p}: tick: {e}");
+            failed = true;
+        }
+    });
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn number(name: &str) -> Result<Option<f64>, ExitCode> {
+    match env::var(name) {
+        Err(_) => Ok(None),
+        Ok(s) => s.trim().parse().map(Some).map_err(|_| {
+            eprintln!("squad: {name} is {s:?}, not a number");
+            ExitCode::from(1)
+        }),
+    }
 }
