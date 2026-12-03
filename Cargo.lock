@@ -3,5 +3,20 @@
 version = 4
 
 [[package]]
+name = "squad-adapters"
+version = "0.1.0"
+dependencies = [
+ "squad-core",
+]
+
+[[package]]
+name = "squad-cli"
+version = "0.1.0"
+dependencies = [
+ "squad-adapters",
+ "squad-core",
+]
+
+[[package]]
 name = "squad-core"
 version = "0.1.0"

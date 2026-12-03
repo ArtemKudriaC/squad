@@ -1,0 +1,29 @@
+{
+ "key": "k",
+ "status": "failed",
+ "failures": 3,
+ "card": "/x/cards/k.md",
+ "prior_status": null,
+ "list": [],
+ "map": {},
+ "nested": {
+  "a": [
+   1,
+   2.5,
+   -3,
+   1e+20,
+   true,
+   false,
+   null,
+   {
+    "b": "ü"
+   }
+  ]
+ },
+ "title": "Ünïcode \"q\" \\ \t tab \u0001 ctl é 😀 </script>",
+ "big": 12345678901234567890,
+ "neg": -0.0,
+ "small": 1e-07,
+ "ts": "2026-12-03T18:52:00Z",
+ "reason": "lease lost"
+}

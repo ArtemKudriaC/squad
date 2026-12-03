@@ -1,0 +1,104 @@
+{
+ "now": 1764787967.75,
+ "cases": [
+  {
+   "name": "pre-plain",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\", \"tool_input\": {\"command\": \"ls\"}}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "pre-timeout",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\", \"tool_input\": {\"timeout\": 120000}}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:59:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "pre-timeout-frac",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\", \"tool_input\": {\"timeout\": 1500}}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:49Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "pre-timeout-cap",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\", \"tool_input\": {\"timeout\": 9000000}}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T19:07:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "pre-timeout-bool",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\", \"tool_input\": {\"timeout\": true}}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "pre-news-kept",
+   "key": "k1",
+   "payload": "{\"hook_event_name\": \"PreToolUse\"}",
+   "news": "kept",
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": "kept"
+  },
+  {
+   "name": "post-no-news",
+   "key": "k2",
+   "payload": "{\"hook_event_name\": \"PostToolUse\"}",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "post-news",
+   "key": "k3",
+   "payload": "{\"hook_event_name\": \"PostToolUse\", \"tool_name\": \"Bash\"}",
+   "news": "Owner: use \"quotes\" and ü 😀\r\nline two\rline three\n\ttab \u0001\n",
+   "stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUse\", \"additionalContext\": \"squad: words were added to your card .claude/squad/p1/cards/k3.md since your last step, and your contract is not frozen yet: re-read the card and follow them.\\nOwner: use \\\"quotes\\\" and ü 😀\\nline two\\nline three\\n\\ttab \\u0001\\n\"}}\n",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "bad-payload",
+   "key": "k4",
+   "payload": "not json",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "list-payload",
+   "key": "k4",
+   "payload": "[1]",
+   "news": null,
+   "stdout": "",
+   "lease": "{\n \"until\": \"2025-12-03T18:57:47Z\",\n \"at\": \"2025-12-03T18:52:47Z\"\n}",
+   "news_left": null
+  },
+  {
+   "name": "bad-key",
+   "key": "K_5",
+   "payload": "{\"hook_event_name\": \"PostToolUse\"}",
+   "news": null,
+   "stdout": "",
+   "lease": null,
+   "news_left": null
+  }
+ ]
+}

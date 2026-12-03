@@ -1,3 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/squad-core"]
+members = ["crates/squad-core", "crates/squad-adapters", "crates/squad-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+# File::lock (flock on Unix) is stable from 1.89.
+rust-version = "1.89"
+publish = false
