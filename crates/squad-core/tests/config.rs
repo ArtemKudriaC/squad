@@ -15,7 +15,8 @@ fn a_full_squad_resource() {
         Config {
             workers_max: 5,
             cards_dir: "my cards".into(),
-            repos: vec!["ai-core".into(), "squad".into()]
+            repos: vec!["ai-core".into(), "squad".into()],
+            ..Config::default()
         }
     );
 }
@@ -37,7 +38,9 @@ fn defaults_are_todays_python_values() {
         Config {
             workers_max: 3,
             cards_dir: "cards".into(),
-            repos: vec![]
+            repos: vec![],
+            worker_command: vec![],
+            worker_resume: vec!["--resume".into(), "{session}".into()],
         }
     );
 }
@@ -145,4 +148,33 @@ fn a_bare_repos_key_is_an_empty_list_and_an_apostrophe_keeps_comments_out() {
     let quoted =
         parse("apiVersion: squad/v1\nkind: Squad\nspec:\n  cardsDir: 'a # b' # c\n").unwrap();
     assert_eq!(quoted.cards_dir, "a # b");
+}
+
+#[test]
+fn the_worker_command_and_its_resume_args() {
+    let head = "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n";
+    let cfg = parse(&format!(
+        "{head}    command: [bin/drain, --root, \"{{root}}\", --card, \"{{card}}\", --name, \"{{key}}\"]\n    resume: [--again, \"{{session}}\"]\n"
+    ))
+    .unwrap();
+    assert_eq!(
+        cfg.worker_command,
+        [
+            "bin/drain",
+            "--root",
+            "{root}",
+            "--card",
+            "{card}",
+            "--name",
+            "{key}"
+        ]
+    );
+    assert_eq!(cfg.worker_resume, ["--again", "{session}"]);
+    let block = parse(&format!("{head}    command:\n    - w\n    - x\n")).unwrap();
+    assert_eq!(block.worker_command, ["w", "x"]);
+    assert_eq!(block.worker_resume, ["--resume", "{session}"]);
+    assert_eq!(
+        err(&format!("{head}    shell: sh\n")),
+        "squad.yaml:5: unknown key spec.worker.shell"
+    );
 }

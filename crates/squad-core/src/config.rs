@@ -5,6 +5,8 @@ pub struct Config {
     pub workers_max: u32,
     pub cards_dir: String,
     pub repos: Vec<String>,
+    pub worker_command: Vec<String>,
+    pub worker_resume: Vec<String>,
 }
 
 impl Default for Config {
@@ -13,6 +15,8 @@ impl Default for Config {
             workers_max: 3,
             cards_dir: "cards".into(),
             repos: Vec::new(),
+            worker_command: Vec::new(),
+            worker_resume: vec!["--resume".into(), "{session}".into()],
         }
     }
 }
@@ -238,6 +242,20 @@ fn spec(v: Node, no: usize, cfg: &mut Config) -> Result<(), ConfigError> {
                             return fail(no, why);
                         }
                     };
+                }
+            }
+            "worker" => {
+                for (no, k, v) in fields(v, no, "spec.worker")? {
+                    let argv = match v {
+                        Node::List(items) => items,
+                        Node::Scalar(s) => s.split_whitespace().map(String::from).collect(),
+                        Node::Map(_) => return fail(no, format!("spec.worker.{k} must be a list")),
+                    };
+                    match k.as_str() {
+                        "command" => cfg.worker_command = argv,
+                        "resume" => cfg.worker_resume = argv,
+                        _ => return fail(no, format!("unknown key spec.worker.{k}")),
+                    }
                 }
             }
             "cardsDir" => {

@@ -1,7 +1,7 @@
 use crate::card::Card;
 use crate::fence::{self, FenceError, Want};
-use crate::json::{dumps, parse, Value};
-use crate::{iso, slug, Clock, Engine, Store};
+use crate::json::{dumps, parse, py_float, Value};
+use crate::{epoch, iso, slug, Clock, Engine, Store, LEASE_SEC};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fmt;
@@ -16,10 +16,25 @@ pub trait Load {
 pub trait Forge {
     fn mr_state(&self, repo: &str, url: &str) -> Option<String>;
     fn shipped_mr(&self, task_id: &str) -> Option<String>;
+    fn run_file(&self, _task_id: &str, _file: &str) -> Value {
+        Value::Obj(Vec::new())
+    }
 }
 
 pub trait Launch {
-    fn start(&self, p: &str, key: &str) -> Result<(), String>;
+    fn card(&self, p: &str, key: &str) -> String;
+    fn start(
+        &self,
+        p: &str,
+        key: &str,
+        argv: &[String],
+        env: &[(String, String)],
+    ) -> Result<u32, String>;
+    fn alive(&self, pid: i64) -> bool;
+    fn working(&self, _w: &Value, _since: f64) -> bool {
+        false
+    }
+    fn kill(&self, pid: i64);
 }
 
 pub struct Host<'a> {
@@ -34,6 +49,13 @@ pub const DIGEST_WAIT_SEC: f64 = 2.0 * 3600.0;
 pub const TICK_SEC: f64 = 60.0;
 const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
 const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
+pub const RESTART_MAX: i64 = 3;
+// ponytail: fixed; Python reads SQUAD_HEARTBEAT_MAX_SEC, and a heartbeat renews by LEASE_SEC, not SQUAD_LEASE_SEC.
+pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
+const SLEEP_MIN_SEC: f64 = 60.0;
+const MAX_FAILURES: f64 = 3.0;
+const PASSING: [&str; 2] = ["all-met", "all-met-with-unverified"];
+const DIED: &str = "the worker process ended without writing its result";
 const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
 const LEFT_THE_QUEUE: [&str; 6] = [
     "running",
@@ -91,6 +113,7 @@ pub enum Step {
     Waiting(Entry),
     Dropped(String, String),
     Refused(String, String),
+    Note(String),
 }
 
 impl fmt::Display for Step {
@@ -100,6 +123,7 @@ impl fmt::Display for Step {
             Step::Waiting(e) => write!(f, "waiting {}: {}: {}", e.key, e.kind, e.text),
             Step::Dropped(k, why) => write!(f, "dropped {k}: {why}"),
             Step::Refused(k, why) => write!(f, "refused {k}: {why}"),
+            Step::Note(line) => f.write_str(line),
         }
     }
 }
@@ -261,19 +285,264 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .find(|s| match s {
                 Step::Started(k) | Step::Dropped(k, _) | Step::Refused(k, _) => k == key,
                 Step::Waiting(e) => e.key == key,
+                Step::Note(_) => false,
             })
             .unwrap_or_else(|| Step::Dropped(key.into(), "not in the queue".into())))
     }
 
     pub fn tick(&self, p: &str, host: &Host) -> io::Result<Vec<Step>> {
+        let mut steps = self.reap(p, host)?;
         if self.queue(p).is_empty() {
-            return Ok(Vec::new());
+            return Ok(steps);
         }
         let merged = self.merged_before_lock(p, None, host);
         let _run = self.store.lock(&format!("{p}/run"))?;
         let _slots = self.store.lock("slots")?;
         let q = self.queue(p);
-        self.pass(p, q, host, None, &merged)
+        steps.extend(self.pass(p, q, host, None, &merged)?);
+        Ok(steps)
+    }
+
+    pub fn reap(&self, p: &str, host: &Host) -> io::Result<Vec<Step>> {
+        let running: Vec<String> = self
+            .store
+            .list(&format!("{p}/workers"))?
+            .iter()
+            .filter_map(|f| f.strip_suffix(".json"))
+            .filter(|k| text(&self.record(p, k), "status") == "running")
+            .map(String::from)
+            .collect();
+        if running.is_empty() {
+            return Ok(Vec::new());
+        }
+        let _run = self.store.lock(&format!("{p}/run"))?;
+        let now = self.clock.now();
+        self.slept_by(p, &running, now)?;
+        let mut steps = Vec::new();
+        for key in running {
+            let w = self.record(p, &key);
+            if text(&w, "status") != "running" {
+                continue;
+            }
+            let lf = format!("{p}/leases/{key}.json");
+            let lease = fence::read(&self.store, &lf);
+            let until = text(&lease, "until");
+            let since = match text(&w, "started") {
+                "" => text(&w, "reserved"),
+                s => s,
+            };
+            let at = text(&lease, "at");
+            if !until.is_empty() && at >= since && until <= iso(now).as_str() {
+                let step = match text(&lease, "step") {
+                    "" => at,
+                    s => s,
+                };
+                let step_t = epoch(step).unwrap_or(0.0);
+                if now - step_t < HEARTBEAT_MAX_SEC
+                    && host.launch.working(&w, epoch(at).unwrap_or(0.0))
+                {
+                    if text(&fence::read(&self.store, &lf), "at") == at {
+                        let renewed = Value::Obj(vec![
+                            ("until".into(), Value::str(&iso(now + LEASE_SEC))),
+                            ("at".into(), Value::str(&iso(now))),
+                            ("by".into(), Value::str("heartbeat")),
+                            ("step".into(), Value::str(step)),
+                        ]);
+                        self.store.write(&lf, dumps(&renewed, Some(1)).as_bytes())?;
+                    }
+                    continue;
+                }
+                let why = format!("lease lost: no step since its lease ran out at {until}");
+                if self.stop_worker(p, &key, &w, "interrupted", &why, host)? {
+                    self.requeue(p, &key, "lease", &format!("{why}; back in the queue"), now)?;
+                    self.store.take(&lf)?;
+                    self.emit(
+                        p,
+                        &key,
+                        "lease_lost",
+                        &format!("{why}; the card is back in the queue"),
+                        vec![],
+                        now,
+                    )?;
+                    self.emit(
+                        p,
+                        &key,
+                        "outcome",
+                        &why,
+                        vec![("outcome", Value::str("release"))],
+                        now,
+                    )?;
+                    steps.push(Step::Note(format!("{key}: lease lost, back in the queue")));
+                }
+                continue;
+            }
+            let pid = w.get("pid").and_then(Value::as_f64);
+            if !pid.is_some_and(|pid| host.launch.alive(pid as i64)) {
+                self.stop_worker(p, &key, &w, "failed", DIED, host)?;
+                steps.push(Step::Note(format!("{key}: died")));
+            }
+        }
+        Ok(steps)
+    }
+
+    fn slept_by(&self, p: &str, running: &[String], now: f64) -> io::Result<()> {
+        let Some(mono) = self.clock.mono() else {
+            return Ok(());
+        };
+        let wf = format!("{p}/watch.json");
+        let seen = fence::read(&self.store, &wf);
+        let last = seen.get("_pass").cloned().unwrap_or(Value::Null);
+        let mut seen = without(&seen, &["_pass"]);
+        let num = |k| {
+            last.get(k)
+                .filter(|v| matches!(v, Value::Num(_)))
+                .and_then(Value::as_f64)
+        };
+        if let (Some(wall), Some(was)) = (num("wall"), num("mono")) {
+            let gap = if mono >= was {
+                (now - wall) - (mono - was)
+            } else {
+                0.0
+            };
+            if gap >= SLEEP_MIN_SEC {
+                for key in running {
+                    let lf = format!("{p}/leases/{key}.json");
+                    let mut lease = fence::read(&self.store, &lf);
+                    if let Some(until) = epoch(text(&lease, "until")) {
+                        lease.set("until", Value::str(&iso(until + gap)));
+                        self.store.write(&lf, dumps(&lease, Some(1)).as_bytes())?;
+                    }
+                }
+                if let Value::Obj(m) = &mut seen {
+                    for (_, v) in m.iter_mut() {
+                        if let Some(at) = v.get("at").filter(|a| matches!(a, Value::Num(_))) {
+                            let moved = Value::Num(py_float(at.as_f64().unwrap_or(0.0) + gap));
+                            v.set("at", moved);
+                        }
+                    }
+                }
+            }
+        }
+        seen.set(
+            "_pass",
+            Value::Obj(vec![
+                ("wall".into(), Value::Num(py_float(now))),
+                ("mono".into(), Value::Num(py_float(mono))),
+            ]),
+        );
+        self.store.write(&wf, dumps(&seen, Some(1)).as_bytes())
+    }
+
+    fn stop_worker(
+        &self,
+        p: &str,
+        key: &str,
+        w: &Value,
+        status: &str,
+        reason: &str,
+        host: &Host,
+    ) -> io::Result<bool> {
+        let wf = format!("{p}/workers/{key}.json");
+        let mine = |k: &'static str| (k, Want::Is(w.get(k).cloned().unwrap_or(Value::Null)));
+        let mut cur = self.record(p, key);
+        cur.set("status", Value::str("stopping"));
+        let running = [
+            mine("dispatch"),
+            mine("attempt"),
+            ("status", Want::Is(Value::str("running"))),
+        ];
+        match fence::put(&self.store, &wf, cur, &running) {
+            Err(FenceError::Refused(_)) => return Ok(false),
+            Err(FenceError::Io(e)) => return Err(e),
+            Ok(_) => {}
+        }
+        if let Some(pid) = w.get("pid").and_then(Value::as_f64) {
+            host.launch.kill(pid as i64);
+        }
+        let lock = format!("{p}/locks/{key}");
+        let held = fence::read(&self.store, &lock)
+            .get("dispatch")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if held == Value::Null || Some(&held) == w.get("dispatch") {
+            self.store.take(&lock)?;
+        }
+        let mut end = self.record(p, key);
+        for (k, v) in [
+            ("status", status),
+            ("reason", reason),
+            ("finished", &iso(self.clock.now())),
+        ] {
+            end.set(k, Value::str(v));
+        }
+        match fence::put(&self.store, &wf, end, &[mine("dispatch"), mine("attempt")]) {
+            Err(FenceError::Refused(_)) => Ok(false),
+            Err(FenceError::Io(e)) => Err(e),
+            Ok(_) => Ok(true),
+        }
+    }
+
+    fn requeue(&self, p: &str, key: &str, hold: &str, reason: &str, now: f64) -> io::Result<()> {
+        let w = self.record(p, key);
+        let mut data = without(&w, &["finished"]);
+        for (k, v) in [
+            ("status", Value::str("queued")),
+            ("hold", Value::str(hold)),
+            ("reason", Value::str(reason)),
+            ("prior_status", Value::str("interrupted")),
+            ("pid", Value::Null),
+            ("queued_at", Value::str(&iso(now))),
+        ] {
+            data.set(k, v);
+        }
+        let mine = |k: &'static str| (k, Want::Is(w.get(k).cloned().unwrap_or(Value::Null)));
+        match fence::put(
+            &self.store,
+            &format!("{p}/workers/{key}.json"),
+            data,
+            &[mine("dispatch"), mine("attempt")],
+        ) {
+            Err(FenceError::Io(e)) => return Err(e),
+            Err(FenceError::Refused(_)) => return Ok(()),
+            Ok(_) => {}
+        }
+        let mut q = self.queue(p);
+        if !q.iter().any(|e| e.key == key) {
+            q.push(Entry {
+                project: p.into(),
+                key: key.into(),
+                priority: self.card(p, key).as_ref().map_or(0, priority),
+                queued_at: iso(now),
+                kind: hold.into(),
+                text: reason.into(),
+            });
+            let all = dumps(&Value::Arr(q.iter().map(Entry::value).collect()), Some(1));
+            self.store
+                .write(&format!("{p}/queue.json"), all.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn ended_early(&self, w: &Value, host: &Host) -> bool {
+        let task = text(w, "task_id");
+        if text(w, "session").is_empty() {
+            return false;
+        }
+        if task.is_empty() {
+            return true;
+        }
+        let verdict = host.forge.run_file(task, "verdict.json");
+        match verdict.get("overall").filter(|v| v.truthy()) {
+            None => true,
+            Some(o) => {
+                PASSING.contains(&o.as_str().unwrap_or(""))
+                    && !host
+                        .forge
+                        .run_file(task, "SHIPPED.json")
+                        .get("mr_url")
+                        .is_some_and(Value::truthy)
+            }
+        }
     }
 
     pub fn tick_loop(
@@ -395,7 +664,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 },
             };
             if kind == "waits_owner" && e.kind != "waits_owner" {
-                self.emit(p, &e.key, &why, now)?;
+                self.emit(
+                    p,
+                    &e.key,
+                    "state",
+                    &why,
+                    vec![("status", Value::str("waits_owner"))],
+                    now,
+                )?;
             }
             if (&kind, &why) != (&e.kind, &e.text) {
                 e.kind = kind;
@@ -525,45 +801,143 @@ impl<S: Store, C: Clock> Engine<S, C> {
         now: f64,
         host: &Host,
     ) -> io::Result<Result<(), String>> {
+        let cfg = match self.config(p) {
+            Ok(c) if c.worker_command.is_empty() => {
+                return Ok(Err(format!(
+                    "no worker command; set spec.worker.command in {p}/squad.yaml"
+                )))
+            }
+            Ok(c) => c,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
         let wf = format!("{p}/workers/{key}.json");
-        let status = old.get("status").cloned().unwrap_or(Value::Null);
+        let field = |k: &str| old.get(k).cloned().unwrap_or(Value::Null);
+        let queued = text(old, "status") == "queued";
+        let prior = field(if queued { "prior_status" } else { "status" });
+        let prior_why = field(if queued { "prior_reason" } else { "reason" });
+        let rf = format!("{p}/restarts.json");
+        let mut restarts = fence::read(&self.store, &rf);
+        let n = restarts.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
+        let mut as_prior = old.clone();
+        as_prior.set("status", prior.clone());
+        let cut = prior.as_str() == Some("interrupted")
+            || prior.as_str() == Some("failed") && self.ended_early(&as_prior, host);
+        let again = cut && n < RESTART_MAX;
+        let session = text(old, "session");
+        let mut argv = cfg.worker_command.clone();
+        // ponytail: no check that the session's transcript exists before a resume, as Python's transcript_id.
+        if again && !session.is_empty() {
+            argv.extend(
+                cfg.worker_resume
+                    .iter()
+                    .map(|a| a.replace("{session}", session)),
+            );
+        }
+        self.store.take(&format!("{p}/leases/{key}.json"))?;
         let dispatch = format!(
             "{:012x}",
             RandomState::new().hash_one((p, key, now.to_bits())) & 0xffff_ffff_ffff
         );
         let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
-        let mut data = without(old, &["hold", "reason", "finished", "until"]);
+        let spent = old.get("failures").and_then(Value::as_f64).unwrap_or(0.0) >= MAX_FAILURES;
+        let mut data = without(old, &["hold", "reason", "finished", "sim", "sim_udid"]);
         for (k, v) in [
             ("key", Value::str(key)),
             ("repo", Value::str(repo)),
+            ("card", Value::str(&host.launch.card(p, key))),
             ("status", Value::str("running")),
             ("pid", Value::Null),
             ("reserved", Value::str(&iso(now))),
             ("dispatch", Value::str(&dispatch)),
             ("attempt", Value::int(attempt)),
-            (
-                "retry_of",
-                old.get("dispatch").cloned().unwrap_or(Value::Null),
-            ),
-            ("prior_status", status.clone()),
+            ("retry_of", field("dispatch")),
+            ("prior_status", prior.clone()),
+            ("prior_reason", prior_why.clone()),
         ] {
             data.set(k, v);
         }
-        match fence::put(&self.store, &wf, data, &[("status", Want::Is(status))]) {
+        if !again && (spent || text(old, "status") == "needs_owner") {
+            data.set("failures", Value::int(0));
+        }
+        let expect = [
+            ("status", Want::Is(field("status"))),
+            ("dispatch", Want::Is(field("dispatch"))),
+            ("attempt", Want::Is(field("attempt"))),
+        ];
+        match fence::put(&self.store, &wf, data, &expect) {
             Err(FenceError::Refused(why)) => return Ok(Err(why)),
             Err(FenceError::Io(e)) => return Err(e),
             Ok(_) => {}
         }
-        let Err(why) = host.launch.start(p, key) else {
-            return Ok(Ok(()));
-        };
-        let mut back = without(old, &["finished"]);
-        back.set("status", Value::str("queued"));
-        let mine = [("dispatch", Want::Is(Value::str(&dispatch)))];
-        match fence::put(&self.store, &wf, back, &mine) {
-            Err(FenceError::Io(e)) => Err(e),
-            _ => Ok(Err(format!("the worker did not start: {why}"))),
+        let mut why_list = restarts
+            .get("_why")
+            .cloned()
+            .unwrap_or(Value::Obj(Vec::new()));
+        if !again {
+            restarts = without(&restarts, &[key]);
+            if let Some(w) = restarts.get("_why") {
+                restarts.set("_why", without(w, &[key]));
+            }
+            self.store
+                .write(&rf, dumps(&restarts, Some(1)).as_bytes())?;
         }
+        let model = fence::read(&self.store, &format!("{p}/model.json"));
+        let mut env: Vec<(String, String)> = [
+            ("SQUAD_PROJECT", p.to_string()),
+            ("SQUAD_KEY", key.to_string()),
+            ("SQUAD_DISPATCH", dispatch.clone()),
+            ("SQUAD_ATTEMPT", attempt.to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        for k in ["model", "effort", "runner"] {
+            if let Some(v) = model
+                .get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+            {
+                env.push((format!("SQUAD_{}", k.to_uppercase()), v.to_string()));
+            }
+        }
+        let pid = match host.launch.start(p, key, &argv, &env) {
+            Ok(pid) => pid,
+            Err(why) => {
+                let mut back = without(old, &["finished"]);
+                back.set("status", Value::str("queued"));
+                back.set("prior_status", prior);
+                back.set("prior_reason", prior_why);
+                let mine = [("dispatch", Want::Is(Value::str(&dispatch)))];
+                return match fence::put(&self.store, &wf, back, &mine) {
+                    Err(FenceError::Io(e)) => Err(e),
+                    _ => Ok(Err(format!("the worker did not start: {why}"))),
+                };
+            }
+        };
+        if again {
+            let mut reasons = match why_list.get(key) {
+                Some(Value::Arr(a)) => a.clone(),
+                _ => Vec::new(),
+            };
+            reasons.push(match text(old, "reason") {
+                "" => Value::str("no reason kept"),
+                r => Value::str(r),
+            });
+            why_list.set(key, Value::Arr(reasons));
+            restarts.set(key, Value::int(n + 1));
+            restarts.set("_why", why_list);
+            self.store
+                .write(&rf, dumps(&restarts, Some(1)).as_bytes())?;
+        }
+        let mut cur = self.record(p, key);
+        if cur.get("pid").is_none_or(|v| *v == Value::Null) {
+            cur.set("pid", Value::int(i64::from(pid)));
+            let mine = [("dispatch", Want::Is(Value::str(&dispatch)))];
+            if let Err(FenceError::Io(e)) = fence::put(&self.store, &wf, cur, &mine) {
+                return Err(e);
+            }
+        }
+        Ok(Ok(()))
     }
 
     fn hold(&self, p: &str, e: &Entry, repo: &str, old: &Value) -> io::Result<()> {
@@ -590,7 +964,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
     }
 
-    fn emit(&self, p: &str, key: &str, why: &str, now: f64) -> io::Result<()> {
+    fn emit(
+        &self,
+        p: &str,
+        key: &str,
+        kind: &str,
+        why: &str,
+        extra: Vec<(&str, Value)>,
+        now: f64,
+    ) -> io::Result<()> {
         let f = format!("{p}/cards/{key}.events.jsonl");
         let _lock = self.store.lock(&f)?;
         let mut have = self.store.read(&f).unwrap_or_default();
@@ -598,15 +980,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .lines()
             .filter(|l| !l.trim().is_empty())
             .count();
-        let ev = Value::Obj(vec![
+        let mut ev = Value::Obj(vec![
             ("n".into(), Value::int(n as i64 + 1)),
             ("ts".into(), Value::str(&iso(now))),
             ("thread".into(), Value::str(key)),
             ("actor".into(), Value::str("squad")),
-            ("type".into(), Value::str("state")),
+            ("type".into(), Value::str(kind)),
             ("text".into(), Value::str(why)),
-            ("status".into(), Value::str("waits_owner")),
         ]);
+        for (k, v) in extra {
+            ev.set(k, v);
+        }
         have.extend_from_slice(format!("{}\n", dumps(&ev, None)).as_bytes());
         self.store.write(&f, &have)
     }

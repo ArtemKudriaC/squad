@@ -111,8 +111,8 @@ fn tick(a: &[String]) -> ExitCode {
         clock: SystemClock,
     };
     let launch = CommandLaunch {
+        root: root.clone(),
         state,
-        command: env::var("SQUAD_WORKER_COMMAND").ok(),
     };
     let forge = AdapterForge {
         root,

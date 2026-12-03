@@ -22,7 +22,8 @@ source. No crate has a third-party dependency.
 | `Engine::lease(p, key, payload, lease_sec)` | writes `leases/<key>.json` (`until` = now + lease, plus a `PreToolUse` Bash timeout up to 600 s); after a `PostToolUse` step it takes `news/<key>.md` and returns its words | `bin/squad` `lease` |
 | `Engine::config(p)` | reads `<p>/squad.yaml`; a missing file gives the defaults | new |
 | `Engine::run(p, key, host)` | starts the card now when it can start, else puts it in `<p>/queue.json` once with its blocker | `bin/squad` `start_cards` |
-| `Engine::tick(p, host)` | one pass over the queue in start order: starts what may start, sets every other entry's blocker | `bin/squad` `advance` |
+| `Engine::tick(p, host)` | `reap`, then one pass over the queue in start order: starts what may start, sets every other entry's blocker | `bin/squad` `watch`, `advance` |
+| `Engine::reap(p, host)` | a running worker whose lease ran out is stopped (`interrupted`) and its card queued again; one whose process is gone is `failed` | `bin/squad` `leases_due`, `watch` |
 | `Engine::tick_loop(p, host, every, rounds)` | `tick`, then `Clock::sleep(every)`, `rounds` times or forever | `bin/squad` `watch --loop` |
 | `Engine::merged(p, key, host)` | done, or its merge request merged | `bin/squad` `merged` |
 | `Engine::digest(p)` | the dead ends and the cards queued over 2 hours, for the needs-you feed | new |
@@ -37,9 +38,9 @@ overrides the 300 s lease.
 
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
-`SQUAD_LOAD_MAX` overrides the load limit. `SQUAD_WORKER_COMMAND` starts a worker with the card path and the key as its
-last two arguments and `SQUAD_PROJECT`, `SQUAD_KEY` set; without it no card starts (blocker `start`). squad-rs-run-launch
-replaces it with `spec.worker.command`. `SQUAD_FORGE_COMMAND` is a `squad.adapter/v1` command (as Python's
+`SQUAD_LOAD_MAX` overrides the load limit.
+`spec.worker.command` of `<project>/squad.yaml` starts a worker (see Worker launch); without it no card starts
+(blocker `start`). `SQUAD_FORGE_COMMAND` is a `squad.adapter/v1` command (as Python's
 `bin/corrections adapter`) asked for `mr-state`; without it a merge request counts as unmerged.
 
 ## Queue
@@ -103,11 +104,61 @@ spec:
     max: 3          # 1 to 10; default 3
   cardsDir: cards   # default cards
   repos: [ai-core]  # default []
+  worker:
+    command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # default none: no card starts
+    resume: [--resume, "{session}"]   # default; added to command when a worker continues its session
 ```
 
 An unknown key, a wrong kind or apiVersion, or a value out of range is an error with its line:
 `squad.yaml:7: unknown key spec.foo`. The parser reads a YAML subset: block maps, lists of plain values, `[a, b]`
 lists, quotes and comments. Anchors, tags and multi-line strings are refused with their line.
+
+## Worker launch
+
+The engine reuses the worker side as it is: for ai-core, `bin/drain --card` builds the worktree, the jail and the
+brief, writes `started` and `session` on the running record, and writes the end (`waits_owner` with `mr_url`, `done`
+once merged, or `failed` with the reason) from the run's `verdict.json` and `SHIPPED.json`, all through the fence on
+its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no ai-core path: ai-core's
+`.claude/squad/ai-core/squad.yaml` sets the command shown under squad.yaml.
+
+A start (Python's `_start_cards`):
+
+- reserves `workers/<key>.json` by compare-and-set on its `status`, `dispatch` and `attempt`: `key`, `repo`, `card`
+  (the card's absolute path), `status: running`, `pid: null`, `reserved`, `dispatch` (12 hex digits), `attempt`,
+  `retry_of`, `prior_status`, `prior_reason`; a start that loses the compare-and-set starts nothing (blocker `start`);
+- deletes `leases/<key>.json`, then runs the command from the root (the dir that holds `.claude/squad`) in its own
+  process group, stdin closed, stdout and stderr appended to `logs/<key>.drain.log`. `{root}`, `{card}`, `{project}`
+  and `{key}` in an argument are filled in; a relative program with a `/` is the root's;
+- sets `SQUAD_PROJECT`, `SQUAD_KEY`, `SQUAD_DISPATCH`, `SQUAD_ATTEMPT`, and `SQUAD_MODEL`, `SQUAD_EFFORT`,
+  `SQUAD_RUNNER` from `model.json` when set;
+- writes the child's `pid` unless the worker wrote its own first.
+- when the command does not start, the record goes back to `queued` with this start's `prior_status` and
+  `prior_reason` (Python fails it with `bin/drain did not start`).
+
+A worker whose prior status is `interrupted`, or `failed` before its result (a session, and no verdict or a passing one
+with no merge request), continues: `spec.worker.resume` with `{session}` filled in is added to the command, up to 3
+times per fresh start, counted in `restarts.json` (`<key>: n`, `_why: {<key>: [reasons]}`); a fresh start clears its
+count. Python's check that the session's transcript exists is not made.
+
+`reap` runs first in every tick, under `<p>/run.lock`, so a reserved record without its pid yet is never taken for dead:
+
+- the host slept when the wall clock moved more than the monotonic clock (`CLOCK_UPTIME_RAW` on macOS,
+  `CLOCK_MONOTONIC` on Linux, as Python's `time.monotonic`) since `watch.json` `_pass`: each running lease's `until`
+  and each `at` in `watch.json` move by the gap when it is 60 s or more (Python's `slept_by`). `_pass` is written only
+  by a tick that has a running worker;
+
+- a lease (`leases/<key>.json`, written by `squad lease` since the record's `started` or `reserved`) whose `until` has
+  passed: the record goes `stopping`, the process group gets SIGTERM, `locks/<key>` goes unless a newer attempt holds
+  it, the record ends `interrupted` and goes back to `queued` (hold `lease`, `prior_status: interrupted`) with a queue
+  entry, the lease is deleted, and the card's thread gets a `lease_lost` and an `outcome: release` event. Prints
+  `<key>: lease lost, back in the queue`. A lease is renewed instead (`by: heartbeat`, `step` kept) while the worker still
+  works with no tool call, up to 3600 s after its last step: a process below the worker's child that leads its own
+  process group (`ps`), or its `log`, session transcript or subagent transcript changed since the lease's `at`.
+  `SQUAD_HEARTBEAT_MAX_SEC` is not read;
+- a process that is gone (`kill(pid, 0)` fails, or no pid): the same stop, ending `failed` with `the worker process
+  ended without writing its result`. Prints `<key>: died`.
+
+A record the worker ended itself is not running, so `reap` leaves it as it is.
 
 ## Byte compatibility
 
