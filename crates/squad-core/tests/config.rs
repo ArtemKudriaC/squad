@@ -16,6 +16,7 @@ fn a_full_squad_resource() {
             workers_max: 5,
             cards_dir: "my cards".into(),
             repos: vec!["ai-core".into(), "squad".into()],
+            name: "ai-core".into(),
             ..Config::default()
         }
     );
@@ -41,6 +42,15 @@ fn defaults_are_todays_python_values() {
             repos: vec![],
             worker_command: vec![],
             worker_resume: vec!["--resume".into(), "{session}".into()],
+            name: String::new(),
+            lead: String::new(),
+            merge: vec![
+                ("low".into(), "auto".into()),
+                ("medium".into(), "owner".into()),
+                ("high".into(), "owner".into()),
+            ],
+            test_command: vec![],
+            secrets: vec![],
         }
     );
 }
@@ -132,6 +142,7 @@ fn broken_yaml_names_its_line() {
     assert_eq!(
         parse("  apiVersion: squad/v1\n"),
         Err(ConfigError {
+            file: "squad.yaml".into(),
             line: 1,
             msg: "the document must start at column 1".into()
         })

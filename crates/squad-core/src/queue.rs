@@ -1,4 +1,6 @@
 use crate::card::Card;
+use crate::config::Machine;
+use crate::engine::setting;
 use crate::fence::{self, FenceError, Want};
 use crate::json::{dumps, parse, py_float, Value};
 use crate::{epoch, iso, slug, Clock, Engine, Store, LEASE_SEC};
@@ -45,13 +47,14 @@ pub struct Host<'a> {
     pub forge: &'a dyn Forge,
     pub launch: &'a dyn Launch,
     pub load_max: Option<f64>,
+    pub machine: &'a Machine,
 }
 
 pub const FORGE_TRIES: usize = 3;
 pub const DIGEST_WAIT_SEC: f64 = 2.0 * 3600.0;
 pub const TICK_SEC: f64 = 60.0;
-const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
-const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
+pub(crate) const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
+pub(crate) const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
 pub const RESTART_MAX: i64 = 3;
 // ponytail: fixed; Python reads SQUAD_HEARTBEAT_MAX_SEC, and a heartbeat renews by LEASE_SEC, not SQUAD_LEASE_SEC.
 pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
@@ -177,7 +180,7 @@ fn overlap<'a>(a: &'a [(String, String)], b: &'a [(String, String)]) -> Option<(
     })
 }
 
-fn whole(v: Option<&Value>, (dflt, lo, hi): (i64, i64, i64)) -> i64 {
+pub(crate) fn whole(v: Option<&Value>, (dflt, lo, hi): (i64, i64, i64)) -> i64 {
     let n = match v {
         Some(Value::Num(t)) if t.bytes().all(|c| c.is_ascii_digit() || c == b'-') => t.parse().ok(),
         Some(Value::Str(s))
@@ -586,15 +589,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let before = dumps(&Value::Arr(q.iter().map(Entry::value).collect()), Some(1));
         let now = self.clock.now();
         let mut running = self.running_all()?;
-        let cap = whole(
-            fence::read(&self.store, &format!("{p}/model.json")).get("workers"),
-            PROJECT_CAP,
-        );
-        let mcap = whole(
-            fence::read(&self.store, "config.json").get("max_workers"),
-            MACHINE_CAP,
-        );
-        let limit = host.load_max.unwrap_or(2.0 * host.load.cpus() as f64);
+        let project = self.project(p).unwrap_or_default();
+        let set = self.settings(p, &project, host.machine, host.load_max, host.load.cpus());
+        let cap = setting(&set, "workers.max") as i64;
+        let mcap = setting(&set, "machine.workers.max") as i64;
+        let limit = setting(&set, "machine.load.max");
         let load = host.load.load1();
         start_order(&mut q);
         let (mut keep, mut steps) = (Vec::new(), Vec::new());

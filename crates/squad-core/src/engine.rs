@@ -1,6 +1,7 @@
-use crate::config::{self, Config, ConfigError};
+use crate::config::{self, Config, ConfigError, Machine};
 use crate::fence::{self, FenceError, Want};
-use crate::json::{dumps, parse, Value};
+use crate::json::{dumps, parse, py_float, Value};
+use crate::queue::{whole, MACHINE_CAP, PROJECT_CAP};
 use std::io;
 
 pub trait Store {
@@ -133,13 +134,121 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn config(&self, p: &str) -> Result<Config, ConfigError> {
-        match self.store.read(&format!("{p}/squad.yaml")) {
-            Ok(b) => config::parse(&String::from_utf8_lossy(&b)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
+        self.project(p).map(|(c, _)| c)
+    }
+
+    pub fn project(&self, p: &str) -> Result<Project, ConfigError> {
+        let file = format!("{p}/squad.yaml");
+        match self.store.read(&file) {
+            Ok(b) => {
+                let text = String::from_utf8_lossy(&b);
+                Ok((config::parse(&text)?, config::lines(&text)?))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Project::default()),
             Err(e) => Err(ConfigError {
+                file,
                 line: 0,
                 msg: e.to_string(),
             }),
         }
     }
+
+    pub fn settings(
+        &self,
+        p: &str,
+        (cfg, lines): &Project,
+        m: &Machine,
+        load_env: Option<f64>,
+        cpus: usize,
+    ) -> Vec<Setting> {
+        let mut out = Vec::new();
+        let mut put = |key: &str, value: Value, source: &'static str, at: String| {
+            out.push(Setting {
+                key: key.into(),
+                value,
+                source,
+                at,
+            })
+        };
+        let line = |key: &str| {
+            let full = format!("spec.{key}");
+            let key = if key == "name" {
+                "metadata.name"
+            } else {
+                &full
+            };
+            lines.iter().find(|(k, _)| k == key).map(|(_, n)| *n)
+        };
+        let mut project = |key: &str, value: Value| match line(key) {
+            Some(n) => put(key, value, "project", format!("{p}/squad.yaml:{n}")),
+            None => put(key, value, "default", String::new()),
+        };
+        let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
+        project("name", Value::str(&cfg.name));
+        project("lead", Value::str(&cfg.lead));
+        for (risk, who) in &cfg.merge {
+            project(&format!("merge.{risk}"), Value::str(who));
+        }
+        project("test.command", argv(&cfg.test_command));
+        project("cardsDir", Value::str(&cfg.cards_dir));
+        project("repos", argv(&cfg.repos));
+        project("worker.command", argv(&cfg.worker_command));
+        project("worker.resume", argv(&cfg.worker_resume));
+        for (name, r) in &cfg.secrets {
+            project(&format!("secrets.{name}"), Value::str(r));
+        }
+        let legacy = |file: &str, key: &str, (dflt, lo, hi): (i64, i64, i64)| match whole(
+            fence::read(&self.store, file).get(key),
+            (0, lo, hi),
+        ) {
+            0 => (Value::int(dflt), "default", String::new()),
+            n => (Value::int(n), "state", file.to_string()),
+        };
+        let (v, src, at) = match line("workers.max") {
+            Some(n) => (
+                Value::int(cfg.workers_max.into()),
+                "project",
+                format!("{p}/squad.yaml:{n}"),
+            ),
+            None => legacy(&format!("{p}/model.json"), "workers", PROJECT_CAP),
+        };
+        put("workers.max", v, src, at);
+        let (v, src, at) = match m.workers_max {
+            Some((n, line)) => (
+                Value::int(n.into()),
+                "machine",
+                format!("{}:{line}", m.file),
+            ),
+            None => legacy("config.json", "max_workers", MACHINE_CAP),
+        };
+        put("machine.workers.max", v, src, at);
+        let (v, src, at) = match (load_env, m.load_max) {
+            (Some(n), _) => (n, "env", "SQUAD_LOAD_MAX".to_string()),
+            (None, Some((n, line))) => (n, "machine", format!("{}:{line}", m.file)),
+            (None, None) => (2.0 * cpus as f64, "default", format!("2 x {cpus} CPUs")),
+        };
+        put("machine.load.max", Value::Num(py_float(v)), src, at);
+        if let Some(pr) = m.projects.iter().find(|pr| pr.name == p) {
+            let at = format!("{}:{}", m.file, pr.line);
+            put("machine.project.path", Value::str(&pr.path), "machine", at);
+        }
+        out
+    }
+}
+
+pub type Project = (Config, Vec<(String, usize)>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub key: String,
+    pub value: Value,
+    pub source: &'static str,
+    pub at: String,
+}
+
+pub fn setting(set: &[Setting], key: &str) -> f64 {
+    set.iter()
+        .find(|s| s.key == key)
+        .and_then(|s| s.value.as_f64())
+        .unwrap_or(0.0)
 }

@@ -13,7 +13,10 @@ fn tmp(name: &str) -> PathBuf {
 
 fn squad(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_squad"));
-    c.args(args).env("SQUAD_ROOT", root);
+    c.args(args)
+        .env("SQUAD_ROOT", root)
+        .env("HOME", root)
+        .env_remove("SQUAD_MACHINE");
     for k in ["SQUAD_TICK_SEC", "SQUAD_LOAD_MAX", "SQUAD_FORGE_COMMAND"] {
         c.env_remove(k);
     }
