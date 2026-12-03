@@ -14,12 +14,7 @@ fn tmp(name: &str) -> PathBuf {
 fn squad(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_squad"));
     c.args(args).env("SQUAD_ROOT", root);
-    for k in [
-        "SQUAD_TICK_SEC",
-        "SQUAD_LOAD_MAX",
-        "SQUAD_WORKER_COMMAND",
-        "SQUAD_FORGE_COMMAND",
-    ] {
+    for k in ["SQUAD_TICK_SEC", "SQUAD_LOAD_MAX", "SQUAD_FORGE_COMMAND"] {
         c.env_remove(k);
     }
     c.envs(env.iter().copied()).output().unwrap()
@@ -101,7 +96,7 @@ fn without_a_worker_command_the_card_stays_queued() {
     let o = squad(&root, &["tick", "p"], &[("SQUAD_LOAD_MAX", "1000")]);
     assert_eq!(
         out(&o),
-        "waiting k: start: the worker did not start: no worker command; set SQUAD_WORKER_COMMAND\n"
+        "waiting k: start: no worker command; set spec.worker.command in p/squad.yaml\n"
     );
 }
 
@@ -118,11 +113,12 @@ fn the_worker_command_gets_the_card_and_key() {
             seen.display()
         ),
     );
-    let o = squad(
-        &root,
-        &["tick", "p"],
-        &[("SQUAD_LOAD_MAX", "1000"), ("SQUAD_WORKER_COMMAND", &cmd)],
-    );
+    fs::write(
+        root.join(".claude/squad/p/squad.yaml"),
+        format!("apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{cmd}\", \"{{card}}\", \"{{key}}\"]\n"),
+    )
+    .unwrap();
+    let o = squad(&root, &["tick", "p"], &[("SQUAD_LOAD_MAX", "1000")]);
     assert_eq!(out(&o), "started k\n");
     let t = Instant::now();
     while !seen.exists() && t.elapsed() < Duration::from_secs(5) {

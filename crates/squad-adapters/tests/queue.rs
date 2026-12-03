@@ -87,14 +87,30 @@ struct FakeLaunch {
 }
 
 impl Launch for FakeLaunch {
-    fn start(&self, p: &str, key: &str) -> Result<(), String> {
+    fn card(&self, p: &str, key: &str) -> String {
+        format!("{p}/cards/{key}.md")
+    }
+
+    fn start(
+        &self,
+        p: &str,
+        key: &str,
+        _argv: &[String],
+        _env: &[(String, String)],
+    ) -> Result<u32, String> {
         std::thread::sleep(Duration::from_millis(self.pause_ms));
         if let Some(why) = &self.fail {
             return Err(why.clone());
         }
         self.started.lock().unwrap().push(format!("{p}/{key}"));
-        Ok(())
+        Ok(4242)
     }
+
+    fn alive(&self, _pid: i64) -> bool {
+        true
+    }
+
+    fn kill(&self, _pid: i64) {}
 }
 
 struct World {
@@ -141,6 +157,11 @@ impl World {
     fn card(&self, p: &str, key: &str, meta: &str) {
         let f = self.dir.join(p).join("cards").join(format!("{key}.md"));
         fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let yaml = self.dir.join(p).join("squad.yaml");
+        if !yaml.exists() {
+            let spec = "spec:\n  worker:\n    command: [worker]\n";
+            fs::write(yaml, format!("apiVersion: squad/v1\nkind: Squad\n{spec}")).unwrap();
+        }
         let meta = meta.replace("; ", "\n");
         let extra = if meta.is_empty() { meta } else { meta + "\n" };
         fs::write(f, format!("---\ntitle: {key}\nrepo: r\n{extra}---\nbody\n")).unwrap();
@@ -154,7 +175,7 @@ impl World {
 
     fn running(&self, p: &str, key: &str, meta: &str) {
         self.card(p, key, meta);
-        self.worker(p, key, r#"{"status": "running", "repo": "r"}"#);
+        self.worker(p, key, r#"{"status": "running", "repo": "r", "pid": 1}"#);
     }
 
     fn file(&self, rel: &str) -> Value {
@@ -194,6 +215,7 @@ fn blockers(steps: &[Step]) -> Vec<(String, String)> {
             Step::Started(k) => (k.clone(), "started".into()),
             Step::Dropped(k, _) => (k.clone(), "dropped".into()),
             Step::Refused(k, _) => (k.clone(), "refused".into()),
+            Step::Note(n) => (n.clone(), "note".into()),
         })
         .collect()
 }
@@ -300,7 +322,7 @@ fn a_running_card_that_shares_a_touches_path_holds_it() {
     w.running("other", "far", "touches: crates/core/src/lib.rs");
     fs::write(
         w.dir.join("other/workers/far.json"),
-        r#"{"status": "running", "repo": "elsewhere"}"#,
+        r#"{"status": "running", "repo": "elsewhere", "pid": 1}"#,
     )
     .unwrap();
     w.card("p", "k", "touches: crates/core/src/lib.rs");
@@ -323,7 +345,7 @@ fn every_after_card_must_merge_first() {
     w.card("p", "a", "");
     w.card("p", "b", "");
     w.worker("p", "a", r#"{"status": "done"}"#);
-    w.worker("p", "b", r#"{"status": "running", "repo": "r"}"#);
+    w.worker("p", "b", r#"{"status": "running", "repo": "r", "pid": 1}"#);
     w.card("p", "k", "after: a, b");
     let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "after");

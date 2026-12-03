@@ -105,6 +105,30 @@ impl Clock for SystemClock {
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64())
     }
+
+    fn mono(&self) -> Option<f64> {
+        let mut ts = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        (unsafe { clock_gettime(MONO_CLOCK, &mut ts) } == 0)
+            .then(|| ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9)
+    }
+}
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+#[cfg(target_os = "macos")]
+const MONO_CLOCK: i32 = 8;
+#[cfg(not(target_os = "macos"))]
+const MONO_CLOCK: i32 = 1;
+
+extern "C" {
+    fn clock_gettime(id: i32, ts: *mut Timespec) -> i32;
 }
 
 pub fn lease_hook_output(p: &str, key: &str, words: &str) -> String {
@@ -144,32 +168,156 @@ impl Load for SystemLoad {
 }
 
 pub struct CommandLaunch {
+    pub root: PathBuf,
     pub state: PathBuf,
-    pub command: Option<String>,
 }
 
 impl Launch for CommandLaunch {
-    fn start(&self, p: &str, key: &str) -> Result<(), String> {
-        let Some(cmd) = self.command.as_deref().filter(|c| !c.trim().is_empty()) else {
-            return Err("no worker command; set SQUAD_WORKER_COMMAND".into());
-        };
-        let mut argv = cmd.split_whitespace();
+    fn card(&self, p: &str, key: &str) -> String {
         let card = self.state.join(p).join("cards").join(format!("{key}.md"));
-        let mut child = Command::new(argv.next().unwrap_or_default())
-            .args(argv)
-            .arg(card)
-            .arg(key)
-            .env("SQUAD_PROJECT", p)
-            .env("SQUAD_KEY", key)
+        card.to_string_lossy().into_owned()
+    }
+
+    fn start(
+        &self,
+        p: &str,
+        key: &str,
+        argv: &[String],
+        env: &[(String, String)],
+    ) -> Result<u32, String> {
+        let (root, card) = (self.root.to_string_lossy(), self.card(p, key));
+        let argv: Vec<String> = argv
+            .iter()
+            .map(|a| {
+                a.replace("{root}", &root)
+                    .replace("{card}", &card)
+                    .replace("{project}", p)
+                    .replace("{key}", key)
+            })
+            .collect();
+        let Some(prog) = argv.first() else {
+            return Err("an empty worker command".into());
+        };
+        let exe = if prog.contains('/') {
+            self.root.join(prog)
+        } else {
+            PathBuf::from(prog)
+        };
+        let log = self
+            .state
+            .join(p)
+            .join("logs")
+            .join(format!("{key}.drain.log"));
+        let open = || -> io::Result<File> {
+            fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
+            OpenOptions::new().append(true).create(true).open(&log)
+        };
+        let (out, err) = match open().and_then(|f| Ok((f.try_clone()?, f))) {
+            Ok(pair) => pair,
+            Err(e) => return Err(format!("{}: {e}", log.display())),
+        };
+        let mut child = Command::new(exe)
+            .args(&argv[1..])
+            .current_dir(&self.root)
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(out)
+            .stderr(err)
             .process_group(0)
             .spawn()
-            .map_err(|e| format!("{cmd}: {e}"))?;
+            .map_err(|e| format!("{prog}: {e}"))?;
+        let pid = child.id();
         std::thread::spawn(move || child.wait());
-        Ok(())
+        Ok(pid)
     }
+
+    fn alive(&self, pid: i64) -> bool {
+        let Ok(pid) = i32::try_from(pid) else {
+            return false;
+        };
+        pid > 0
+            && (unsafe { kill(pid, 0) } == 0
+                || io::Error::last_os_error().raw_os_error() == Some(EPERM))
+    }
+
+    fn kill(&self, pid: i64) {
+        if let Ok(pid @ 1..) = i32::try_from(pid) {
+            unsafe { kill(-pid, SIGTERM) };
+        }
+    }
+
+    fn working(&self, w: &Value, since: f64) -> bool {
+        let pid = w.get("pid").and_then(Value::as_f64).map(|p| p as i64);
+        pid.is_some_and(below_worker) || grew(&self.root, w, since)
+    }
+}
+
+fn below_worker(pid: i64) -> bool {
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,ppid=,pgid=,stat="])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .map(|r| r.split_whitespace().collect::<Vec<_>>())
+        .filter(|f| f.len() == 4 && !f[3].starts_with('Z'))
+        .collect();
+    let pid = pid.to_string();
+    rows.iter()
+        .filter(|c| c[1] == pid)
+        .any(|c| rows.iter().any(|g| g[1] == c[0] && g[0] == g[2]))
+}
+
+fn grew(root: &Path, w: &Value, since: f64) -> bool {
+    let newer = |f: &Path| {
+        fs::metadata(f)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .is_some_and(|d| d.as_secs_f64() > since)
+    };
+    let log = w
+        .get("log")
+        .and_then(Value::as_str)
+        .filter(|l| !l.is_empty());
+    if log.is_some_and(|l| newer(&root.join(l))) {
+        return true;
+    }
+    let Some(session) = w
+        .get("session")
+        .and_then(Value::as_str)
+        .filter(|s| slug_id(s))
+    else {
+        return false;
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let Ok(projects) = fs::read_dir(home.join(".claude/projects")) else {
+        return false;
+    };
+    projects.flatten().any(|d| {
+        let dir = d.path();
+        let subs = fs::read_dir(dir.join(session).join("subagents"))
+            .map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>())
+            .unwrap_or_default();
+        newer(&dir.join(format!("{session}.jsonl"))) || subs.iter().any(|f| newer(f))
+    })
+}
+
+fn slug_id(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+const EPERM: i32 = 1;
+const SIGTERM: i32 = 15;
+
+extern "C" {
+    fn kill(pid: i32, sig: i32) -> i32;
 }
 
 pub const FORGE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -228,14 +376,18 @@ impl Forge for AdapterForge {
     }
 
     fn shipped_mr(&self, task_id: &str) -> Option<String> {
-        if !slug(task_id, 120) {
-            return None;
-        }
-        let f = self.root.join("runs").join(task_id).join("SHIPPED.json");
-        let v = parse(&fs::read_to_string(f).ok()?).ok()?;
-        v.get("mr_url")?
+        self.run_file(task_id, "SHIPPED.json")
+            .get("mr_url")?
             .as_str()
             .filter(|u| !u.is_empty())
             .map(String::from)
+    }
+
+    fn run_file(&self, task_id: &str, file: &str) -> Value {
+        let f = self.root.join("runs").join(task_id).join(file);
+        match fs::read_to_string(f).map(|t| parse(&t)) {
+            Ok(Ok(v @ Value::Obj(_))) if slug(task_id, 120) => v,
+            _ => Value::Obj(Vec::new()),
+        }
     }
 }
