@@ -1,0 +1,1185 @@
+[
+ {
+  "from": null,
+  "to": null,
+  "start": null,
+  "wrote": "{\n \"status\": null,\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": null,
+  "to": "queued",
+  "start": null,
+  "wrote": "{\n \"status\": \"queued\",\n \"note\": \"ü\",\n \"failures\": 0\n}",
+  "refused": null
+ },
+ {
+  "from": null,
+  "to": "running",
+  "start": null,
+  "wrote": "{\n \"status\": \"running\",\n \"note\": \"ü\",\n \"failures\": 0\n}",
+  "refused": null
+ },
+ {
+  "from": null,
+  "to": "stopping",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> stopping is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "interrupted",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> interrupted is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "failed",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> failed is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "stalled",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> stalled is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "waits_owner",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> waits_owner is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "stopped",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> stopped is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "needs_owner",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> needs_owner is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "done",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> done is not an allowed move"
+ },
+ {
+  "from": null,
+  "to": "cancelled",
+  "start": null,
+  "wrote": "{\n \"status\": \"cancelled\",\n \"note\": \"ü\",\n \"failures\": 0\n}",
+  "refused": null
+ },
+ {
+  "from": null,
+  "to": "bogus",
+  "start": null,
+  "wrote": null,
+  "refused": "no record -> bogus is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> None is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "queued",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "queued",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> stopping is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> interrupted is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> failed is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> stalled is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "queued",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "queued",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> done is not an allowed move"
+ },
+ {
+  "from": "queued",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "queued",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "queued -> bogus is not an allowed move"
+ },
+ {
+  "from": "running",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "running -> None is not an allowed move"
+ },
+ {
+  "from": "running",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 0,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "running -> needs_owner is not an allowed move"
+ },
+ {
+  "from": "running",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 0,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "running",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "running -> bogus is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> None is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> queued is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> running is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> needs_owner is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> done is not an allowed move"
+ },
+ {
+  "from": "stopping",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopping",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopping\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopping -> bogus is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> None is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> stopping is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 2,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> stalled is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> stopped is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> done is not an allowed move"
+ },
+ {
+  "from": "interrupted",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "interrupted",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"interrupted\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "interrupted -> bogus is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> None is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "failed",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "failed",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> stopping is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> interrupted is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "failed",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> stalled is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> stopped is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "failed",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> done is not an allowed move"
+ },
+ {
+  "from": "failed",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "failed",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"failed\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "failed -> bogus is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> None is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stalled",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stalled",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> stopping is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> interrupted is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> failed is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stalled",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> stopped is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stalled",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> done is not an allowed move"
+ },
+ {
+  "from": "stalled",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stalled",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stalled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stalled -> bogus is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> None is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> stopping is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> interrupted is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> failed is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> stalled is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> needs_owner is not an allowed move"
+ },
+ {
+  "from": "waits_owner",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 0,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "waits_owner",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"waits_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "waits_owner -> bogus is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> None is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopped",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopped",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> stopping is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> interrupted is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> failed is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> stalled is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopped",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> needs_owner is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> done is not an allowed move"
+ },
+ {
+  "from": "stopped",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "stopped",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"stopped\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "stopped -> bogus is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> None is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"queued\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "needs_owner",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"running\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "needs_owner",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> stopping is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> interrupted is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> failed is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> stalled is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> stopped is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "needs_owner",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> done is not an allowed move"
+ },
+ {
+  "from": "needs_owner",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "needs_owner",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"needs_owner\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "needs_owner -> bogus is not an allowed move"
+ },
+ {
+  "from": "done",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> None is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> queued is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> running is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> stopping is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> interrupted is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> failed is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> stalled is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> waits_owner is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> stopped is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> needs_owner is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "done",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> cancelled is not an allowed move (done is final)"
+ },
+ {
+  "from": "done",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"done\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "done -> bogus is not an allowed move (done is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> None is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> queued is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> running is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> stopping is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> interrupted is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> failed is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> stalled is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> waits_owner is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> stopped is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> needs_owner is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> done is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "cancelled",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ },
+ {
+  "from": "cancelled",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"cancelled\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "cancelled -> bogus is not an allowed move (cancelled is final)"
+ },
+ {
+  "from": "bogus",
+  "to": null,
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> None is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "queued",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> queued is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "running",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> running is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "stopping",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> stopping is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "interrupted",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> interrupted is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "failed",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> failed is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "stalled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> stalled is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "waits_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> waits_owner is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "stopped",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> stopped is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "needs_owner",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> needs_owner is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "done",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> done is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "cancelled",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": null,
+  "refused": "bogus -> cancelled is not an allowed move"
+ },
+ {
+  "from": "bogus",
+  "to": "bogus",
+  "start": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\"\n}",
+  "wrote": "{\n \"key\": \"k\",\n \"status\": \"bogus\",\n \"failures\": 1,\n \"title\": \"Ünïcode \\\"q\\\" \\\\ \\t tab \\u0001 ctl é 😀 </script>\",\n \"note\": \"ü\"\n}",
+  "refused": null
+ }
+]

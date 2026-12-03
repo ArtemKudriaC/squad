@@ -1,0 +1,172 @@
+[
+ {
+  "start": "{\n \"status\": \"running\",\n \"dispatch\": 2,\n \"attempt\": 1\n}",
+  "expect": [
+   [
+    "dispatch",
+    2,
+    false
+   ],
+   [
+    "attempt",
+    1,
+    false
+   ]
+  ],
+  "data": {
+   "status": "done",
+   "dispatch": 2,
+   "attempt": 1
+  },
+  "wrote": "{\n \"status\": \"done\",\n \"dispatch\": 2,\n \"attempt\": 1,\n \"failures\": 0\n}",
+  "refused": null
+ },
+ {
+  "start": "{\n \"status\": \"running\",\n \"dispatch\": 2,\n \"attempt\": 1\n}",
+  "expect": [
+   [
+    "dispatch",
+    1,
+    false
+   ],
+   [
+    "attempt",
+    1,
+    false
+   ]
+  ],
+  "data": {
+   "status": "done",
+   "dispatch": 2,
+   "attempt": 1
+  },
+  "wrote": null,
+  "refused": "the record's dispatch is 2, not 1: squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"running\",\n \"dispatch\": 2,\n \"attempt\": 1\n}",
+  "expect": [
+   [
+    "status",
+    [
+     "running",
+     "stopping"
+    ],
+    true
+   ]
+  ],
+  "data": {
+   "status": "failed",
+   "dispatch": 2,
+   "attempt": 1
+  },
+  "wrote": "{\n \"status\": \"failed\",\n \"dispatch\": 2,\n \"attempt\": 1,\n \"failures\": 1\n}",
+  "refused": null
+ },
+ {
+  "start": "{\n \"status\": \"queued\",\n \"dispatch\": 2\n}",
+  "expect": [
+   [
+    "status",
+    [
+     "running",
+     "stopping"
+    ],
+    true
+   ]
+  ],
+  "data": {
+   "status": "failed",
+   "dispatch": 2
+  },
+  "wrote": null,
+  "refused": "the record's status is 'queued', not ('running', 'stopping'): squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"queued\",\n \"dispatch\": 2\n}",
+  "expect": [
+   [
+    "status",
+    [
+     "running"
+    ],
+    true
+   ]
+  ],
+  "data": {
+   "status": "running",
+   "dispatch": 2
+  },
+  "wrote": null,
+  "refused": "the record's status is 'queued', not ('running',): squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"queued\"\n}",
+  "expect": [
+   [
+    "session",
+    "s-1",
+    false
+   ]
+  ],
+  "data": {
+   "status": "running"
+  },
+  "wrote": null,
+  "refused": "the record's session is None, not 's-1': squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"queued\",\n \"session\": \"it's\"\n}",
+  "expect": [
+   [
+    "session",
+    "x",
+    false
+   ]
+  ],
+  "data": {
+   "status": "running",
+   "session": "it's"
+  },
+  "wrote": null,
+  "refused": "the record's session is \"it's\", not 'x': squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"queued\",\n \"ok\": true\n}",
+  "expect": [
+   [
+    "ok",
+    false,
+    false
+   ]
+  ],
+  "data": {
+   "status": "running",
+   "ok": true
+  },
+  "wrote": null,
+  "refused": "the record's ok is True, not False: squad moved on from this attempt"
+ },
+ {
+  "start": "{\n \"status\": \"queued\",\n \"n\": [\n  1,\n  \"a\",\n  null\n ]\n}",
+  "expect": [
+   [
+    "n",
+    {
+     "a": 1
+    },
+    false
+   ]
+  ],
+  "data": {
+   "status": "running",
+   "n": [
+    1,
+    "a",
+    null
+   ]
+  },
+  "wrote": null,
+  "refused": "the record's n is [1, 'a', None], not {'a': 1}: squad moved on from this attempt"
+ }
+]
