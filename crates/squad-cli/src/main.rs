@@ -441,7 +441,7 @@ fn setup(a: &[String]) -> ExitCode {
     }
     match steps(&host) {
         Ok((steps, _)) => {
-            show(&steps);
+            let _ = show(&steps); // setup prints the plan; its exit code is plan's, not setup's
             if !steps.is_empty() {
                 println!("run `squad apply` to install these units");
             }
