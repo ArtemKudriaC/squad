@@ -1,13 +1,16 @@
+use squad_adapters::services::{self, Ctl, Kind, Units};
+use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    lease_hook_output, load_machine, machine_file, AdapterForge, CommandLaunch, FileStore,
+    home, lease_hook_output, load_machine, machine_file, AdapterForge, CommandLaunch, FileStore,
     SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
-use squad_core::config::Machine;
+use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::json::{dumps, Value};
 use squad_core::queue::{Host, Load, TICK_SEC};
 use squad_core::status::status_text;
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
+use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,9 +22,12 @@ fn main() -> ExitCode {
         Some("tick") => tick(&a),
         Some("status") => status(&a),
         Some("config") => config(&a),
+        Some("setup") => setup(&a),
+        Some("plan") if a.len() == 1 => plan(),
+        Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json]"
+                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force]"
             );
             ExitCode::from(2)
         }
@@ -272,4 +278,175 @@ fn config(a: &[String]) -> ExitCode {
         println!("{}: {value} ({from})", s.key);
     }
     ExitCode::SUCCESS
+}
+
+fn host() -> Result<(Units, PathBuf), ExitCode> {
+    let fail = |e: String| {
+        eprintln!("{e}");
+        ExitCode::from(1)
+    };
+    let kind = Kind::from_env().map_err(fail)?;
+    let home = home().ok_or_else(|| fail("squad: HOME is not set".into()))?;
+    let (file, _) = machine_file();
+    let host = Units {
+        kind,
+        base: file
+            .parent()
+            .map_or_else(|| PathBuf::from("."), PathBuf::from),
+        path_env: env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into()),
+        home,
+    };
+    Ok((host, file))
+}
+
+fn steps(host: &Units) -> Result<(Vec<services::Step>, Vec<services::Unit>), ExitCode> {
+    let m = machine()?;
+    let had = services::read_record(&host.record_file()).map_err(|e| {
+        eprintln!("{e}");
+        ExitCode::from(1)
+    })?;
+    Ok((services::plan(&host.units(&m), &had), had))
+}
+
+fn show(steps: &[services::Step]) -> ExitCode {
+    if steps.is_empty() {
+        println!("no change");
+        return ExitCode::SUCCESS;
+    }
+    steps.iter().for_each(|s| println!("{}", s.line()));
+    ExitCode::from(2)
+}
+
+fn plan() -> ExitCode {
+    match host().and_then(|(h, _)| steps(&h)) {
+        Ok((steps, _)) => show(&steps),
+        Err(code) => code,
+    }
+}
+
+fn apply(force: bool) -> ExitCode {
+    let (host, _) = match host() {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    let (steps, had) = match steps(&host) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    if steps.is_empty() {
+        println!("no change");
+        return ExitCode::SUCCESS;
+    }
+    let mgr = match Ctl::from_env(host.kind, &host.home) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let (done, errors) = services::apply(&steps, &had, force, &mgr, &host.record_file());
+    done.iter().for_each(|l| println!("{l}"));
+    errors.iter().for_each(|e| eprintln!("{e}"));
+    if errors.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+fn setup(a: &[String]) -> ExitCode {
+    let answers_path = match a {
+        [_] => None,
+        [_, flag, f] if flag == "--answers" => Some(f),
+        _ => {
+            eprintln!("usage: squad setup [--answers <file>]");
+            return ExitCode::from(2);
+        }
+    };
+    let (host, file) = match host() {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    let (fresh, existing) = match fs::read_to_string(&file) {
+        Ok(text) => (
+            false,
+            parse_machine(&text).map_err(|e| e.in_file(file.display().to_string())),
+        ),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (true, Ok(Machine::default())),
+        Err(e) => (
+            false,
+            Err(ConfigError {
+                file: file.display().to_string(),
+                line: 0,
+                msg: e.to_string(),
+            }),
+        ),
+    };
+    let existing = match existing {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let stdin = io::stdin();
+    let mut lock = stdin.lock();
+    let mut answers = match answers_path {
+        None => Answers::Ask(&mut lock),
+        Some(f) => match fs::read_to_string(f)
+            .map_err(|e| format!("squad: {f}: {e}"))
+            .and_then(|t| answers_file(&t, f))
+        {
+            Ok(map) => Answers::File(map),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(1);
+            }
+        },
+    };
+    let paths = Paths {
+        base: &host.base,
+        home: &host.home,
+    };
+    let cwd = env::current_dir().ok();
+    let choice = match choose(
+        &existing,
+        fresh,
+        &host_name(),
+        cwd.as_deref().and_then(setup_q::here),
+        &paths,
+        &mut answers,
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    choice.removed.iter().for_each(|r| eprintln!("{r}"));
+    let text = render_machine(&choice.machine);
+    let old = fs::read_to_string(&file).ok();
+    if old.as_deref() == Some(text.as_str()) {
+        println!("{} is unchanged", file.display());
+    } else {
+        let written = fs::create_dir_all(&host.base).and_then(|_| fs::write(&file, &text));
+        if let Err(e) = written {
+            eprintln!("squad: {}: {e}", file.display());
+            return ExitCode::from(1);
+        }
+        println!("wrote {}", file.display());
+    }
+    if choice.apply {
+        return apply(false);
+    }
+    match steps(&host) {
+        Ok((steps, _)) => {
+            let _ = show(&steps); // setup prints the plan; its exit code is plan's, not setup's
+            if !steps.is_empty() {
+                println!("run `squad apply` to install these units");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
+    }
 }
