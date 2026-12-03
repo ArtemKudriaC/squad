@@ -1,3 +1,4 @@
+use squad_core::config::{check_paths, parse_machine, ConfigError, Machine};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::queue::{Forge, Launch, Load};
 use squad_core::{slug, Clock, Store};
@@ -9,6 +10,46 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const STATE_DIR: &str = ".claude/squad";
+
+pub fn machine_file() -> (PathBuf, bool) {
+    match std::env::var_os("SQUAD_MACHINE").filter(|f| !f.is_empty()) {
+        Some(f) => (PathBuf::from(f), true),
+        None => (
+            home()
+                .unwrap_or_default()
+                .join(".config/squad/machine.yaml"),
+            false,
+        ),
+    }
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+pub fn load_machine(path: &Path, required: bool) -> Result<Machine, ConfigError> {
+    let file = path.display().to_string();
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !required => return Ok(Machine::default()),
+        Err(e) => {
+            return Err(ConfigError {
+                file,
+                line: 0,
+                msg: e.to_string(),
+            })
+        }
+    };
+    let m = Machine {
+        file: file.clone(),
+        ..parse_machine(&text).map_err(|e| e.in_file(file))?
+    };
+    let base = path.parent().unwrap_or(Path::new("."));
+    check_paths(&m, base, home().as_deref())?;
+    Ok(m)
+}
 
 pub struct FileStore {
     pub root: PathBuf,

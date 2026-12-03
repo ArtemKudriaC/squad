@@ -1,9 +1,10 @@
 use squad_adapters::{
-    lease_hook_output, AdapterForge, CommandLaunch, FileStore, SystemClock, SystemLoad,
-    FORGE_TIMEOUT, STATE_DIR,
+    lease_hook_output, load_machine, machine_file, AdapterForge, CommandLaunch, FileStore,
+    SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
-use squad_core::json::dumps;
-use squad_core::queue::{Host, TICK_SEC};
+use squad_core::config::Machine;
+use squad_core::json::{dumps, Value};
+use squad_core::queue::{Host, Load, TICK_SEC};
 use squad_core::status::status_text;
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
@@ -17,9 +18,10 @@ fn main() -> ExitCode {
         Some("lease") => lease(&a),
         Some("tick") => tick(&a),
         Some("status") => status(&a),
+        Some("config") => config(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json]"
+                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json]"
             );
             ExitCode::from(2)
         }
@@ -96,12 +98,12 @@ fn tick(a: &[String]) -> ExitCode {
         }
         Err(code) => return code,
     };
-    let load_max = match number("SQUAD_LOAD_MAX") {
-        Ok(Some(n)) if !n.is_finite() || n < 0.0 => {
-            eprintln!("squad: SQUAD_LOAD_MAX is {n}; it is a number from 0 up");
-            return ExitCode::from(1);
-        }
+    let load_max = match load_env() {
         Ok(n) => n,
+        Err(code) => return code,
+    };
+    let machine = match machine() {
+        Ok(m) => m,
         Err(code) => return code,
     };
     let Some(root) = state_root() else {
@@ -129,6 +131,7 @@ fn tick(a: &[String]) -> ExitCode {
         forge: &forge,
         launch: &launch,
         load_max,
+        machine: &machine,
     };
     let p = &a[1];
     let mut failed = false;
@@ -188,4 +191,85 @@ fn number(name: &str) -> Result<Option<f64>, ExitCode> {
             ExitCode::from(1)
         }),
     }
+}
+
+fn load_env() -> Result<Option<f64>, ExitCode> {
+    match number("SQUAD_LOAD_MAX")? {
+        Some(n) if !n.is_finite() || n < 0.0 => {
+            eprintln!("squad: SQUAD_LOAD_MAX is {n}; it is a number from 0 up");
+            Err(ExitCode::from(1))
+        }
+        n => Ok(n),
+    }
+}
+
+fn machine() -> Result<Machine, ExitCode> {
+    let (file, required) = machine_file();
+    load_machine(&file, required).map_err(|e| {
+        eprintln!("{e}");
+        ExitCode::from(1)
+    })
+}
+
+fn config(a: &[String]) -> ExitCode {
+    let json = a.get(2).map(String::as_str) == Some("--json");
+    if a.len() < 2 || !slug(&a[1], 61) || a.len() > 3 || a.len() == 3 && !json {
+        eprintln!("usage: squad config <project> [--json]");
+        return ExitCode::from(2);
+    }
+    let p = &a[1];
+    let (load_env, machine) = match (load_env(), machine()) {
+        (Ok(l), Ok(m)) => (l, m),
+        (Err(code), _) | (_, Err(code)) => return code,
+    };
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    let state = root.join(STATE_DIR);
+    let engine = Engine {
+        store: FileStore::new(&state),
+        clock: SystemClock,
+    };
+    let project = match engine.project(p) {
+        Ok(pr) => pr,
+        Err(e) => {
+            let file = state.join(p).join("squad.yaml");
+            eprintln!("{}:{}: {}", file.display(), e.line, e.msg);
+            return ExitCode::from(1);
+        }
+    };
+    let set = engine.settings(p, &project, &machine, load_env, SystemLoad.cpus());
+    let at = |source: &str, at: &str| match source {
+        "project" | "state" => state.join(at).display().to_string(),
+        _ => at.to_string(),
+    };
+    if json {
+        let rows = set.iter().map(|s| {
+            let row = vec![
+                ("value".to_string(), s.value.clone()),
+                ("source".to_string(), Value::str(s.source)),
+                ("at".to_string(), Value::str(&at(s.source, &s.at))),
+            ];
+            (s.key.clone(), Value::Obj(row))
+        });
+        println!("{}", dumps(&Value::Obj(rows.collect()), Some(1)));
+        return ExitCode::SUCCESS;
+    }
+    for s in &set {
+        let value = match &s.value {
+            Value::Str(t) if !t.is_empty() => t.clone(),
+            v => dumps(v, None),
+        };
+        let at = at(s.source, &s.at);
+        let from = if at.is_empty() {
+            s.source.to_string()
+        } else {
+            format!("{} {at}", s.source)
+        };
+        println!("{}: {value} ({from})", s.key);
+    }
+    ExitCode::SUCCESS
 }

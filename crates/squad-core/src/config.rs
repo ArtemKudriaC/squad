@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -7,7 +8,16 @@ pub struct Config {
     pub repos: Vec<String>,
     pub worker_command: Vec<String>,
     pub worker_resume: Vec<String>,
+    pub name: String,
+    pub lead: String,
+    pub merge: Vec<(String, String)>,
+    pub test_command: Vec<String>,
+    pub secrets: Vec<(String, String)>,
 }
+
+const MERGERS: [&str; 3] = ["auto", "lead", "owner"];
+// ponytail: known token prefixes only; the core may not name a forge, so fine-grained forge tokens pass this scan.
+const TOKEN_MARKS: [&str; 6] = ["glpat-", "ghp_", "gho_", "ghs_", "sk-ant-", "xoxb-"];
 
 impl Default for Config {
     fn default() -> Self {
@@ -17,24 +27,69 @@ impl Default for Config {
             repos: Vec::new(),
             worker_command: Vec::new(),
             worker_resume: vec!["--resume".into(), "{session}".into()],
+            name: String::new(),
+            lead: String::new(),
+            merge: vec![
+                ("low".into(), "auto".into()),
+                ("medium".into(), "owner".into()),
+                ("high".into(), "owner".into()),
+            ],
+            test_command: Vec::new(),
+            secrets: Vec::new(),
         }
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Machine {
+    pub file: String,
+    pub name: String,
+    pub workers_max: Option<(u32, usize)>,
+    pub load_max: Option<(f64, usize)>,
+    pub schedules: Vec<Schedule>,
+    pub projects: Vec<Project>,
+    pub secrets: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Schedule {
+    pub name: String,
+    pub every: String,
+    pub at: String,
+    pub command: Vec<String>,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Project {
+    pub name: String,
+    pub path: String,
+    pub line: usize,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct ConfigError {
+    pub file: String,
     pub line: usize,
     pub msg: String,
 }
 
+impl ConfigError {
+    pub fn in_file(mut self, file: impl Into<String>) -> Self {
+        self.file = file.into();
+        self
+    }
+}
+
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "squad.yaml:{}: {}", self.line, self.msg)
+        write!(f, "{}:{}: {}", self.file, self.line, self.msg)
     }
 }
 
 fn fail<T>(line: usize, msg: impl Into<String>) -> Result<T, ConfigError> {
     Err(ConfigError {
+        file: String::new(),
         line,
         msg: msg.into(),
     })
@@ -43,9 +98,11 @@ fn fail<T>(line: usize, msg: impl Into<String>) -> Result<T, ConfigError> {
 #[derive(Debug)]
 enum Node {
     Scalar(String),
-    List(Vec<String>),
+    List(Vec<(usize, Node)>),
     Map(Vec<(usize, String, Node)>),
 }
+
+type Fields = Vec<(usize, String, Node)>;
 
 struct Line {
     no: usize,
@@ -57,8 +114,53 @@ fn is_item(text: &str) -> bool {
     text == "-" || text.starts_with("- ")
 }
 
-// ponytail: a YAML subset (block maps, scalar lists, flow lists, quotes, comments); anything else is refused with its line.
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
+    squad(text).map_err(|e| e.in_file("squad.yaml"))
+}
+
+pub fn parse_machine(text: &str) -> Result<Machine, ConfigError> {
+    machine(text).map_err(|e| e.in_file("machine.yaml"))
+}
+
+pub fn lines(text: &str) -> Result<Vec<(String, usize)>, ConfigError> {
+    fn walk(n: &Node, path: &str, out: &mut Vec<(String, usize)>) {
+        if let Node::Map(m) = n {
+            for (no, k, v) in m {
+                let p = dotted(path, k);
+                out.push((p.clone(), *no));
+                walk(v, &p, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&doc(text)?, "", &mut out);
+    Ok(out)
+}
+
+fn dotted(path: &str, k: &str) -> String {
+    if path.is_empty() {
+        k.to_string()
+    } else {
+        format!("{path}.{k}")
+    }
+}
+
+pub fn check_paths(m: &Machine, base: &Path, home: Option<&Path>) -> Result<(), ConfigError> {
+    for p in &m.projects {
+        let full = match (p.path.strip_prefix("~/"), home) {
+            (Some(rest), Some(h)) => h.join(rest),
+            _ => base.join(&p.path),
+        };
+        if !full.is_dir() {
+            let why = format!("project {}: path {} does not exist", p.name, p.path);
+            return fail(p.line, why).map_err(|e| e.in_file(m.file.clone()));
+        }
+    }
+    Ok(())
+}
+
+// ponytail: a YAML subset (block maps, lists of plain values or of maps, flow lists, quotes, comments); anything else is refused with its line.
+fn doc(text: &str) -> Result<Node, ConfigError> {
     let mut lines = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let no = i + 1;
@@ -70,10 +172,32 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
         if trimmed.starts_with('\t') {
             return fail(no, "a tab in the indentation; indent with spaces");
         }
+        let (indent, text) = (body.len() - trimmed.len(), trimmed.trim_end());
+        if let Some(rest) = text.strip_prefix('-').filter(|_| is_item(text)) {
+            let content = rest.trim_start();
+            let bare = |k: &str| {
+                !k.is_empty()
+                    && k.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+            };
+            if !content.starts_with(['[', '-']) && key_of(content).is_some_and(|(k, _)| bare(k)) {
+                lines.push(Line {
+                    no,
+                    indent,
+                    text: "-".into(),
+                });
+                lines.push(Line {
+                    no,
+                    indent: indent + 1 + rest.len() - content.len(),
+                    text: content.into(),
+                });
+                continue;
+            }
+        }
         lines.push(Line {
             no,
-            indent: body.len() - trimmed.len(),
-            text: trimmed.trim_end().to_string(),
+            indent,
+            text: text.into(),
         });
     }
     let mut i = 0;
@@ -85,7 +209,26 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     if let Some(l) = lines.get(i) {
         return fail(l.no, "unexpected indentation");
     }
-    resource(root)
+    secrets_in(&root, "", 1)?;
+    Ok(root)
+}
+
+fn secrets_in(n: &Node, path: &str, no: usize) -> Result<(), ConfigError> {
+    match n {
+        Node::Scalar(s) if !reference(s) && TOKEN_MARKS.iter().any(|m| s.contains(m)) => fail(
+            no,
+            format!(
+                "{path} holds a secret as a value; give a reference: env:NAME or keychain:NAME"
+            ),
+        ),
+        Node::Scalar(_) => Ok(()),
+        Node::List(items) => items
+            .iter()
+            .try_for_each(|(no, v)| secrets_in(v, path, *no)),
+        Node::Map(m) => m
+            .iter()
+            .try_for_each(|(no, k, v)| secrets_in(v, &dotted(path, k), *no)),
+    }
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -110,16 +253,23 @@ fn block(lines: &[Line], i: &mut usize, indent: usize) -> Result<Node, ConfigErr
             .get(*i)
             .filter(|l| l.indent == indent && is_item(&l.text))
         {
-            let v = l.text[1..].trim();
-            if v.is_empty() || v.starts_with('[') || is_item(v) || key_of(v).is_some() {
-                return fail(l.no, "a list item must be a plain value");
-            }
-            items.push(scalar(v, l.no)?);
+            let (no, v) = (l.no, l.text[1..].trim());
             *i += 1;
+            if v.is_empty() {
+                match lines.get(*i) {
+                    Some(n) if n.indent > indent => items.push((no, block(lines, i, n.indent)?)),
+                    _ => return fail(no, "a list item is empty"),
+                }
+                continue;
+            }
+            if v.starts_with('[') || is_item(v) {
+                return fail(no, "a list item must be a plain value");
+            }
+            items.push((no, Node::Scalar(scalar(v, no)?)));
         }
         return Ok(Node::List(items));
     }
-    let mut map: Vec<(usize, String, Node)> = Vec::new();
+    let mut map: Fields = Vec::new();
     while let Some(l) = lines.get(*i).filter(|l| l.indent >= indent) {
         if l.indent > indent {
             return fail(l.no, "unexpected indentation");
@@ -152,11 +302,10 @@ fn key_of(text: &str) -> Option<(&str, &str)> {
         let rest = text[close + 1..].strip_prefix(':')?;
         return (rest.is_empty() || rest.starts_with(' ')).then(|| (&text[..=close], rest.trim()));
     }
-    if let Some(k) = text.strip_suffix(':') {
-        return Some((k, ""));
+    if let Some(at) = text.find(": ") {
+        return Some((&text[..at], text[at + 2..].trim()));
     }
-    let at = text.find(": ")?;
-    Some((&text[..at], text[at + 2..].trim()))
+    text.strip_suffix(':').map(|k| (k, ""))
 }
 
 fn value(text: &str, no: usize) -> Result<Node, ConfigError> {
@@ -174,7 +323,7 @@ fn value(text: &str, no: usize) -> Result<Node, ConfigError> {
         if part.is_empty() || part.starts_with('[') || part.starts_with('{') {
             return fail(no, "a list item must be a plain value");
         }
-        items.push(scalar(part, no)?);
+        items.push((no, Node::Scalar(scalar(part, no)?)));
     }
     Ok(Node::List(items))
 }
@@ -193,22 +342,21 @@ fn scalar(text: &str, no: usize) -> Result<String, ConfigError> {
     Ok(t.to_string())
 }
 
-fn resource(root: Node) -> Result<Config, ConfigError> {
-    let mut cfg = Config::default();
-    let (mut api, mut kind) = (None, None);
-    for (no, k, v) in fields(root, 1, "the document")? {
+fn resource(text: &str, want: &str) -> Result<(String, Fields), ConfigError> {
+    let (mut api, mut kind, mut name, mut spec) = (None, None, String::new(), Vec::new());
+    for (no, k, v) in fields(doc(text)?, 1, "the document")? {
         match k.as_str() {
-            "apiVersion" => api = Some((no, text(v, no, &k)?)),
-            "kind" => kind = Some((no, text(v, no, &k)?)),
+            "apiVersion" => api = Some((no, text_of(v, no, &k)?)),
+            "kind" => kind = Some((no, text_of(v, no, &k)?)),
             "metadata" => {
                 for (no, k, v) in fields(v, no, "metadata")? {
                     match k.as_str() {
-                        "name" => drop(text(v, no, "metadata.name")?),
+                        "name" => name = text_of(v, no, "metadata.name")?,
                         _ => return fail(no, format!("unknown key metadata.{k}")),
                     }
                 }
             }
-            "spec" => spec(v, no, &mut cfg)?,
+            "spec" => spec = fields(v, no, "spec")?,
             _ => return fail(no, format!("unknown key {k}")),
         }
     }
@@ -218,39 +366,28 @@ fn resource(root: Node) -> Result<Config, ConfigError> {
         None => return fail(1, "apiVersion: squad/v1 is missing"),
     }
     match kind {
-        Some((_, k)) if k == "Squad" => Ok(cfg),
-        Some((no, k)) => fail(no, format!("kind is {k}, not Squad")),
-        None => fail(1, "kind: Squad is missing"),
+        Some((_, k)) if k == want => Ok((name, spec)),
+        Some((no, k)) => fail(no, format!("kind is {k}, not {want}")),
+        None => fail(1, format!("kind: {want} is missing")),
     }
 }
 
-fn spec(v: Node, no: usize, cfg: &mut Config) -> Result<(), ConfigError> {
-    for (no, k, v) in fields(v, no, "spec")? {
+fn squad(text: &str) -> Result<Config, ConfigError> {
+    let (name, spec) = resource(text, "Squad")?;
+    let mut cfg = Config {
+        name,
+        ..Config::default()
+    };
+    for (no, k, v) in spec {
         match k.as_str() {
             "workers" => {
-                for (no, k, v) in fields(v, no, "spec.workers")? {
-                    if k != "max" {
-                        return fail(no, format!("unknown key spec.workers.{k}"));
-                    }
-                    let t = text(v, no, "spec.workers.max")?;
-                    let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-                    cfg.workers_max = match t.parse() {
-                        Ok(n @ 1..=10) if digits => n,
-                        _ => {
-                            let why =
-                                format!("spec.workers.max is {t}, not a whole number from 1 to 10");
-                            return fail(no, why);
-                        }
-                    };
+                if let Some((n, _)) = max_of(v, no, "spec.workers", 10)? {
+                    cfg.workers_max = n;
                 }
             }
             "worker" => {
                 for (no, k, v) in fields(v, no, "spec.worker")? {
-                    let argv = match v {
-                        Node::List(items) => items,
-                        Node::Scalar(s) => s.split_whitespace().map(String::from).collect(),
-                        Node::Map(_) => return fail(no, format!("spec.worker.{k} must be a list")),
-                    };
+                    let argv = argv(v, no, &format!("spec.worker.{k}"))?;
                     match k.as_str() {
                         "command" => cfg.worker_command = argv,
                         "resume" => cfg.worker_resume = argv,
@@ -258,24 +395,232 @@ fn spec(v: Node, no: usize, cfg: &mut Config) -> Result<(), ConfigError> {
                     }
                 }
             }
-            "cardsDir" => {
-                cfg.cards_dir = text(v, no, "spec.cardsDir")?;
-                if cfg.cards_dir.is_empty() {
-                    return fail(no, "spec.cardsDir is empty");
+            "cardsDir" => cfg.cards_dir = filled(v, no, "spec.cardsDir")?,
+            "repos" => cfg.repos = plain(items(v, no, "spec.repos")?)?,
+            "lead" => cfg.lead = filled(v, no, "spec.lead")?,
+            "merge" => {
+                for (no, risk, v) in fields(v, no, "spec.merge")? {
+                    let Some(rule) = cfg.merge.iter_mut().find(|(r, _)| *r == risk) else {
+                        return fail(no, format!("unknown key spec.merge.{risk}"));
+                    };
+                    let who = text_of(v, no, &format!("spec.merge.{risk}"))?;
+                    if !MERGERS.contains(&who.as_str()) {
+                        let why = format!("spec.merge.{risk} is {who}, not auto, lead or owner");
+                        return fail(no, why);
+                    }
+                    rule.1 = who;
                 }
             }
-            "repos" => match v {
-                Node::List(items) => cfg.repos = items,
-                Node::Scalar(s) if s.is_empty() => cfg.repos = Vec::new(),
-                _ => return fail(no, "spec.repos must be a list"),
-            },
+            "test" => {
+                for (no, k, v) in fields(v, no, "spec.test")? {
+                    if k != "command" {
+                        return fail(no, format!("unknown key spec.test.{k}"));
+                    }
+                    cfg.test_command = argv(v, no, "spec.test.command")?;
+                }
+            }
+            "secrets" => cfg.secrets = secrets(v, no)?,
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }
-    Ok(())
+    Ok(cfg)
 }
 
-fn fields(v: Node, no: usize, what: &str) -> Result<Vec<(usize, String, Node)>, ConfigError> {
+fn machine(text: &str) -> Result<Machine, ConfigError> {
+    let (name, spec) = resource(text, "Machine")?;
+    let mut m = Machine {
+        file: "machine.yaml".into(),
+        name,
+        ..Machine::default()
+    };
+    for (no, k, v) in spec {
+        match k.as_str() {
+            "workers" => m.workers_max = max_of(v, no, "spec.workers", 20)?,
+            "load" => {
+                for (no, k, v) in fields(v, no, "spec.load")? {
+                    if k != "max" {
+                        return fail(no, format!("unknown key spec.load.{k}"));
+                    }
+                    let t = text_of(v, no, "spec.load.max")?;
+                    let decimal = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+                    match t.parse::<f64>() {
+                        Ok(n) if decimal && n > 0.0 && n.is_finite() => m.load_max = Some((n, no)),
+                        _ => {
+                            return fail(no, format!("spec.load.max is {t}, not a number above 0"))
+                        }
+                    }
+                }
+            }
+            "schedules" => {
+                for (no, item) in items(v, no, "spec.schedules")? {
+                    let s = schedule(item, no)?;
+                    if let Some(first) = m.schedules.iter().find(|o| o.name == s.name) {
+                        let why = format!(
+                            "schedule {} is set twice (first at line {})",
+                            s.name, first.line
+                        );
+                        return fail(no, why);
+                    }
+                    m.schedules.push(s);
+                }
+            }
+            "projects" => {
+                for (no, item) in items(v, no, "spec.projects")? {
+                    let p = project(item, no)?;
+                    if m.projects.iter().any(|o| o.name == p.name) {
+                        return fail(no, format!("project {} is set twice", p.name));
+                    }
+                    m.projects.push(p);
+                }
+            }
+            "secrets" => m.secrets = secrets(v, no)?,
+            _ => return fail(no, format!("unknown key spec.{k}")),
+        }
+    }
+    Ok(m)
+}
+
+fn project(item: Node, no: usize) -> Result<Project, ConfigError> {
+    let mut p = Project {
+        line: no,
+        ..Project::default()
+    };
+    for (no, k, v) in fields(item, no, "a project")? {
+        match k.as_str() {
+            "name" => p.name = filled(v, no, "project name")?,
+            "path" => p.path = filled(v, no, "project path")?,
+            _ => return fail(no, format!("unknown key spec.projects.{k}")),
+        }
+    }
+    if p.name.is_empty() || p.path.is_empty() {
+        return fail(no, "a project needs a name and a path");
+    }
+    Ok(p)
+}
+
+fn schedule(item: Node, no: usize) -> Result<Schedule, ConfigError> {
+    let mut s = Schedule {
+        line: no,
+        ..Schedule::default()
+    };
+    for (no, k, v) in fields(item, no, "a schedule")? {
+        match k.as_str() {
+            "name" => s.name = filled(v, no, "schedule name")?,
+            "every" => {
+                s.every = text_of(v, no, "schedule every")?;
+                let (n, unit) = match s.every.is_ascii() {
+                    true => s.every.split_at(s.every.len().saturating_sub(1)),
+                    false => ("", ""),
+                };
+                let count = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+                if !count || n.parse::<u64>().map_or(true, |n| n == 0) || !"smhd".contains(unit) {
+                    let why = format!(
+                        "every is {}, not a count above 0 then s, m, h or d",
+                        s.every
+                    );
+                    return fail(no, why);
+                }
+            }
+            "at" => {
+                s.at = text_of(v, no, "schedule at")?;
+                let ok =
+                    s.at.split_once(':')
+                        .filter(|(h, m)| h.len() == 2 && m.len() == 2)
+                        .is_some_and(|(h, m)| {
+                            h.parse::<u8>().is_ok_and(|h| h < 24)
+                                && m.parse::<u8>().is_ok_and(|m| m < 60)
+                        });
+                if !ok {
+                    return fail(no, format!("at is {}, not a time HH:MM", s.at));
+                }
+            }
+            "command" => s.command = argv(v, no, "schedule command")?,
+            _ => return fail(no, format!("unknown key spec.schedules.{k}")),
+        }
+    }
+    if s.name.is_empty() {
+        return fail(no, "a schedule needs a name");
+    }
+    if s.every.is_empty() == s.at.is_empty() {
+        return fail(
+            no,
+            format!("schedule {} needs every or at, not both", s.name),
+        );
+    }
+    if s.command.is_empty() {
+        return fail(no, format!("schedule {} needs a command", s.name));
+    }
+    Ok(s)
+}
+
+fn secrets(v: Node, no: usize) -> Result<Vec<(String, String)>, ConfigError> {
+    let mut out = Vec::new();
+    for (no, k, v) in fields(v, no, "spec.secrets")? {
+        let r = text_of(v, no, &format!("spec.secrets.{k}"))?;
+        if !reference(&r) {
+            let why =
+                format!("spec.secrets.{k} is a value; give a reference: env:NAME or keychain:NAME");
+            return fail(no, why);
+        }
+        out.push((k, r));
+    }
+    Ok(out)
+}
+
+fn max_of(v: Node, no: usize, what: &str, hi: u32) -> Result<Option<(u32, usize)>, ConfigError> {
+    let mut out = None;
+    for (no, k, v) in fields(v, no, what)? {
+        if k != "max" {
+            return fail(no, format!("unknown key {what}.{k}"));
+        }
+        let t = text_of(v, no, &format!("{what}.max"))?;
+        let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        out = match t.parse() {
+            Ok(n) if digits && (1..=hi).contains(&n) => Some((n, no)),
+            _ => {
+                let why = format!("{what}.max is {t}, not a whole number from 1 to {hi}");
+                return fail(no, why);
+            }
+        };
+    }
+    Ok(out)
+}
+
+fn filled(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
+    let t = text_of(v, no, what)?;
+    if t.is_empty() {
+        return fail(no, format!("{what} is empty"));
+    }
+    Ok(t)
+}
+
+fn argv(v: Node, no: usize, what: &str) -> Result<Vec<String>, ConfigError> {
+    match v {
+        Node::List(items) => plain(items),
+        Node::Scalar(s) => Ok(s.split_whitespace().map(String::from).collect()),
+        Node::Map(_) => fail(no, format!("{what} must be a list")),
+    }
+}
+
+fn plain(items: Vec<(usize, Node)>) -> Result<Vec<String>, ConfigError> {
+    items
+        .into_iter()
+        .map(|(no, n)| match n {
+            Node::Scalar(s) => Ok(s),
+            _ => fail(no, "a list item must be a plain value"),
+        })
+        .collect()
+}
+
+fn items(v: Node, no: usize, what: &str) -> Result<Vec<(usize, Node)>, ConfigError> {
+    match v {
+        Node::List(items) => Ok(items),
+        Node::Scalar(s) if s.is_empty() => Ok(Vec::new()),
+        _ => fail(no, format!("{what} must be a list")),
+    }
+}
+
+fn fields(v: Node, no: usize, what: &str) -> Result<Fields, ConfigError> {
     match v {
         Node::Map(m) => Ok(m),
         Node::Scalar(s) if s.is_empty() => Ok(Vec::new()),
@@ -283,9 +628,14 @@ fn fields(v: Node, no: usize, what: &str) -> Result<Vec<(usize, String, Node)>, 
     }
 }
 
-fn text(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
+fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
     match v {
         Node::Scalar(s) => Ok(s),
         _ => fail(no, format!("{what} must be a single value")),
     }
+}
+
+fn reference(r: &str) -> bool {
+    matches!(r.split_once(':'), Some(("env" | "keychain", n))
+        if !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)))
 }

@@ -1,4 +1,5 @@
 use squad_adapters::{AdapterForge, CommandLaunch, FileStore, FORGE_TIMEOUT};
+use squad_core::config::Machine;
 use squad_core::fence::Want;
 use squad_core::json::{parse, Value};
 use squad_core::queue::{Host, Launch, Load, Step};
@@ -113,6 +114,7 @@ impl World {
             forge: &forge,
             launch: &launch,
             load_max,
+            machine: &Machine::default(),
         };
         let steps = self.engine(now).tick("p", &host).unwrap();
         steps.iter().map(Step::to_string).collect()
@@ -337,6 +339,7 @@ fn a_start_that_loses_the_compare_and_set_starts_nothing() {
         forge: &forge,
         launch: &launch,
         load_max: Some(1000.0),
+        machine: &Machine::default(),
     };
     let steps: Vec<String> = e
         .tick("p", &host)

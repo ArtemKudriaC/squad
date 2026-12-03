@@ -98,9 +98,9 @@ judged on its own, so a blocked card never holds the cards behind it. The first 
 | `after` | an `after:` card has not merged | `after` |
 | `limit` | the record's `hold` is `limit` and its `until` is still ahead | `limit` |
 | `touches` | a running card of the same repo, in any project, shares a `touches:` path | `touches` |
-| `slots` | the project runs its cap (`<p>/model.json` `workers`, 1 to 10, default 3) | `slots` |
-| `machine` | the machine runs its cap (`config.json` `max_workers`, 1 to 20, default 6) | `machine` |
-| `load` | the 1-minute load average is not below `SQUAD_LOAD_MAX`, default 2 x the CPU count | new |
+| `slots` | the project runs its cap (`workers.max`: squad.yaml, else `<p>/model.json` `workers`, default 3; [config.md](config.md)) | `slots` |
+| `machine` | the machine runs its cap over all projects (`machine.workers.max`: machine.yaml, else `config.json` `max_workers`, default 6) | `machine` |
+| `load` | the 1-minute load average is not below `machine.load.max`: `SQUAD_LOAD_MAX`, else machine.yaml, default 2 x the CPU count | new |
 | `start` | the worker did not start; the record goes back to queued | Python failed the record |
 
 Python's `main` (main is red) and `drift` (base: moved) holds need adapters this repo does not have yet; they come with
@@ -120,24 +120,8 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
 
 ## squad.yaml
 
-```yaml
-apiVersion: squad/v1
-kind: Squad
-metadata:
-  name: ai-core
-spec:
-  workers:
-    max: 3          # 1 to 10; default 3
-  cardsDir: cards   # default cards
-  repos: [ai-core]  # default []
-  worker:
-    command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # default none: no card starts
-    resume: [--resume, "{session}"]   # default; added to command when a worker continues its session
-```
-
-An unknown key, a wrong kind or apiVersion, or a value out of range is an error with its line:
-`squad.yaml:7: unknown key spec.foo`. The parser reads a YAML subset: block maps, lists of plain values, `[a, b]`
-lists, quotes and comments. Anchors, tags and multi-line strings are refused with their line.
+A project's `<p>/squad.yaml` and the machine's `machine.yaml`, their keys, defaults, errors and sources:
+[config.md](config.md). `squad config <p> [--json]` prints each effective value with its source.
 
 ## Worker launch
 

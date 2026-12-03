@@ -1,4 +1,5 @@
 use squad_adapters::FileStore;
+use squad_core::config::{parse_machine, Machine};
 use squad_core::json::{parse, Value};
 use squad_core::queue::{Entry, Forge, Host, Launch, Load, Step};
 use squad_core::{Clock, Engine};
@@ -119,6 +120,7 @@ struct World {
     forge: FakeForge,
     launch: FakeLaunch,
     load_max: Option<f64>,
+    machine: Machine,
 }
 
 impl World {
@@ -132,6 +134,7 @@ impl World {
             forge: FakeForge::default(),
             launch: FakeLaunch::default(),
             load_max: None,
+            machine: Machine::default(),
         }
     }
 
@@ -151,6 +154,7 @@ impl World {
             forge: &self.forge,
             launch: &self.launch,
             load_max: self.load_max,
+            machine: &self.machine,
         }
     }
 
@@ -779,4 +783,78 @@ fn a_workers_dir_that_cannot_be_read_fails_the_tick_and_starts_nothing() {
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(r.is_err());
     assert!(w.started().is_empty());
+}
+
+fn squad_yaml(w: &World, p: &str, max: u32) {
+    fs::create_dir_all(w.dir.join(p)).unwrap();
+    fs::write(
+        w.dir.join(p).join("squad.yaml"),
+        format!("apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: {max}\n  worker:\n    command: [worker]\n"),
+    )
+    .unwrap();
+}
+
+fn machine_yaml(spec: &str) -> Machine {
+    parse_machine(&format!(
+        "apiVersion: squad/v1\nkind: Machine\nspec:\n{spec}"
+    ))
+    .unwrap()
+}
+
+#[test]
+fn the_project_cap_comes_from_squad_yaml_over_model_json() {
+    let w = World::new("cap-yaml");
+    w.cap(5);
+    squad_yaml(&w, "p", 1);
+    w.running("p", "busy", "");
+    w.card("p", "k", "");
+    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    assert_eq!(
+        (e.kind.as_str(), e.text.as_str()),
+        ("slots", "1 workers run")
+    );
+}
+
+#[test]
+fn the_machine_cap_from_machine_yaml_wins_over_the_sum_of_project_caps() {
+    let mut w = World::new("machine-yaml");
+    fs::write(w.dir.join("config.json"), r#"{"max_workers": 20}"#).unwrap();
+    w.machine = machine_yaml("  workers:\n    max: 4\n");
+    for p in ["p", "q"] {
+        squad_yaml(&w, p, 3);
+        for k in ["a", "b", "c"] {
+            w.card(p, k, "");
+            waiting_or_started(w.engine(T0).run(p, k, &w.host()).unwrap());
+        }
+    }
+    assert_eq!(w.started(), vec!["p/a", "p/b", "p/c", "q/a"]);
+    let steps = w.engine(T0 + 60.0).tick("q", &w.host()).unwrap();
+    assert_eq!(
+        blockers(&steps),
+        vec![pair("b", "machine"), pair("c", "machine")]
+    );
+    let e = waiting(w.engine(T0 + 60.0).run("q", "b", &w.host()).unwrap());
+    assert_eq!(e.text, "the machine runs 4 of 4 workers");
+}
+
+fn waiting_or_started(step: Step) {
+    assert!(
+        matches!(step, Step::Waiting(_) | Step::Started(_)),
+        "{step:?}"
+    );
+}
+
+#[test]
+fn the_load_limit_comes_from_machine_yaml_and_env_wins() {
+    let mut w = World::new("load-yaml");
+    w.card("p", "k", "");
+    w.load = FakeLoad(Some(5.5), 4);
+    w.machine = machine_yaml("  load:\n    max: 5.5\n");
+    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    assert_eq!(e.text, "the 1-minute load average 5.50 is not below 5.5");
+    w.load_max = Some(6.0);
+    assert_eq!(
+        blockers(&w.engine(T0).tick("p", &w.host()).unwrap()),
+        vec![pair("k", "started")]
+    );
 }
