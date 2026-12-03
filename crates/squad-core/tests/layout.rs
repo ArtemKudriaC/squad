@@ -1,5 +1,6 @@
 use squad_core::config::{
-    check_paths, lines, parse, parse_machine, Config, Machine, Project, Schedule,
+    check_paths, lines, parse, parse_jobs, parse_machine, render_machine, Config, Machine, Project,
+    Schedule,
 };
 use std::fs;
 use std::path::Path;
@@ -93,6 +94,8 @@ fn a_good_machine_yaml_parses() {
                     every: "10m".into(),
                     at: String::new(),
                     command: s(&["bin/drain"]),
+                    project: "ai-core".into(),
+                    log: "queue/log/drain.log".into(),
                     line: 11,
                 },
                 Schedule {
@@ -100,15 +103,17 @@ fn a_good_machine_yaml_parses() {
                     every: String::new(),
                     at: "07:30".into(),
                     command: s(&["bin/morning-digest"]),
-                    line: 14,
+                    line: 16,
+                    ..Schedule::default()
                 },
             ],
             projects: vec![Project {
                 name: "ai-core".into(),
                 path: "~/IdeaProjects/ai-core".into(),
-                line: 18,
+                line: 20,
             }],
             secrets: vec![("SLACK_TOKEN".into(), "keychain:squad-slack".into())],
+            path: "/opt/homebrew/bin:/usr/bin:/bin".into(),
         }
     );
 }
@@ -291,7 +296,10 @@ fn wrong_types_and_unknown_keys_name_their_line() {
         (machine_err(&format!("{MA}  projects:\n  - name: a\n    path: x\n  - name: a\n    path: y\n")), "machine.yaml:9: project a is set twice"),
         (machine_err(&format!("{MA}  schedules:\n  - name: a\n    every: 0m\n    command: x\n")), "machine.yaml:8: every is 0m, not a count above 0 then s, m, h or d"),
         (machine_err(&format!("{MA}  schedules:\n  - name: a\n    every: 5w\n    command: x\n")), "machine.yaml:8: every is 5w, not a count above 0 then s, m, h or d"),
-        (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: \"24:00\"\n    command: x\n")), "machine.yaml:8: at is 24:00, not a time HH:MM"),
+        (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: \"24:00\"\n    command: x\n")), "machine.yaml:8: at is 24:00, not a time HH:MM, login or boot"),
+        (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: lunch\n    command: x\n")), "machine.yaml:8: at is lunch, not a time HH:MM, login or boot"),
+        (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: boot\n    command: x\n    project: p\n")), "machine.yaml:7: schedule a: project p is not in spec.projects"),
+        (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: boot\n    command: x\n    log: ''\n")), "machine.yaml:10: schedule log is empty"),
         (machine_err(&format!("{MA}  schedules:\n  - name: a\n    at: \"07:30\"\n")), "machine.yaml:7: schedule a needs a command"),
         (machine_err(&format!("{MA}  schedules:\n  - every: 1m\n    command: x\n")), "machine.yaml:7: a schedule needs a name"),
         (machine_err(&format!("{MA}  schedules:\n  -\n")), "machine.yaml:7: a list item is empty"),
@@ -354,5 +362,72 @@ fn a_reference_that_looks_like_a_token_is_allowed() {
     assert_eq!(
         cfg.secrets,
         vec![("A".to_string(), "keychain:sk-ant-prod".to_string())]
+    );
+}
+
+fn no_lines(mut m: Machine) -> Machine {
+    m.workers_max = m.workers_max.map(|(n, _)| (n, 0));
+    m.load_max = m.load_max.map(|(n, _)| (n, 0));
+    m.schedules.iter_mut().for_each(|s| s.line = 0);
+    m.projects.iter_mut().for_each(|p| p.line = 0);
+    m
+}
+
+#[test]
+fn render_machine_writes_what_parse_machine_reads() {
+    let doc = parse_machine(&blocks("yaml")[2]).unwrap();
+    let text = render_machine(&doc);
+    assert_eq!(no_lines(parse_machine(&text).unwrap()), no_lines(doc));
+    assert_eq!(render_machine(&parse_machine(&text).unwrap()), text);
+    let odd = Machine {
+        name: "box".into(),
+        schedules: vec![Schedule {
+            name: "odd".into(),
+            at: "login".into(),
+            command: s(&[
+                "sh",
+                "-c",
+                "a, b: c # d",
+                "say \"hi\" \\ there",
+                "",
+                "-",
+                "~",
+                "@x",
+            ]),
+            log: "~/logs/odd.log".into(),
+            ..Schedule::default()
+        }],
+        ..Machine::default()
+    };
+    let text = render_machine(&odd);
+    assert!(
+        text.contains("    command:\n    - sh\n    - -c\n    - \"a, b: c # d\"\n"),
+        "{text}"
+    );
+    let back = parse_machine(&text).unwrap();
+    assert_eq!(back.schedules[0].command, odd.schedules[0].command);
+    assert_eq!(back.schedules[0].log, "~/logs/odd.log");
+    assert_eq!(back.schedules[0].at, "login");
+    assert_eq!(
+        render_machine(&Machine::default()),
+        "apiVersion: squad/v1\nkind: Machine\nspec:\n"
+    );
+}
+
+#[test]
+fn a_jobs_file_refuses_what_a_machine_file_owns() {
+    let head = "apiVersion: squad/v1\nkind: Jobs\nspec:\n";
+    let err = |t: &str| parse_jobs(t).unwrap_err().to_string();
+    assert_eq!(
+        err(&format!("{head}  projects: []\n")),
+        "jobs.yaml:4: unknown key spec.projects"
+    );
+    assert_eq!(
+        err(&format!("{head}  schedules:\n  - name: a\n    every: 1h\n    command: x\n  - name: a\n    every: 2h\n    command: y\n")),
+        "jobs.yaml:8: schedule a is set twice (first at line 5)"
+    );
+    assert_eq!(
+        err("apiVersion: squad/v1\nkind: Machine\n"),
+        "jobs.yaml:2: kind is Machine, not Jobs"
     );
 }

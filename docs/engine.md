@@ -7,8 +7,8 @@ beside the Python `bin/squad`, so every file it writes is byte-equal to what Pyt
 
 | crate | holds |
 |---|---|
-| `squad-core` | the model: card parsing (`card`), the worker-record fence (`fence`), `squad.yaml` (`config`), Python-style JSON (`json`), the queue and its tick (`queue`), the `Store`, `Clock`, `Load`, `Forge` and `Launch` ports and `Engine` |
-| `squad-adapters` | `FileStore` (atomic write, flock), `SystemClock`, `SystemLoad`, `CommandLaunch`, `AdapterForge`, the Claude Code hook output of a lease |
+| `squad-core` | the model: card parsing (`card`), the worker-record fence (`fence`), `squad.yaml` and `machine.yaml` and the machine.yaml writer (`config`), Python-style JSON (`json`), the queue and its tick (`queue`), the `Store`, `Clock`, `Load`, `Forge` and `Launch` ports and `Engine` |
+| `squad-adapters` | `FileStore` (atomic write, flock), `SystemClock`, `SystemLoad`, `CommandLaunch`, `AdapterForge`, the Claude Code hook output of a lease; `services` (launchd and systemd unit files, the install record, plan and apply, and the `ServiceManager` port with its `Ctl` adapter for launchctl or systemctl) and `setup` (setup's questions; each project lists its jobs in `.claude/squad/jobs.yaml`, else the built-in `default-jobs.yaml`), see config.md |
 | `squad-cli` | the `squad` binary: parse args, call one `Engine` method, print |
 
 `squad-core` names no agent runner, forge, sandbox or ai-core path: `crates/squad-core/tests/purity.rs` checks its

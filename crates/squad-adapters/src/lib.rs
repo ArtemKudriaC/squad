@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod services;
+pub mod setup;
+
 pub const STATE_DIR: &str = ".claude/squad";
 
 pub fn machine_file() -> (PathBuf, bool) {
@@ -23,7 +26,7 @@ pub fn machine_file() -> (PathBuf, bool) {
     }
 }
 
-fn home() -> Option<PathBuf> {
+pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)

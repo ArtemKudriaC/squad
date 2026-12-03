@@ -15,6 +15,7 @@ pub struct Config {
     pub secrets: Vec<(String, String)>,
 }
 
+pub const AT_START: [&str; 2] = ["login", "boot"];
 const MERGERS: [&str; 3] = ["auto", "lead", "owner"];
 // ponytail: known token prefixes only; the core may not name a forge, so fine-grained forge tokens pass this scan.
 const TOKEN_MARKS: [&str; 6] = ["glpat-", "ghp_", "gho_", "ghs_", "sk-ant-", "xoxb-"];
@@ -49,6 +50,7 @@ pub struct Machine {
     pub schedules: Vec<Schedule>,
     pub projects: Vec<Project>,
     pub secrets: Vec<(String, String)>,
+    pub path: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +59,8 @@ pub struct Schedule {
     pub every: String,
     pub at: String,
     pub command: Vec<String>,
+    pub project: String,
+    pub log: String,
     pub line: usize,
 }
 
@@ -116,6 +120,66 @@ fn is_item(text: &str) -> bool {
 
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     squad(text).map_err(|e| e.in_file("squad.yaml"))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jobs {
+    pub name: String,
+    pub checkout: String,
+    pub pick: Vec<String>,
+    pub schedules: Vec<Schedule>,
+}
+
+pub fn parse_jobs(text: &str) -> Result<Jobs, ConfigError> {
+    jobs(text).map_err(|e| e.in_file("jobs.yaml"))
+}
+
+fn jobs(text: &str) -> Result<Jobs, ConfigError> {
+    let (name, spec) = resource(text, "Jobs")?;
+    let mut out = Jobs {
+        name,
+        ..Jobs::default()
+    };
+    let mut pick_line = 0;
+    for (no, k, v) in spec {
+        match k.as_str() {
+            "schedules" => out.schedules = schedules(v, no)?,
+            "pick" => (out.pick, pick_line) = (argv(v, no, "spec.pick")?, no),
+            "checkout" => out.checkout = filled(v, no, "spec.checkout")?,
+            _ => return fail(no, format!("unknown key spec.{k}")),
+        }
+    }
+    if let Some(s) = out.schedules.iter().find(|s| !s.project.is_empty()) {
+        let why = format!(
+            "job {}: a job runs in the project of its jobs.yaml; drop project",
+            s.name
+        );
+        return fail(s.line, why);
+    }
+    match out
+        .pick
+        .iter()
+        .find(|p| !out.schedules.iter().any(|s| &s.name == *p))
+    {
+        Some(p) => fail(pick_line, format!("pick names {p}, not a job of this file")),
+        None => Ok(out),
+    }
+}
+
+fn schedules(v: Node, no: usize) -> Result<Vec<Schedule>, ConfigError> {
+    let mut out: Vec<Schedule> = Vec::new();
+    for (no, item) in items(v, no, "spec.schedules")? {
+        let s = schedule(item, no)?;
+        if let Some(first) = out.iter().find(|o| o.name == s.name) {
+            let why = format!(
+                "schedule {} is set twice (first at line {})",
+                s.name, first.line
+            );
+            return fail(no, why);
+        }
+        out.push(s);
+    }
+    Ok(out)
 }
 
 pub fn parse_machine(text: &str) -> Result<Machine, ConfigError> {
@@ -451,19 +515,7 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
                     }
                 }
             }
-            "schedules" => {
-                for (no, item) in items(v, no, "spec.schedules")? {
-                    let s = schedule(item, no)?;
-                    if let Some(first) = m.schedules.iter().find(|o| o.name == s.name) {
-                        let why = format!(
-                            "schedule {} is set twice (first at line {})",
-                            s.name, first.line
-                        );
-                        return fail(no, why);
-                    }
-                    m.schedules.push(s);
-                }
-            }
+            "schedules" => m.schedules = schedules(v, no)?,
             "projects" => {
                 for (no, item) in items(v, no, "spec.projects")? {
                     let p = project(item, no)?;
@@ -474,7 +526,17 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
                 }
             }
             "secrets" => m.secrets = secrets(v, no)?,
+            "path" => m.path = filled(v, no, "spec.path")?,
             _ => return fail(no, format!("unknown key spec.{k}")),
+        }
+    }
+    for s in &m.schedules {
+        if !s.project.is_empty() && !m.projects.iter().any(|p| p.name == s.project) {
+            let why = format!(
+                "schedule {}: project {} is not in spec.projects",
+                s.name, s.project
+            );
+            return fail(s.line, why);
         }
     }
     Ok(m)
@@ -523,18 +585,24 @@ fn schedule(item: Node, no: usize) -> Result<Schedule, ConfigError> {
             }
             "at" => {
                 s.at = text_of(v, no, "schedule at")?;
-                let ok =
-                    s.at.split_once(':')
+                let ok = AT_START.contains(&s.at.as_str())
+                    || s.at
+                        .split_once(':')
                         .filter(|(h, m)| h.len() == 2 && m.len() == 2)
                         .is_some_and(|(h, m)| {
                             h.parse::<u8>().is_ok_and(|h| h < 24)
                                 && m.parse::<u8>().is_ok_and(|m| m < 60)
                         });
                 if !ok {
-                    return fail(no, format!("at is {}, not a time HH:MM", s.at));
+                    return fail(
+                        no,
+                        format!("at is {}, not a time HH:MM, login or boot", s.at),
+                    );
                 }
             }
             "command" => s.command = argv(v, no, "schedule command")?,
+            "project" => s.project = filled(v, no, "schedule project")?,
+            "log" => s.log = filled(v, no, "schedule log")?,
             _ => return fail(no, format!("unknown key spec.schedules.{k}")),
         }
     }
@@ -638,4 +706,75 @@ fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
 fn reference(r: &str) -> bool {
     matches!(r.split_once(':'), Some(("env" | "keychain", n))
         if !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b)))
+}
+
+pub fn render_machine(m: &Machine) -> String {
+    let mut o = String::from("apiVersion: squad/v1\nkind: Machine\n");
+    if !m.name.is_empty() {
+        o += &format!("metadata:\n  name: {}\n", quoted(&m.name));
+    }
+    o += "spec:\n";
+    if let Some((n, _)) = m.workers_max {
+        o += &format!("  workers:\n    max: {n}\n");
+    }
+    if let Some((n, _)) = m.load_max {
+        o += &format!("  load:\n    max: {n}\n");
+    }
+    if !m.path.is_empty() {
+        o += &format!("  path: {}\n", quoted(&m.path));
+    }
+    if !m.schedules.is_empty() {
+        o += "  schedules:\n";
+    }
+    for s in &m.schedules {
+        o += &format!("  - name: {}\n", quoted(&s.name));
+        match s.every.is_empty() {
+            true => o += &format!("    at: {}\n", quoted(&s.at)),
+            false => o += &format!("    every: {}\n", quoted(&s.every)),
+        }
+        if s.command
+            .iter()
+            .all(|a| quoted(a) == *a && !a.contains(','))
+        {
+            o += &format!("    command: [{}]\n", s.command.join(", "));
+        } else {
+            o += "    command:\n";
+            s.command
+                .iter()
+                .for_each(|a| o += &format!("    - {}\n", quoted(a)));
+        }
+        for (k, v) in [("project", &s.project), ("log", &s.log)] {
+            if !v.is_empty() {
+                o += &format!("    {k}: {}\n", quoted(v));
+            }
+        }
+    }
+    if !m.projects.is_empty() {
+        o += "  projects:\n";
+    }
+    for p in &m.projects {
+        o += &format!(
+            "  - name: {}\n    path: {}\n",
+            quoted(&p.name),
+            quoted(&p.path)
+        );
+    }
+    if !m.secrets.is_empty() {
+        o += "  secrets:\n";
+    }
+    for (k, v) in &m.secrets {
+        o += &format!("    {}: {}\n", quoted(k), quoted(v));
+    }
+    o
+}
+
+fn quoted(v: &str) -> String {
+    let plain = !["", "-", "~"].contains(&v)
+        && !v.starts_with(['@', '%'])
+        && v.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_./~+=@%-".contains(&b));
+    match plain {
+        true => v.to_string(),
+        false => format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")),
+    }
 }

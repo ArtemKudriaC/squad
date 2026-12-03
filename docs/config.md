@@ -65,17 +65,96 @@ spec:
   - name: drain
     every: 10m                      # a count, then s, m, h or d
     command: [bin/drain]
+    project: ai-core                # run in this project's path; default $HOME
+    log: queue/log/drain.log        # stdout and stderr, read from the project's path; default below
   - name: morning-digest
-    at: "07:30"                     # HH:MM, local time
+    at: "07:30"                     # HH:MM local time, or login or boot: when the service manager starts
     command: bin/morning-digest     # a string is split on spaces
   projects:
   - name: ai-core
     path: ~/IdeaProjects/ai-core    # ~/ is $HOME; a relative path is read from this file's directory
   secrets:
     SLACK_TOKEN: keychain:squad-slack
+  path: /opt/homebrew/bin:/usr/bin:/bin   # the PATH every unit gets; default: the PATH of the shell
 ```
 
-`spec.schedules` and `spec.projects` are checked here; `squad setup` installs the schedules (a later card).
+`spec.schedules` and `spec.projects` are checked here; `squad setup` writes them and `squad apply` installs the
+schedules (below). A schedule's `project` must be one of `spec.projects`. With no `log`, a Mac unit logs to
+`~/Library/Logs/squad/<name>.log` and a Linux unit to the journal.
+
+## squad setup, plan and apply
+
+Each machine gets its jobs the same way: `squad setup` writes machine.yaml, `squad plan` shows what is not yet
+installed, and `squad apply` installs it.
+
+`squad setup [--answers <file>]` asks four questions on stderr and offers the current machine.yaml as each default.
+An empty answer takes the default; a bad answer is asked again.
+
+| key | answer | first-run default |
+|---|---|---|
+| `name` | the machine's name, a-z, 0-9 and - | `hostname -s` |
+| `projects` | `name=path` words; the path must exist | the checkout around the current directory (the nearest one with `.git` or `.claude/squad`), else the built-in list's `checkout` when it exists, else `none` |
+| `jobs` | job names from the chosen projects' job lists, or `none` | the lists' `pick` |
+| `apply` | `yes` runs `squad apply` at the end | `no` |
+
+Each project lists the jobs it offers in `<project>/.claude/squad/jobs.yaml`, a `Jobs` resource. Its
+`spec.schedules` take the keys of a machine.yaml schedule except `project`: a job runs in its project. `spec.pick`
+names the jobs a first run picks. Two chosen projects may not list the same job name. A bad jobs.yaml stops setup
+with its file, line and reason. When no chosen project has a jobs.yaml, setup offers the built-in list,
+`crates/squad-adapters/default-jobs.yaml`, and its jobs run in the first chosen project. The built-in list is ai-core's
+(its `docs/squad-jobs.md`); its `metadata.name` and `spec.checkout` give the first-run project. A project's
+jobs.yaml has the same form as that file, without `metadata` and `checkout`.
+
+Setup keeps a chosen job's entry as machine.yaml has it, so an edit stays: `command: [env, DRAIN_SKIP_REPOS=agent-cockpit,
+bin/drain]` on the agent-box, or `[timeout, 90m, bin/nightly-suites]` for a time limit. It keeps every schedule that is
+not a listed job and `spec.path`, removes the listed jobs not chosen, each with a line on stderr (`squad setup: removed schedule drain: it is not in the jobs answer`), and adds the new ones. Setup never removes a
+project that a schedule runs in: the answer is refused with
+`squad: projects: schedule backup runs in project blog; keep that project or remove the schedule from machine.yaml`.
+On a terminal setup asks again; with `--answers` it exits 1 and leaves machine.yaml as it was. Setup writes the file
+only when its text changes, so a second run with the same answers changes nothing. Comments are not kept.
+
+`--answers <file>` reads the same keys from a file, one `key: value` per line, for a machine with nobody at the
+keyboard (the agent-box, a Hetzner server). A key left out takes its default; an unknown key or a bad answer stops
+setup with exit 1 and writes nothing.
+
+```text
+name: agent-box
+projects: ai-core=~/work/ai-core
+jobs: drain nightly-suites auto-push squad-revive
+apply: yes
+```
+
+`squad plan` prints one line per unit and exits 0 for `no change`, 2 for changes, 1 for a bad machine.yaml:
+
+```text
++ drain at 02:30
+~ nightly-suites at 01:30 -> at 01:45
+- wt-prune at 04:30
+! morning-digest at 08:30: installed outside squad; apply --force replaces it
+```
+
+`+` adds a unit, `~` changes one, `-` removes one squad installed. `!` marks a unit file squad did not write, or one
+edited since squad wrote it: `squad apply` leaves it and exits 1; `squad apply --force` replaces or removes it.
+`squad apply` prints the lines it carried out and records each unit and its files in `~/.config/squad/installed.json`;
+a unit whose load fails is not recorded, so the next plan shows it again. Apply after apply prints `no change`.
+
+| | Mac (launchd) | Linux (systemd user units) |
+|---|---|---|
+| files | `~/Library/LaunchAgents/local.<project>.<name>.plist` | `~/.config/systemd/user/<project>-<name>.service`, and `.timer` for a time |
+| every | `StartInterval` and `RunAtLoad` | `OnActiveSec=0`, `OnUnitActiveSec` |
+| at HH:MM | `StartCalendarInterval` | `OnCalendar`, `Persistent=true` |
+| at login or boot | `RunAtLoad` | a service `WantedBy=default.target`, `RemainAfterExit=yes` |
+| load | `launchctl bootout` then `bootstrap gui/<uid>`, tried up to three times a second apart | `systemctl --user daemon-reload`, `enable`, `restart` |
+| remove | `launchctl bootout` | `systemctl --user disable --now`, then `daemon-reload` |
+
+A schedule with no project gets the prefix `squad`. A unit gets `spec.path`, else the PATH of the shell that ran apply; a command
+that starts with a relative path such as `bin/drain` is read from the project's path, and a bare program such as `env` is looked up in that PATH. The names match
+ai-core's `bin/drain-schedule` labels and the agent-box timers, so the units those installed show as `!`, and
+`squad apply --force` takes them over.
+
+`SQUAD_SERVICE_MANAGER` (`launchd` or `systemd`) overrides the OS's manager. `SQUAD_SERVICE_COMMAND` names the program
+run instead of `launchctl` or `systemctl`, with the same arguments: the tests set it to a fake. With a `HOME` inside the
+temp directory and no `SQUAD_SERVICE_COMMAND`, apply refuses to run, so a test never loads a real unit.
 
 ## Validation
 

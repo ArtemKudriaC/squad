@@ -1,0 +1,38 @@
+# The jobs `squad setup` offers when no chosen project has its own .claude/squad/jobs.yaml.
+# They run in the first chosen project. This is ai-core's list (ai-core docs/squad-jobs.md).
+apiVersion: squad/v1
+kind: Jobs
+metadata:
+  name: ai-core
+spec:
+  checkout: ~/IdeaProjects/ai-core
+  pick: [auto-push, nightly-suites, drain, wiki-ingest, morning-digest, squad-revive]
+  schedules:
+  - name: auto-push
+    every: 10m
+    command: [bin/auto-push]
+    log: queue/log/auto-push.log
+  - name: nightly-suites
+    at: "01:30"
+    command: [bin/nightly-suites]
+    log: queue/log/nightly-suites.log
+  - name: drain
+    at: "02:30"
+    command: [bin/drain]
+    log: queue/log/drain.log
+  - name: wiki-ingest
+    at: "03:30"
+    command: [bin/wiki-autoingest]
+    log: queue/log/wiki-ingest.log
+  - name: wt-prune
+    at: "04:30"
+    command: [bin/wt-prune, --apply]
+    log: queue/log/wt-prune.log
+  - name: morning-digest
+    at: "08:30"
+    command: [bin/morning-digest]
+    log: queue/log/morning-digest.log
+  - name: squad-revive
+    at: login
+    command: [bin/squad, revive]
+    log: queue/log/squad-revive.log
