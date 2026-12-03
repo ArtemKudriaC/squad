@@ -7,3 +7,5 @@ Kubernetes-style resources with validate, plan/diff and apply. The plan lives in
 `reports/2026-12-03-squad-repo-plan.md`.
 
 Run flow: [docs/blueprint.md](docs/blueprint.md), the blueprint-lite plan.
+
+Event log, cost and budget: [docs/observability.md](docs/observability.md), the observability plan.
