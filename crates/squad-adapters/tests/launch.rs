@@ -419,7 +419,7 @@ fn a_lease_that_ran_out_stops_the_worker_and_its_next_start_continues_its_sessio
     assert_eq!(s(&rec, "prior_status"), "interrupted");
     assert_eq!(
         fs::read_to_string(w.state.join("p/restarts.json")).unwrap(),
-        format!("{{\n \"k\": 1,\n \"_why\": {{\n  \"k\": [\n   \"the 1-minute load average 0.10 is not below 0\"\n  ]\n }}\n}}")
+        "{\n \"k\": 1,\n \"_why\": {\n  \"k\": [\n   \"the 1-minute load average 0.10 is not below 0\"\n  ]\n }\n}"
     );
     assert!(gone(pid_of(&rec)));
 }
