@@ -26,6 +26,7 @@ source. No crate has a third-party dependency.
 | `Engine::reap(p, host)` | a running worker whose lease ran out is stopped (`interrupted`) and its card queued again; one whose process is gone is `failed` | `bin/squad` `leases_due`, `watch` |
 | `Engine::tick_loop(p, host, every, rounds)` | `tick`, then `Clock::sleep(every)`, `rounds` times or forever | `bin/squad` `watch --loop` |
 | `Engine::merged(p, key, host)` | done, or its merge request merged | `bin/squad` `merged` |
+| `Engine::status(p, forge)` | the project's cards as rows, read only: running, the queue in start order, the owner's, the rest | `bin/squad` `status` |
 | `Engine::digest(p)` | the dead ends and the cards queued over 2 hours, for the needs-you feed | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
@@ -42,6 +43,31 @@ overrides the 300 s lease.
 `spec.worker.command` of `<project>/squad.yaml` starts a worker (see Worker launch); without it no card starts
 (blocker `start`). `SQUAD_FORGE_COMMAND` is a `squad.adapter/v1` command (as Python's
 `bin/corrections adapter`) asked for `mr-state`; without it a merge request counts as unmerged.
+
+`squad status <project> [--json]` reads only: it writes no `state.json` and emits no event, unlike Python's `status`,
+so a Cockpit poll is not a write. Rows come in four groups:
+
+- `running` (and `stopping`), by `started`: `<status>: <key>, step <name> <n>/<of>, started <ts>, last progress <ts>`
+  (`none` when absent). The step is the last of Python's `STEPS` whose file `runs/<task_id>/` holds; a worker without
+  `task_id` has no step (Python's find-run fallback is not ported). The last progress is `watch.json` `<key>.at`.
+- `queued`, in the tick's start order (priority, then `queued_at`), skipping an entry the tick drops (its record left the queue, it has no card, or the owner blocked it):
+  `queued <n>: <key>, waited <m>m|<h>h<mm>m[, over 2 hours], <kind>: <text>`. Over 2 hours is the digest's limit.
+- `owner`: `waits_owner` and `needs_owner` records, by `finished`: `<status>: <key>, <reason>, <mr_url>`.
+- `other`: every other record, by key, in the same shape.
+
+An empty project prints `<project>: no card runs, waits in the queue or waits for the owner`.
+
+`--json` prints `{project, updated, workers, waiting_on_owner}` with `indent=2`. Each row has Python's worker fields
+(`key`, `repo`, `status`, `session`, `task_id`, `mr_url`, `risk`, `reason`, `proof`, `title`, `started`,
+`last_progress`, `step` {`name`, `n`, `of`}, `finished`, `queued_at`, `lease_until`, `queue_id`, `batch`, `thread`,
+`outcome`), `null` when absent, plus
+`section`, `position`, `blocker` {`kind`, `text`}, `waited_sec`, `waited` and `over_2h`. A queued row's `reason` is
+its blocker text, not the record's last hold. `waiting_on_owner` counts cards whose latest retry is `waits_owner`,
+`stalled` or `failed`, as Python's `waiting`. `thread` follows the cards' `continues:` to the first card, as Python's `root`. `outcome` is the last `outcome` event
+since the worker started, else Python's default per status. `queue_id` takes the merge request number from the URL's
+last digits instead of the Forge `mr-ref` call. `batch` is always `null`, and the top-level `lead`, `batch`, `batches`,
+`channel`, `threads`, `coordinator`, `schedules` and `typing` are absent: the Rust squad has no lead, batches or
+threads yet, so Cockpit reads them as absent until those cards land.
 
 ## Queue
 

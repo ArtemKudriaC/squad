@@ -390,4 +390,8 @@ impl Forge for AdapterForge {
             _ => Value::Obj(Vec::new()),
         }
     }
+
+    fn run_has(&self, task_id: &str, file: &str) -> bool {
+        slug(task_id, 120) && self.root.join("runs").join(task_id).join(file).is_file()
+    }
 }

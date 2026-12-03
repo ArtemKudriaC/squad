@@ -2,7 +2,9 @@ use squad_adapters::{
     lease_hook_output, AdapterForge, CommandLaunch, FileStore, SystemClock, SystemLoad,
     FORGE_TIMEOUT, STATE_DIR,
 };
+use squad_core::json::dumps;
 use squad_core::queue::{Host, TICK_SEC};
+use squad_core::status::status_text;
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
 use std::io::{self, IsTerminal, Read};
@@ -14,8 +16,11 @@ fn main() -> ExitCode {
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
         Some("tick") => tick(&a),
+        Some("status") => status(&a),
         _ => {
-            eprintln!("usage: squad lease <project> <key> | squad tick <project> [--loop]");
+            eprintln!(
+                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json]"
+            );
             ExitCode::from(2)
         }
     }
@@ -140,6 +145,39 @@ fn tick(a: &[String]) -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn status(a: &[String]) -> ExitCode {
+    let json = a.get(2).map(String::as_str) == Some("--json");
+    if a.len() < 2 || !slug(&a[1], 61) || a.len() > 3 || a.len() == 3 && !json {
+        eprintln!("usage: squad status <project> [--json]");
+        return ExitCode::from(2);
+    }
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    let engine = Engine {
+        store: FileStore::new(root.join(STATE_DIR)),
+        clock: SystemClock,
+    };
+    let forge = AdapterForge {
+        root,
+        command: None,
+        timeout: FORGE_TIMEOUT,
+    };
+    let p = &a[1];
+    match engine.status(p, &forge) {
+        Ok(v) if json => println!("{}", dumps(&v, Some(2))),
+        Ok(v) => print!("{}", status_text(&v)),
+        Err(e) => {
+            eprintln!("squad: {p}: status: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn number(name: &str) -> Result<Option<f64>, ExitCode> {

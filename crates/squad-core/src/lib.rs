@@ -4,5 +4,6 @@ pub mod engine;
 pub mod fence;
 pub mod json;
 pub mod queue;
+pub mod status;
 
 pub use engine::{epoch, iso, slug, Clock, Engine, Store, LEASE_SEC};

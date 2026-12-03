@@ -19,6 +19,9 @@ pub trait Forge {
     fn run_file(&self, _task_id: &str, _file: &str) -> Value {
         Value::Obj(Vec::new())
     }
+    fn run_has(&self, _task_id: &str, _file: &str) -> bool {
+        false
+    }
 }
 
 pub trait Launch {
@@ -57,7 +60,7 @@ const MAX_FAILURES: f64 = 3.0;
 const PASSING: [&str; 2] = ["all-met", "all-met-with-unverified"];
 const DIED: &str = "the worker process ended without writing its result";
 const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
-const LEFT_THE_QUEUE: [&str; 6] = [
+pub(crate) const LEFT_THE_QUEUE: [&str; 6] = [
     "running",
     "stopping",
     "done",
@@ -187,7 +190,7 @@ fn whole(v: Option<&Value>, (dflt, lo, hi): (i64, i64, i64)) -> i64 {
     n.filter(|n| (lo..=hi).contains(n)).unwrap_or(dflt)
 }
 
-fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
@@ -207,6 +210,14 @@ fn without(v: &Value, drop: &[&str]) -> Value {
         ),
         _ => Value::Obj(Vec::new()),
     }
+}
+
+pub(crate) fn start_order(q: &mut [Entry]) {
+    q.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then(a.queued_at.cmp(&b.queued_at))
+    });
 }
 
 fn after(card: &Card) -> impl Iterator<Item = &str> {
@@ -585,11 +596,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         );
         let limit = host.load_max.unwrap_or(2.0 * host.load.cpus() as f64);
         let load = host.load.load1();
-        q.sort_by(|a, b| {
-            b.priority
-                .cmp(&a.priority)
-                .then(a.queued_at.cmp(&b.queued_at))
-        });
+        start_order(&mut q);
         let (mut keep, mut steps) = (Vec::new(), Vec::new());
         for mut e in q {
             let rec = self.record(p, &e.key);
@@ -692,12 +699,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(steps)
     }
 
-    fn card(&self, p: &str, key: &str) -> Option<Card> {
+    pub(crate) fn card(&self, p: &str, key: &str) -> Option<Card> {
         let b = self.store.read(&format!("{p}/cards/{key}.md")).ok()?;
         Card::parse(&String::from_utf8_lossy(&b))
     }
 
-    fn record(&self, p: &str, key: &str) -> Value {
+    pub(crate) fn record(&self, p: &str, key: &str) -> Value {
         fence::read(&self.store, &format!("{p}/workers/{key}.json"))
     }
 
@@ -781,7 +788,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .is_some_and(|s| s == "merged")
     }
 
-    fn owner_blocked(&self, p: &str, key: &str, since: &str) -> bool {
+    pub(crate) fn owner_blocked(&self, p: &str, key: &str, since: &str) -> bool {
         let Ok(b) = self.store.read(&format!("{p}/cards/{key}.events.jsonl")) else {
             return false;
         };
