@@ -146,6 +146,24 @@ pub fn green_row(rows: &[Value], sha: Option<&str>) -> bool {
         .is_some_and(|r| r.get("red") == Some(&Value::Bool(false)))
 }
 
+pub fn upto_sha<'a>(rows: &'a [Value], sha: Option<&str>) -> &'a [Value] {
+    let Some(sha) = sha else { return rows };
+    let at = rows
+        .iter()
+        .rposition(|r| r.get("sha").and_then(Value::as_str) == Some(sha));
+    at.map_or(&rows[..0], |i| &rows[..=i])
+}
+
+pub fn unjudged(rows: &[Value], sha: Option<&str>) -> Option<Value> {
+    let sha = sha?;
+    (!rows.is_empty() && upto_sha(rows, Some(sha)).is_empty()).then(|| {
+        Value::Obj(vec![
+            ("sha".into(), Value::str(sha)),
+            ("unjudged".into(), Value::Bool(true)),
+        ])
+    })
+}
+
 pub fn fix_closed(status: &str) -> bool {
     FIX_CLOSED.contains(&status)
 }
@@ -543,11 +561,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     .chars()
                     .take(7)
                     .collect();
-                let fix = match red.get("card").filter(|c| c.truthy()) {
-                    Some(c) => py_str(c),
-                    None => format!("fix-main-{repo}-{sha7}"),
-                };
-                Some(("main", format!("main red at {sha7}; {fix} first")))
+                if truthy(&red, "unjudged") {
+                    Some((
+                        "main",
+                        format!("main {sha7} not judged yet; it starts after a green row for it"),
+                    ))
+                } else {
+                    let fix = match red.get("card").filter(|c| c.truthy()) {
+                        Some(c) => py_str(c),
+                        None => format!("fix-main-{repo}-{sha7}"),
+                    };
+                    Some(("main", format!("main red at {sha7}; {fix} first")))
+                }
             } else if let Some((k, x, y)) = hit {
                 let why = format!("touches: {x} overlaps {y} of {k} in {repo}; run it again when {k} leaves running");
                 Some(("touches", why))
