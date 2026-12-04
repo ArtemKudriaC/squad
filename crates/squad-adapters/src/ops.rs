@@ -189,7 +189,7 @@ impl SystemOps {
         Ok(pid)
     }
 
-    fn adapter(
+    pub(crate) fn adapter(
         &self,
         runner: &str,
         role: &str,

@@ -218,6 +218,11 @@ A record the worker ended itself is not running, so `reap` leaves it as it is.
 - `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py ../ai-core tests/py` until
   squad-contract-recorder lands. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
   lease cases.
+- `tests/py/owner.json` holds the owner queue cases, recorded from Python with
+  `python3 -I tests/py/record-owner.py ../ai-core tests/py`: one world (shipped merge requests, proposals, stub
+  `glab`, `gh` and a stub Forge adapter), then `queue --json`, `queue` and each `decide` verb in order.
+  `crates/squad-cli/tests/owner_queue.rs` replays them on the binary: same exit and stderr, same JSON keys and types,
+  same stdout bytes.
 
 ## Plan: ports and adapters
 
@@ -272,6 +277,13 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `config` is the future subcommand of the
 config card.
+
+`queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
+runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
+`prepare-worker` for a rework round, a proposal's patch) and `Ops`. `queue` lists shipped merge requests that wait
+for the owner (with rework rounds and stacked chains) and proposals with a filled diff; stuck drain cards, failed
+cards, stalled workers and blocked runs stay in Python until a later card. A rework round's runner is the first word
+of the project's `spec.worker.command`; with none, `decide` refuses and names where to set it.
 
 The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
 `squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,

@@ -1,6 +1,7 @@
 mod api;
 
 use squad_adapters::board;
+use squad_adapters::desk::SystemDesk;
 use squad_adapters::doctor::{self, Row};
 use squad_adapters::lead::Lead;
 use squad_adapters::ops::SystemOps;
@@ -16,6 +17,7 @@ use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
+use squad_core::owner::Front;
 use squad_core::queue::{Host, Load, TICK_SEC};
 use squad_core::{slug, Engine, Store};
 use std::env;
@@ -222,12 +224,30 @@ fn routed(a: &[String]) -> ExitCode {
         );
         return ExitCode::from(1);
     };
+    let state = root.join(STATE_DIR);
     let engine = Engine {
-        store: FileStore::new(root.join(STATE_DIR)),
+        store: FileStore::new(&state),
         clock: SystemClock,
         yaml: squad_adapters::yaml::node,
     };
-    api::call(&engine, a)
+    let ops = || SystemOps {
+        root: root.clone(),
+        state: state.clone(),
+    };
+    let desk = SystemDesk {
+        ops: ops(),
+        forge: AdapterForge {
+            root: root.clone(),
+            command: env::var("SQUAD_FORGE_COMMAND").ok(),
+            timeout: FORGE_TIMEOUT,
+        },
+    };
+    let front = Front {
+        engine: &engine,
+        desk: &desk,
+        ops: &ops(),
+    };
+    api::call(&front, a)
 }
 
 fn state_root() -> Option<PathBuf> {
