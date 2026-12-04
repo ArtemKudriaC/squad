@@ -1,0 +1,8 @@
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: ai-core
+spec:
+  worker:
+    command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]
+  rust: true

@@ -16,6 +16,47 @@ pub struct Config {
     pub rust: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pipeline {
+    pub runs: String,
+    pub new_run: Vec<String>,
+    pub worker: Vec<String>,
+    pub evidence: Vec<String>,
+    pub verdict: Vec<String>,
+    pub ship: Vec<String>,
+    pub forge: Vec<String>,
+    pub hooks_lease: Vec<String>,
+    pub hooks_stop: Vec<String>,
+}
+
+fn words(w: &[&str]) -> Vec<String> {
+    w.iter().map(|s| s.to_string()).collect()
+}
+
+impl Default for Pipeline {
+    fn default() -> Self {
+        Pipeline {
+            runs: "runs".into(),
+            new_run: words(&["bin/new-run", "{repo}"]),
+            worker: words(&[
+                "bin/drain",
+                "--root",
+                "{root}",
+                "--card",
+                "{card}",
+                "--name",
+                "{key}",
+            ]),
+            evidence: words(&["bin/evidence", "{repo}", "{task_id}"]),
+            verdict: words(&["bin/verdict-json", "{task_id}"]),
+            ship: words(&["bin/ship-run", "{repo}", "{task_id}"]),
+            forge: words(&["bin/corrections", "adapter"]),
+            hooks_lease: words(&["squad", "lease", "{project}", "{key}"]),
+            hooks_stop: Vec::new(),
+        }
+    }
+}
+
 pub const AT_START: [&str; 2] = ["login", "boot"];
 const MERGERS: [&str; 3] = ["auto", "lead", "owner"];
 // ponytail: known token prefixes only; the core may not name a forge, so fine-grained forge tokens pass this scan.
@@ -121,6 +162,10 @@ fn is_item(text: &str) -> bool {
 }
 
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
+    parse_with_pipeline(text).map(|(c, _)| c)
+}
+
+pub fn parse_with_pipeline(text: &str) -> Result<(Config, Pipeline), ConfigError> {
     squad(text).map_err(|e| e.in_file("squad.yaml"))
 }
 
@@ -438,14 +483,16 @@ fn resource(text: &str, want: &str) -> Result<(String, Fields), ConfigError> {
     }
 }
 
-fn squad(text: &str) -> Result<Config, ConfigError> {
+fn squad(text: &str) -> Result<(Config, Pipeline), ConfigError> {
     let (name, spec) = resource(text, "Squad")?;
     let mut cfg = Config {
         name,
         ..Config::default()
     };
+    let (mut pl, mut own_worker) = (Pipeline::default(), false);
     for (no, k, v) in spec {
         match k.as_str() {
+            "pipeline" => own_worker = pipeline(&mut pl, v, no)?,
             "workers" => {
                 if let Some((n, _)) = max_of(v, no, "spec.workers", 10)? {
                     cfg.workers_max = n;
@@ -496,7 +543,38 @@ fn squad(text: &str) -> Result<Config, ConfigError> {
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }
-    Ok(cfg)
+    if !own_worker && !cfg.worker_command.is_empty() {
+        pl.worker = cfg.worker_command.clone();
+    }
+    Ok((cfg, pl))
+}
+
+fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {
+    let mut own_worker = false;
+    for (no, k, v) in fields(v, no, "spec.pipeline")? {
+        let at = format!("spec.pipeline.{k}");
+        match k.as_str() {
+            "runs" => pl.runs = filled(v, no, &at)?,
+            "new_run" => pl.new_run = argv(v, no, &at)?,
+            "worker" => (pl.worker, own_worker) = (argv(v, no, &at)?, true),
+            "evidence" => pl.evidence = argv(v, no, &at)?,
+            "verdict" => pl.verdict = argv(v, no, &at)?,
+            "ship" => pl.ship = argv(v, no, &at)?,
+            "forge" => pl.forge = argv(v, no, &at)?,
+            "hooks" => {
+                for (no, k, v) in fields(v, no, &at)? {
+                    let at = format!("{at}.{k}");
+                    match k.as_str() {
+                        "lease" => pl.hooks_lease = argv(v, no, &at)?,
+                        "stop" => pl.hooks_stop = argv(v, no, &at)?,
+                        _ => return fail(no, format!("unknown key {at}")),
+                    }
+                }
+            }
+            _ => return fail(no, format!("unknown key {at}")),
+        }
+    }
+    Ok(own_worker)
 }
 
 fn machine(text: &str) -> Result<Machine, ConfigError> {

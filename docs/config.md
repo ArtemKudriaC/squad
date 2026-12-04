@@ -50,6 +50,43 @@ spec:
   repos: [ai-core]
 ```
 
+## spec.pipeline: the commands squad runs for a card
+
+`spec.pipeline` in squad.yaml names the commands squad runs for a card and the run folder it reads back. With no
+`pipeline` key, every value is the one ai-core uses today, below, so ai-core's squad.yaml needs no change. A key left
+out of the block keeps its default. This block is a test fixture too (`crates/squad-core/tests/pipeline_contract.rs`):
+
+```yaml pipeline
+apiVersion: squad/v1
+kind: Squad
+spec:
+  pipeline:
+    runs: runs                                          # run folders: <runs>/<task_id>/, from the project root
+    new_run: [bin/new-run, "{repo}"]                    # makes a run and prints its task_id
+    worker: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # starts the worker
+    evidence: [bin/evidence, "{repo}", "{task_id}"]     # runs the repo's checks for the run
+    verdict: [bin/verdict-json, "{task_id}"]            # writes <runs>/<task_id>/verdict.json
+    ship: [bin/ship-run, "{repo}", "{task_id}"]         # writes <runs>/<task_id>/SHIPPED.json
+    forge: [bin/corrections, adapter]                   # answers merge request state over squad.adapter/v1
+    hooks:
+      lease: [squad, lease, "{project}", "{key}"]       # the worker's lease, before and after each tool call
+      stop: []                                          # runs when the worker ends; default none
+```
+
+- `pipeline.worker` with no value takes `spec.worker.command` when that is set, so a project that sets only
+  `spec.worker.command` keeps it.
+- `runs` is one value; every other key is a command list, `[a, b]` or one item per line.
+- An unknown key under `spec.pipeline` or `spec.pipeline.hooks` is an error with its line, for example
+  `squad.yaml:6: unknown key spec.pipeline.shipp`; `squad config` exits 1 with it.
+- `squad config` lists the `pipeline.*` values only when the project has a `pipeline` key, so its output for a project
+  with no block is the same as before.
+
+The files the pipeline writes and the requests squad sends have versioned schemas:
+[verdict](schemas/verdict.v1.md), [shipped](schemas/shipped.v1.md), [lease](schemas/lease.v1.md) and
+[adapter](schemas/adapter.v1.md). In this release the block is a contract only: squad still starts
+`spec.worker.command`, reads `runs/` and asks the forge that `SQUAD_FORGE_COMMAND` names. The card
+squad-rs-pipeline-runner makes squad read each of them through `spec.pipeline`.
+
 ## machine.yaml
 
 ```yaml

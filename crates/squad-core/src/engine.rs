@@ -1,4 +1,4 @@
-use crate::config::{self, Config, ConfigError, Machine};
+use crate::config::{self, Config, ConfigError, Machine, Pipeline};
 use crate::fence::{self, FenceError, Want};
 use crate::json::{dumps, parse, py_float, Value};
 use crate::queue::{whole, MACHINE_CAP, PROJECT_CAP};
@@ -146,7 +146,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn config(&self, p: &str) -> Result<Config, ConfigError> {
-        self.project(p).map(|(c, _)| c)
+        self.project(p).map(|(c, _, _)| c)
     }
 
     pub fn project(&self, p: &str) -> Result<Project, ConfigError> {
@@ -154,7 +154,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
         match self.store.read(&file) {
             Ok(b) => {
                 let text = String::from_utf8_lossy(&b);
-                Ok((config::parse(&text)?, config::lines(&text)?))
+                let (cfg, pl) = config::parse_with_pipeline(&text)?;
+                Ok((cfg, config::lines(&text)?, pl))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Project::default()),
             Err(e) => Err(ConfigError {
@@ -168,7 +169,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     pub fn settings(
         &self,
         p: &str,
-        (cfg, lines): &Project,
+        (cfg, lines, pl): &Project,
         m: &Machine,
         load_env: Option<f64>,
         cpus: usize,
@@ -191,7 +192,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             };
             lines.iter().find(|(k, _)| k == key).map(|(_, n)| *n)
         };
-        let mut project = |key: &str, value: Value| match line(key) {
+        let inherited = line("pipeline.worker").is_none() && line("worker.command").is_some();
+        let mut project = |key: &str, value: Value| match line(match key {
+            "pipeline.worker" if inherited => "worker.command",
+            _ => key,
+        }) {
             Some(n) => put(key, value, "project", format!("{p}/squad.yaml:{n}")),
             None => put(key, value, "default", String::new()),
         };
@@ -209,6 +214,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         project("rust", Value::Bool(cfg.rust));
         for (name, r) in &cfg.secrets {
             project(&format!("secrets.{name}"), Value::str(r));
+        }
+        if line("pipeline").is_some() {
+            project("pipeline.runs", Value::str(&pl.runs));
+            for (key, a) in [
+                ("pipeline.new_run", &pl.new_run),
+                ("pipeline.worker", &pl.worker),
+                ("pipeline.evidence", &pl.evidence),
+                ("pipeline.verdict", &pl.verdict),
+                ("pipeline.ship", &pl.ship),
+                ("pipeline.forge", &pl.forge),
+                ("pipeline.hooks.lease", &pl.hooks_lease),
+                ("pipeline.hooks.stop", &pl.hooks_stop),
+            ] {
+                project(key, argv(a));
+            }
         }
         let legacy = |file: &str, key: &str, (dflt, lo, hi): (i64, i64, i64)| match whole(
             fence::read(&self.store, file).get(key),
@@ -249,7 +269,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 }
 
-pub type Project = (Config, Vec<(String, usize)>);
+pub type Project = (Config, Vec<(String, usize)>, Pipeline);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {

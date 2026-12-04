@@ -1,0 +1,59 @@
+{
+ "task_id": "2026-12-04-squad-5",
+ "repo": "squad",
+ "overall": "unmet",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "5 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 101)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "UNMET",
+   "why": "open: Medium crates/squad-adapters/src/setup.rs:118 `Paths::missing` still requires `.git`, so a job whose command is missing in a non-git project directory is not refused"
+  },
+  {
+   "name": "runtime",
+   "status": "MET",
+   "why": "the repo boots nothing: no-runtime: an engine library and a CLI with no server to boot; the contract fixtures drive the binary in `test`."
+  },
+  {
+   "name": "gate:check",
+   "status": "UNMET",
+   "why": "FAILED: the check changed after it was locked (['crates/squad-cli/tests/replay.rs'], runs/2026-12-04-squad-5/check.lock); the locked-vs-current diff is under `## Acceptance check` in EVIDENCE.md. MET only if an R item owner approves the change (approve gate:check <task_id>) and no assertion is removed, skipped or loosened"
+  },
+  {
+   "name": "gate:compaction",
+   "status": "UNMET",
+   "why": "FAILED: 1 STATE.md `## done` item(s) the last compaction check found missing are still not in the tree: old queue-based run renamed enqueue: crates/squad-core/src/queue.rs, crates/squad-adapters/tests/queue.rs [`Engine::enqueue`]. Redo each, then re-run bin/evidence"
+  },
+  {
+   "name": "gate:deps",
+   "status": "not-verified",
+   "why": "FLAG: dependency manifest M",
+   "class": "owner-taste:gate-deps"
+  }
+ ],
+ "not_verified": [
+  "gate:deps [owner-taste:gate-deps]: FLAG: dependency manifest M"
+ ],
+ "classes": [
+  {
+   "name": "gate:deps",
+   "class": "owner-taste:gate-deps"
+  }
+ ],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "e2b01dfed9dd15f4650e205a8d29bb6b4d54b86a",
+  "diff": "73db3585f432"
+ },
+ "done_condition": "Today the Rust squad can only lease, tick, show status and config, so ai-core cannot switch to it. After this card it answers every command ai-core's lead and workers send, the same way Python does. These pass: `cargo test --workspace`: (1) every contract case that squad-rs-contract-replay listed as pending now passes, and the pending list is empty (the replay test fails on a non-empty list). (2) `squad run <project> <key>` starts a queued card through Engine::run with the same stdout, stderr and exit as Python. (3) squad.yaml accepts `spec.rust: true|false` and `squad config` shows it with its source; any other unknown key still fails with its line. (4) `squad setup` refuses a job whose command does not exist in its project (for example bin/drain in a project with no bin/), with the job, the project and the path. (5) `squad setup` with a new projects answer moves the chosen schedules to that project instead of refusing; a schedule whose command is not in the new project is named and dropped. Both in a new test file. CI green.",
+ "judge": "bin/verdict-json"
+}
