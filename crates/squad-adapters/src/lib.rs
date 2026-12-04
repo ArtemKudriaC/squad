@@ -293,28 +293,23 @@ impl Launch for CommandLaunch {
 
     fn working(&self, w: &Value, since: f64) -> bool {
         let pid = w.get("pid").and_then(Value::as_f64).map(|p| p as i64);
-        pid.is_some_and(below_worker) || grew(&self.root, w, since)
+        pid.filter(|p| *p > 0).is_some_and(has_a_live_child) || grew(&self.root, w, since)
     }
 }
 
-fn below_worker(pid: i64) -> bool {
+fn has_a_live_child(pid: i64) -> bool {
     let Ok(out) = Command::new("/bin/ps")
-        .args(["-A", "-o", "pid=,ppid=,pgid=,stat="])
+        .args(["-A", "-o", "ppid=,stat="])
         .stderr(Stdio::null())
         .output()
     else {
         return false;
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let rows: Vec<Vec<&str>> = text
-        .lines()
-        .map(|r| r.split_whitespace().collect::<Vec<_>>())
-        .filter(|f| f.len() == 4 && !f[3].starts_with('Z'))
-        .collect();
     let pid = pid.to_string();
-    rows.iter()
-        .filter(|c| c[1] == pid)
-        .any(|c| rows.iter().any(|g| g[1] == c[0] && g[0] == g[2]))
+    String::from_utf8_lossy(&out.stdout).lines().any(|r| {
+        matches!(r.split_whitespace().collect::<Vec<_>>()[..],
+            [ppid, stat] if ppid == pid && !stat.starts_with('Z'))
+    })
 }
 
 fn grew(root: &Path, w: &Value, since: f64) -> bool {
