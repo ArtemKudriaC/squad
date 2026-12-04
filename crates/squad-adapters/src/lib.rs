@@ -364,24 +364,45 @@ impl Launch for CommandLaunch {
     }
 
     fn working(&self, w: &Value, since: f64) -> bool {
+        self.busy(w) || grew(&self.root, w, since)
+    }
+
+    fn busy(&self, w: &Value) -> bool {
         let pid = w.get("pid").and_then(Value::as_f64).map(|p| p as i64);
-        pid.filter(|p| *p > 0).is_some_and(has_a_live_child) || grew(&self.root, w, since)
+        pid.filter(|p| *p > 0).is_some_and(has_a_live_child)
     }
 }
 
 fn has_a_live_child(pid: i64) -> bool {
-    let Ok(out) = Command::new("/bin/ps")
-        .args(["-A", "-o", "ppid=,stat="])
+    Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,ppid=,stat="])
         .stderr(Stdio::null())
         .output()
-    else {
-        return false;
-    };
-    let pid = pid.to_string();
-    String::from_utf8_lossy(&out.stdout).lines().any(|r| {
-        matches!(r.split_whitespace().collect::<Vec<_>>()[..],
-            [ppid, stat] if ppid == pid && !stat.starts_with('Z'))
-    })
+        .is_ok_and(|out| live_child(&String::from_utf8_lossy(&out.stdout), pid))
+}
+
+pub fn live_child(ps: &str, pid: i64) -> bool {
+    let rows: Vec<(i64, i64, bool)> = ps
+        .lines()
+        .filter_map(|r| match r.split_whitespace().collect::<Vec<_>>()[..] {
+            [p, pp, stat] => Some((p.parse().ok()?, pp.parse().ok()?, stat.starts_with('Z'))),
+            _ => None,
+        })
+        .collect();
+    let mut below = vec![pid];
+    let mut i = 0;
+    while let Some(&parent) = below.get(i) {
+        for &(child, _, zombie) in rows.iter().filter(|r| r.1 == parent) {
+            if !zombie {
+                return true;
+            }
+            if !below.contains(&child) {
+                below.push(child);
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 fn grew(root: &Path, w: &Value, since: f64) -> bool {

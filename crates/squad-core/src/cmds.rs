@@ -1540,6 +1540,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ("stalls".into(), Value::int(stalls)),
             ])
         };
+        if host.launch.busy(w) {
+            seen.set(&k, entry(0));
+            return Ok(None);
+        }
         if s.get("size").and_then(Value::as_f64) != Some(size as f64) {
             seen.set(&k, entry(stalls));
             return Ok(None);
