@@ -17,7 +17,12 @@ fn squad(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         .env("SQUAD_ROOT", root)
         .env_remove("SQUAD_MACHINE")
         .env("HOME", root)
-        .env_remove("SQUAD_LOAD_MAX");
+        .env_remove("SQUAD_LOAD_MAX")
+        .env_remove("SQUAD_KEY")
+        .env_remove("SQUAD_LEASE_SEC")
+        .env_remove("SQUAD_HEARTBEAT_MAX_SEC")
+        .env_remove("SQUAD_WATCH_SEC")
+        .env_remove("SQUAD_LIMIT_SEC");
     c.envs(env.iter().copied()).output().unwrap()
 }
 
@@ -43,48 +48,48 @@ fn defaults_show_their_source() {
     assert_eq!(err(&o), "");
     assert!(o.status.success());
     let load = format!(
-        "machine.load.max: {}.0 (default 2 x {} CPUs)",
+        "machine.load.max: {}.0  # default 2 x {} CPUs",
         2 * cpus(),
         cpus()
     );
     assert_eq!(
         out(&o),
         format!(
-            "name: \"\" (default)\nlead: \"\" (default)\nmerge.low: auto (default)\nmerge.medium: owner (default)\nmerge.high: owner (default)\ntest.command: [] (default)\ncardsDir: cards (default)\nrepos: [] (default)\nworker.command: [] (default)\nworker.resume: [\"--resume\", \"{{session}}\"] (default)\nrust: false (default)\nworkers.max: 3 (default)\nmachine.workers.max: 6 (default)\n{load}\n"
+            "name: \"\"  # default\nlead: \"\"  # default\nmerge.low: auto  # default\nmerge.medium: owner  # default\nmerge.high: owner  # default\ntest.command: []  # default\ncardsDir: cards  # default\nrepos: []  # default\nworker.command: []  # default\nworker.resume: [\"--resume\", \"{{session}}\"]  # default\nrust: false  # default\nwatch.passSeconds: 300  # default\nwatch.quietAskSeconds: 900  # default\nwatch.quietStopSeconds: 1800  # default\nwatch.sleepMinSeconds: 60  # default\nlease.seconds: 300  # default\nlease.heartbeatMaxSeconds: 3600  # default\nretries.restartMax: 3  # default\nretries.maxFailures: 3  # default\nretries.usageLimitHoldSeconds: 600  # default\nattachments.maxBytes: 20971520  # default\nworkers.max: 3  # default\nmachine.workers.max: 6  # default\n{load}\n"
         )
     );
 }
 
 #[test]
-fn file_values_show_their_file_and_line_and_env_wins_for_load() {
+fn applied_values_show_their_source_and_env_wins_for_load() {
     let root = tmp("files");
     let state = root.join(".claude/squad");
     fs::write(state.join("p/squad.yaml"), PROJECT).unwrap();
     fs::write(root.join(".config/squad/machine.yaml"), MACHINE).unwrap();
+    assert!(squad(&root, &["apply", "p"], &[]).status.success());
     let o = squad(&root, &["config", "p"], &[]);
     assert_eq!(err(&o), "");
     let text = out(&o);
-    let pf = state.join("p/squad.yaml").display().to_string();
     let mf = root
         .join(".config/squad/machine.yaml")
         .display()
         .to_string();
     for line in [
-        format!("name: p (project {pf}:4)"),
-        format!("lead: lead-1 (project {pf}:6)"),
-        format!("merge.medium: lead (project {pf}:10)"),
-        "merge.high: owner (default)".to_string(),
-        format!("test.command: [\"cargo\", \"test\"] (project {pf}:12)"),
-        format!("secrets.TOKEN: env:TOKEN (project {pf}:14)"),
-        format!("workers.max: 2 (project {pf}:8)"),
-        format!("machine.workers.max: 4 (machine {mf}:5)"),
-        format!("machine.load.max: 3.5 (machine {mf}:7)"),
-        format!("machine.project.path: ~/.claude/squad/p (machine {mf}:9)"),
+        "name: p  # applied".to_string(),
+        "lead: lead-1  # applied".to_string(),
+        "merge.medium: lead  # applied".to_string(),
+        "merge.high: owner  # default".to_string(),
+        "test.command: [\"cargo\", \"test\"]  # applied".to_string(),
+        "secrets.TOKEN: env:TOKEN  # applied".to_string(),
+        "workers.max: 2  # applied".to_string(),
+        format!("machine.workers.max: 4  # machine {mf}:5"),
+        format!("machine.load.max: 3.5  # machine {mf}:7"),
+        format!("machine.project.path: ~/.claude/squad/p  # machine {mf}:9"),
     ] {
         assert!(text.lines().any(|l| l == line), "{line} not in\n{text}");
     }
     let o = squad(&root, &["config", "p"], &[("SQUAD_LOAD_MAX", "9")]);
-    assert!(out(&o).contains("machine.load.max: 9.0 (env SQUAD_LOAD_MAX)\n"));
+    assert!(out(&o).contains("machine.load.max: 9.0  # env:SQUAD_LOAD_MAX\n"));
 }
 
 #[test]
@@ -97,11 +102,11 @@ fn python_state_files_count_until_the_cutover() {
     let mj = state.join("p/model.json").display().to_string();
     let cj = state.join("config.json").display().to_string();
     assert!(
-        text.contains(&format!("workers.max: 5 (state {mj})\n")),
+        text.contains(&format!("workers.max: 5  # state {mj}\n")),
         "{text}"
     );
     assert!(
-        text.contains(&format!("machine.workers.max: 9 (state {cj})\n")),
+        text.contains(&format!("machine.workers.max: 9  # state {cj}\n")),
         "{text}"
     );
 }
@@ -110,14 +115,15 @@ fn python_state_files_count_until_the_cutover() {
 fn json_maps_each_key_to_value_source_and_at() {
     let root = tmp("json");
     fs::write(root.join(".claude/squad/p/squad.yaml"), PROJECT).unwrap();
+    assert!(squad(&root, &["apply", "p"], &[]).status.success());
     let o = squad(&root, &["config", "p", "--json"], &[]);
     assert!(o.status.success());
     let v = parse(&out(&o)).unwrap();
     let row = v.get("workers.max").unwrap();
     assert_eq!(row.get("value"), Some(&Value::int(2)));
-    assert_eq!(row.get("source"), Some(&Value::str("project")));
+    assert_eq!(row.get("source"), Some(&Value::str("applied")));
     let at = root
-        .join(".claude/squad/p/squad.yaml:8")
+        .join(".claude/squad/p/applied/squad.yaml:8")
         .display()
         .to_string();
     assert_eq!(row.get("at"), Some(&Value::str(&at)));
@@ -155,7 +161,8 @@ fn a_bad_project_file_is_refused_with_its_line() {
         ),
     ] {
         fs::write(&f, format!("{head}{body}")).unwrap();
-        refused(&root, &["config", "p"], &f, line);
+        refused(&root, &["validate", "p"], &f, line);
+        refused(&root, &["apply", "p"], &f, line);
     }
 }
 
@@ -226,7 +233,7 @@ fn a_machine_file_named_by_env_must_exist() {
         &[("SQUAD_MACHINE", f.to_str().unwrap())],
     );
     assert!(out(&o).contains(&format!(
-        "machine.workers.max: 2 (machine {}:5)",
+        "machine.workers.max: 2  # machine {}:5",
         f.display()
     )));
 }

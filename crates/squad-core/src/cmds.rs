@@ -1,20 +1,15 @@
 use crate::fence::{self, FenceError, Want, FINAL};
 use crate::journal::{first_line, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
-use crate::queue::{
-    names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP, RESTART_MAX,
-};
+use crate::queue::{names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP};
 use crate::status::{lead_repos, project_cap, queue_id};
-use crate::{iso, slug, Clock, Engine, Store, LEASE_SEC};
+use crate::{iso, slug, Clock, Engine, Store};
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::io;
 
 pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel"];
-pub const STALL_SEC: f64 = 15.0 * 60.0;
-const SLEEP_MIN_SEC: f64 = 60.0;
-const MAX_FAILURES: f64 = 3.0;
 const FIX_CLOSED: [&str; 5] = ["done", "cancelled", "stopped", "failed", "needs_owner"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
@@ -93,11 +88,15 @@ fn only(v: &Value, keep: &[&str]) -> Value {
     }
 }
 
-fn spent(w: &Value) -> bool {
+fn minutes(secs: f64) -> String {
+    crate::json::dumps(&crate::applied::number(secs / 60.0), None)
+}
+
+fn spent(w: &Value, max_failures: f64) -> bool {
     w.get("failures")
         .filter(|v| v.truthy())
         .and_then(Value::as_f64)
-        .is_some_and(|n| n >= MAX_FAILURES)
+        .is_some_and(|n| n >= max_failures)
 }
 
 fn null_or(s: &str) -> Value {
@@ -360,6 +359,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ops: &dyn Ops,
     ) -> io::Result<Vec<String>> {
         let _slots = self.store.lock("slots")?;
+        let lim = self.config_or_default(p).limits;
         let allowed = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
         let cap = project_cap(self, p);
         let mcap = whole(
@@ -427,7 +427,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 Some(Value::Arr(a)) => a.clone(),
                 _ => Vec::new(),
             };
-            let (again, over) = (cut && n < RESTART_MAX, cut && n >= RESTART_MAX);
+            let restart_max = lim.restart_max as i64;
+            let (again, over) = (cut && n < restart_max, cut && n >= restart_max);
             let mine = scope(&m("touches"));
             let hit = claimed.iter().find_map(|(q, r, k, s)| {
                 (Some(r) == repo.as_ref() && (q.as_str(), k.as_str()) != (p, key.as_str()))
@@ -512,7 +513,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 );
                 continue;
             }
-            if (status == "needs_owner" || spent(&old) && !again) && ops.agent() {
+            if (status == "needs_owner" || spent(&old, lim.max_failures) && !again) && ops.agent() {
                 if status != "needs_owner" {
                     let was = py_str(old.get("reason").unwrap_or(&Value::Null));
                     let mut data = old.clone();
@@ -607,7 +608,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 } else {
                     only(&old, &["dispatch", "attempt", "failures", "retry_of"])
                 };
-                if !again && (spent(&old) || status == "needs_owner") {
+                if !again && (spent(&old, lim.max_failures) || status == "needs_owner") {
                     keep.set("failures", Value::int(0));
                 }
                 let mut data = without(&keep, &["finished"]);
@@ -667,7 +668,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ] {
                 data.set(k, v);
             }
-            if !again && (spent(&old) || text(&old, "status") == "needs_owner") {
+            if !again && (spent(&old, lim.max_failures) || text(&old, "status") == "needs_owner") {
                 data.set("failures", Value::int(0));
             }
             if !self.put(p, key, data, &attempt_of(&old))? {
@@ -685,7 +686,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 self.save(&format!("{p}/restarts.json"), &restarts)?;
             }
             // ponytail: no simulator clone per worker (Python's sim_slot); an iOS worker uses the shared simulator.
-            let cfg = self.config(p).unwrap_or_default();
+            let cfg = self.config_or_default(p);
             let mut argv = cfg.worker_command.clone();
             if resume {
                 argv.extend(
@@ -712,7 +713,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let mine_only = [("dispatch", Want::Is(Value::str(&dispatch)))];
             let started = if argv.is_empty() {
                 Err(format!(
-                    "no worker command; set spec.worker.command in {p}/squad.yaml"
+                    "no worker command; set spec.worker.command in {p}/squad.yaml, then run squad apply {p}"
                 ))
             } else {
                 host.launch.start(p, key, &argv, &env)
@@ -1110,6 +1111,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     fn leases_due(&self, p: &str, now: f64, host: &Host, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let lim = self.config_or_default(p).limits;
         let mut out = Vec::new();
         for w in self.workers(p)? {
             let until = if text(&w, "status") == "running" {
@@ -1127,11 +1129,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "" => text(&lease, "at").to_string(),
                 s => s.to_string(),
             };
-            let fresh = now - iso_epoch(&step) < crate::queue::HEARTBEAT_MAX_SEC;
+            let fresh = now - iso_epoch(&step) < lim.heartbeat_max_seconds;
             if fresh && host.launch.working(&w, iso_epoch(text(&lease, "at"))) {
                 if fence::read(&self.store, &lf).get("at") == lease.get("at") {
                     let renewed = Value::Obj(vec![
-                        ("until".into(), Value::str(&iso(now + LEASE_SEC))),
+                        ("until".into(), Value::str(&iso(now + lim.lease_seconds))),
                         ("at".into(), Value::str(&iso(now))),
                         ("by".into(), Value::str("heartbeat")),
                         ("step".into(), Value::Str(step)),
@@ -1570,13 +1572,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
             seen.set(&k, entry(stalls));
             return Ok(None);
         }
-        if now - at < STALL_SEC {
+        let cfg = self.config_or_default(p);
+        let (ask, stop) = (cfg.limits.quiet_ask_seconds, cfg.limits.quiet_stop_seconds);
+        if now - at < if stalls == 0 { ask } else { stop - ask } {
             return Ok(None);
         }
         let stalls = stalls + 1;
         seen.set(&k, entry(stalls));
         if stalls == 1 {
-            let runner = self.config(p).unwrap_or_default().worker_command;
+            let runner = cfg.worker_command;
             let log = ops.ask(p, &k, w, runner.first().map_or("", String::as_str));
             if self.carded(p, &k) {
                 let to = vec![(
@@ -1586,13 +1590,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 self.journal_event(p, &k, "message", "watcher", Value::str(ASK), to)?;
             }
             return Ok(Some(format!(
-                "{k}: quiet 15 minutes, asked what blocks it ({log})"
+                "{k}: quiet {} minutes, asked what blocks it ({log})",
+                minutes(ask)
             )));
         }
         let log = ops.shown(&format!("{p}/logs/{k}-ask.log"));
         let why = format!(
             "no progress for {} minutes; its answer to what blocks it: {log}",
-            stalls * 15
+            minutes(stop)
         );
         self.stop_attempt(p, w, "stalled", &why, host)?;
         *seen = without(seen, &[&k]);
@@ -1680,7 +1685,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if !repos.is_empty() {
             ops.main_health(p, &repos);
         }
-        let runner = self.config(p).unwrap_or_default().worker_command;
+        let runner = self.config_or_default(p).worker_command;
         out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
         out.extend(self.advance(p, host, ops)?);
         out.extend(self.schedules_due(p, now)?);
@@ -1707,7 +1712,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         } else {
             0.0
         };
-        if gap < SLEEP_MIN_SEC {
+        if gap < self.config_or_default(p).limits.sleep_min_seconds {
             return Ok(());
         }
         for w in self.workers(p)? {

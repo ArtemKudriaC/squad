@@ -99,7 +99,7 @@ fn without_a_worker_command_the_card_stays_queued() {
     let o = squad(&root, &["tick", "p"], &[("SQUAD_LOAD_MAX", "1000")]);
     assert_eq!(
         out(&o),
-        "waiting k: start: no worker command; set spec.worker.command in p/squad.yaml\n"
+        "waiting k: start: no worker command; set spec.worker.command in p/squad.yaml, then run squad apply p\n"
     );
 }
 
@@ -116,8 +116,9 @@ fn the_worker_command_gets_the_card_and_key() {
             seen.display()
         ),
     );
+    fs::create_dir_all(root.join(".claude/squad/p/applied")).unwrap();
     fs::write(
-        root.join(".claude/squad/p/squad.yaml"),
+        root.join(".claude/squad/p/applied/squad.yaml"),
         format!("apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{cmd}\", \"{{card}}\", \"{{key}}\"]\n"),
     )
     .unwrap();

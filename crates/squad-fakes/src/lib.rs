@@ -13,41 +13,75 @@ use std::rc::Rc;
 #[derive(Default)]
 pub struct MemFiles {
     pub files: RefCell<BTreeMap<String, Vec<u8>>>,
+    seen: RefCell<Vec<String>>,
+}
+
+impl MemFiles {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn put(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        self.files
+            .borrow_mut()
+            .insert(path.to_string(), bytes.as_ref().to_vec());
+    }
+
+    pub fn get(&self, path: &str) -> Option<Vec<u8>> {
+        self.files.borrow().get(path).cloned()
+    }
+
+    pub fn text(&self, path: &str) -> String {
+        String::from_utf8_lossy(&self.get(path).unwrap_or_default()).into_owned()
+    }
+
+    pub fn opened(&self) -> Vec<String> {
+        self.seen.borrow().clone()
+    }
+
+    pub fn forget(&self) {
+        self.seen.borrow_mut().clear();
+    }
+
+    fn saw(&self, path: &str) {
+        self.seen.borrow_mut().push(path.to_string());
+    }
 }
 
 impl squad_core::Store for MemFiles {
     type Lock = ();
 
-    fn lock(&self, _path: &str) -> io::Result<()> {
+    fn lock(&self, path: &str) -> io::Result<()> {
+        self.saw(path);
         Ok(())
     }
 
     fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        self.files
-            .borrow()
-            .get(path)
-            .cloned()
+        self.saw(path);
+        self.get(path)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.to_string()))
     }
 
     fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        self.files
-            .borrow_mut()
-            .insert(path.to_string(), bytes.to_vec());
+        self.saw(path);
+        self.put(path, bytes);
         Ok(())
     }
 
     fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.saw(path);
         Ok(self.files.borrow_mut().remove(path))
     }
 
     fn is_dir(&self, path: &str) -> bool {
-        let dir = format!("{path}/");
+        self.saw(path);
+        let dir = format!("{}/", path.trim_end_matches('/'));
         self.files.borrow().keys().any(|k| k.starts_with(&dir))
     }
 
     fn list(&self, dir: &str) -> io::Result<Vec<String>> {
-        let dir = format!("{dir}/");
+        self.saw(dir);
+        let dir = format!("{}/", dir.trim_end_matches('/'));
         let mut names: Vec<String> = self
             .files
             .borrow()
@@ -57,6 +91,14 @@ impl squad_core::Store for MemFiles {
             .collect();
         names.dedup();
         Ok(names)
+    }
+}
+
+pub struct FixedClock(pub f64);
+
+impl squad_core::Clock for FixedClock {
+    fn now(&self) -> f64 {
+        self.0
     }
 }
 

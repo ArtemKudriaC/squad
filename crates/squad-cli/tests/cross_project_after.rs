@@ -54,7 +54,7 @@ fn app_card_k_queued_after(root: &Path, after: &str) {
     let starter = script(root, "starter", "exit 0");
     put(
         root,
-        "app/squad.yaml",
+        "app/applied/squad.yaml",
         &format!(
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{starter}\"]\n"
         ),

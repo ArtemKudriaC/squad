@@ -1,4 +1,5 @@
-use squad_core::config::{parse, parse_with_pipeline, Pipeline};
+use squad_adapters::yaml::{parse, parse_with_pipeline};
+use squad_core::config::Pipeline;
 use squad_core::json::parse as json;
 use squad_core::schema::{self, overall_lets_it_ship, Overall, NAMES};
 use std::fs;
@@ -10,7 +11,7 @@ fn repo() -> PathBuf {
 
 fn fixture(name: &str) -> squad_core::json::Value {
     let f = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/ai-core")
+        .join("../squad-core/tests/fixtures/ai-core")
         .join(name);
     json(&fs::read_to_string(f).unwrap()).unwrap()
 }

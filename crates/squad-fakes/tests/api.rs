@@ -8,6 +8,7 @@ fn engine() -> Engine<MemFiles, FakeClock> {
     Engine {
         store: MemFiles::default(),
         clock: FakeClock::at(0.0, 0.0),
+        yaml: |_| unreachable!("these Api calls read no squad.yaml"),
     }
 }
 

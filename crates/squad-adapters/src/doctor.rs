@@ -1,6 +1,6 @@
 use crate::services::{seconds, Ctl, Unit, Units};
 use crate::{load_machine, STATE_DIR};
-use squad_core::config::{parse, ConfigError, Machine, Schedule, AT_START};
+use squad_core::config::{ConfigError, Machine, Schedule, AT_START};
 use squad_core::iso;
 use squad_core::json::Value;
 use std::fs;
@@ -81,7 +81,9 @@ pub fn configs(file: &Path, units: &Units) -> (Option<Machine>, Vec<Row>) {
                 line: 0,
                 msg: e.to_string(),
             }),
-            Ok(text) => parse(&text).map(drop).map_err(|e| e.in_file(at)),
+            Ok(text) => crate::yaml::parse(&text)
+                .map(drop)
+                .map_err(|e| e.in_file(at)),
         };
         rows.extend(checked.err().map(Row::bad_file));
     }

@@ -10,7 +10,19 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
+fn squad_in(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(args)
+        .env("SQUAD_ROOT", root)
+        .env("HOME", root)
+        .env_remove("SQUAD_MACHINE")
+        .output()
+        .unwrap()
+}
+
 fn squad_config(root: &Path) -> Output {
+    let applied = squad_in(root, &["apply", "ai-core"]);
+    assert_eq!(String::from_utf8_lossy(&applied.stderr), "");
     Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(["config", "ai-core", "--json"])
         .env("SQUAD_ROOT", root)
@@ -76,7 +88,8 @@ fn a_pipeline_block_shows_each_command_with_its_source() {
     let o = squad_config(&root);
     assert_eq!(String::from_utf8_lossy(&o.stderr), "");
     let v = parse(&String::from_utf8_lossy(&o.stdout)).unwrap();
-    let at = |line: u32| Value::str(&format!("{}:{line}", file.display()));
+    let snapshot = root.join(".claude/squad/ai-core/applied/squad.yaml");
+    let at = |line: u32| Value::str(&format!("{}:{line}", snapshot.display()));
     let row = |k: &str| {
         let r = v.get(k).unwrap_or_else(|| panic!("no row {k}"));
         (
@@ -86,7 +99,7 @@ fn a_pipeline_block_shows_each_command_with_its_source() {
         )
     };
     let list = |a: &[&str]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
-    let (project, default) = (Value::str("project"), Value::str("default"));
+    let (project, default) = (Value::str("applied"), Value::str("default"));
     assert_eq!(
         row("pipeline.runs"),
         (Value::str("work/runs"), project.clone(), at(7))
@@ -130,10 +143,47 @@ fn an_unknown_pipeline_key_stops_config_with_its_line() {
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  pipeline:\n    verdicts: [x]\n",
     )
     .unwrap();
-    let o = squad_config(&root);
-    assert_eq!(o.status.code(), Some(1));
+    for cmd in ["validate", "apply"] {
+        let o = squad_in(&root, &[cmd, "ai-core"]);
+        assert_eq!(o.status.code(), Some(1), "{cmd}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            format!("{}:5: unknown key spec.pipeline.verdicts\n", file.display())
+        );
+    }
+}
+
+#[test]
+fn a_pipeline_only_edit_is_planned_applied_and_read() {
+    let root = tmp("edit");
+    let spec = root.join(".claude/squad/ai-core/squad.yaml");
+    let base = fixture("ai-core-squad.yaml");
+    fs::write(&spec, &base).unwrap();
+    assert!(squad_in(&root, &["apply", "ai-core"]).status.success());
+    let edited = format!("{base}  pipeline:\n    runs: work\n");
+    fs::write(&spec, &edited).unwrap();
+    let o = squad_in(&root, &["plan", "ai-core"]);
     assert_eq!(
-        String::from_utf8_lossy(&o.stderr),
-        format!("{}:5: unknown key spec.pipeline.verdicts\n", file.display())
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
     );
+    assert_eq!(
+        String::from_utf8_lossy(&o.stdout),
+        "pipeline.runs runs -> work\naffects no running worker\n"
+    );
+    assert!(squad_in(&root, &["apply", "ai-core"]).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join(".claude/squad/ai-core/applied/squad.yaml")).unwrap(),
+        edited
+    );
+    let o = squad_in(&root, &["config", "ai-core"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.lines().any(|l| l == "pipeline.runs: work  # applied"),
+        "{text}"
+    );
+    let o = squad_in(&root, &["plan", "ai-core"]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "no change\n");
 }

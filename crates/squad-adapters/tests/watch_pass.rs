@@ -140,8 +140,9 @@ impl World {
         fs::create_dir_all(dir.join("p/cards")).unwrap();
         fs::create_dir_all(dir.join("p/workers")).unwrap();
         fs::write(dir.join("p/SQUAD.md"), "# squad: p\n\nrepos: r\n").unwrap();
+        fs::create_dir_all(dir.join("p/applied")).unwrap();
         fs::write(
-            dir.join("p/squad.yaml"),
+            dir.join("p/applied/squad.yaml"),
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/worker, --name, \"{key}\"]\n",
         )
         .unwrap();
@@ -172,6 +173,7 @@ impl World {
         Engine {
             store: FileStore::new(&self.dir),
             clock: At(T0),
+            yaml: squad_adapters::yaml::node,
         }
     }
 
