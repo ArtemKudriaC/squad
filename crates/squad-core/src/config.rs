@@ -10,7 +10,7 @@ pub struct Config {
     pub worker_resume: Vec<String>,
     pub name: String,
     pub lead: String,
-    pub merge: Vec<(String, String)>,
+    pub merge: Merge,
     pub test_command: Vec<String>,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
@@ -18,17 +18,24 @@ pub struct Config {
     pub pass_command: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Policy {
-    pub ci: String,
     pub verify: Verify,
 }
 
-impl Default for Policy {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Merge {
+    pub max_risk: String,
+    pub hold: Vec<String>,
+    pub ci: String,
+}
+
+impl Default for Merge {
     fn default() -> Self {
-        Policy {
+        Merge {
+            max_risk: "none".into(),
+            hold: Vec::new(),
             ci: "none".into(),
-            verify: Vec::new(),
         }
     }
 }
@@ -53,6 +60,7 @@ pub const VERIFY_KEYS: [&str; 9] = [
     "simulator",
 ];
 const CI_RULES: [&str; 2] = ["required", "none"];
+const RISKS: [&str; 4] = ["none", "low", "medium", "high"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
@@ -199,7 +207,6 @@ impl Default for Pipeline {
 }
 
 pub const AT_START: [&str; 2] = ["login", "boot"];
-const MERGERS: [&str; 3] = ["auto", "lead", "owner"];
 // ponytail: known token prefixes only; the core may not name a forge, so fine-grained forge tokens pass this scan.
 const TOKEN_MARKS: [&str; 6] = ["glpat-", "ghp_", "gho_", "ghs_", "sk-ant-", "xoxb-"];
 
@@ -213,11 +220,7 @@ impl Default for Config {
             worker_resume: vec!["--resume".into(), "{session}".into()],
             name: String::new(),
             lead: String::new(),
-            merge: vec![
-                ("low".into(), "auto".into()),
-                ("medium".into(), "owner".into()),
-                ("high".into(), "owner".into()),
-            ],
+            merge: Merge::default(),
             test_command: Vec::new(),
             secrets: Vec::new(),
             rust: false,
@@ -711,25 +714,20 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigErr
             "repos" => cfg.repos = plain(items(v, no, "spec.repos")?)?,
             "lead" => cfg.lead = filled(v, no, "spec.lead")?,
             "merge" => {
-                for (no, risk, v) in fields(v, no, "spec.merge")? {
-                    if risk == "ci" {
-                        let rule = text_of(v, no, "spec.merge.ci")?;
-                        if !CI_RULES.contains(&rule.as_str()) {
-                            let why = format!("spec.merge.ci is {rule}, not required or none");
+                for (no, k, v) in fields(v, no, "spec.merge")? {
+                    let at = format!("spec.merge.{k}");
+                    let m = &mut cfg.merge;
+                    match k.as_str() {
+                        "max_risk" => m.max_risk = one_of(v, no, &at, &RISKS)?,
+                        "ci" => m.ci = one_of(v, no, &at, &CI_RULES)?,
+                        "hold" => m.hold = plain(items(v, no, &at)?)?,
+                        "low" | "medium" | "high" => {
+                            let why =
+                                format!("{at} is the old per-risk form; set spec.merge.max_risk");
                             return fail(no, why);
                         }
-                        policy.ci = rule;
-                        continue;
+                        _ => return fail(no, format!("unknown key {at}")),
                     }
-                    let Some(rule) = cfg.merge.iter_mut().find(|(r, _)| *r == risk) else {
-                        return fail(no, format!("unknown key spec.merge.{risk}"));
-                    };
-                    let who = text_of(v, no, &format!("spec.merge.{risk}"))?;
-                    if !MERGERS.contains(&who.as_str()) {
-                        let why = format!("spec.merge.{risk} is {who}, not auto, lead or owner");
-                        return fail(no, why);
-                    }
-                    rule.1 = who;
                 }
             }
             "test" => {
@@ -1032,6 +1030,18 @@ fn bare(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
         ),
         v => text_of(v, no, what),
     }
+}
+
+fn one_of(v: Node, no: usize, what: &str, allowed: &[&str]) -> Result<String, ConfigError> {
+    let t = text_of(v, no, what)?;
+    if !allowed.contains(&t.as_str()) {
+        let (last, rest) = allowed.split_last().unwrap_or((&"", &[]));
+        return fail(
+            no,
+            format!("{what} is {t}, not {} or {last}", rest.join(", ")),
+        );
+    }
+    Ok(t)
 }
 
 fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {

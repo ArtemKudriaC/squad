@@ -38,7 +38,7 @@ fn cpus() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-const PROJECT: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\nspec:\n  lead: lead-1\n  workers:\n    max: 2\n  merge:\n    medium: lead\n  test:\n    command: cargo test\n  secrets:\n    TOKEN: env:TOKEN\n";
+const PROJECT: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\nspec:\n  lead: lead-1\n  workers:\n    max: 2\n  merge:\n    max_risk: medium\n  test:\n    command: cargo test\n  secrets:\n    TOKEN: env:TOKEN\n";
 const MACHINE: &str = "apiVersion: squad/v1\nkind: Machine\nspec:\n  workers:\n    max: 4\n  load:\n    max: 3.5\n  projects:\n  - name: p\n    path: ~/.claude/squad/p\n";
 
 #[test]
@@ -55,7 +55,7 @@ fn defaults_show_their_source() {
     assert_eq!(
         out(&o),
         format!(
-            "name: \"\"  # default\nlead: \"\"  # default\nmerge.low: auto  # default\nmerge.medium: owner  # default\nmerge.high: owner  # default\ntest.command: []  # default\ncardsDir: cards  # default\nrepos: []  # default\nworker.command: []  # default\nworker.resume: [\"--resume\", \"{{session}}\"]  # default\nrust: false  # default\nwatch.passSeconds: 300  # default\nwatch.quietAskSeconds: 900  # default\nwatch.quietStopSeconds: 1800  # default\nwatch.sleepMinSeconds: 60  # default\nlease.seconds: 300  # default\nlease.heartbeatMaxSeconds: 3600  # default\nretries.restartMax: 3  # default\nretries.maxFailures: 3  # default\nretries.usageLimitHoldSeconds: 600  # default\nattachments.maxBytes: 20971520  # default\nworkers.max: 3  # default\nmachine.workers.max: 6  # default\n{load}\n"
+            "name: \"\"  # default\nlead: \"\"  # default\nmerge.max_risk: none  # default\nmerge.hold: []  # default\nmerge.ci: none  # default\ntest.command: []  # default\ncardsDir: cards  # default\nrepos: []  # default\nworker.command: []  # default\nworker.resume: [\"--resume\", \"{{session}}\"]  # default\nrust: false  # default\nwatch.passSeconds: 300  # default\nwatch.quietAskSeconds: 900  # default\nwatch.quietStopSeconds: 1800  # default\nwatch.sleepMinSeconds: 60  # default\nlease.seconds: 300  # default\nlease.heartbeatMaxSeconds: 3600  # default\nretries.restartMax: 3  # default\nretries.maxFailures: 3  # default\nretries.usageLimitHoldSeconds: 600  # default\nattachments.maxBytes: 20971520  # default\nworkers.max: 3  # default\nmachine.workers.max: 6  # default\n{load}\n"
         )
     );
 }
@@ -77,8 +77,8 @@ fn applied_values_show_their_source_and_env_wins_for_load() {
     for line in [
         "name: p  # applied".to_string(),
         "lead: lead-1  # applied".to_string(),
-        "merge.medium: lead  # applied".to_string(),
-        "merge.high: owner  # default".to_string(),
+        "merge.max_risk: medium  # applied".to_string(),
+        "merge.hold: []  # default".to_string(),
         "test.command: [\"cargo\", \"test\"]  # applied".to_string(),
         "secrets.TOKEN: env:TOKEN  # applied".to_string(),
         "workers.max: 2  # applied".to_string(),

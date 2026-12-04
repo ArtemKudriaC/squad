@@ -124,7 +124,6 @@ pub struct Project {
     pub limits: Limits,
     pub budget: Budget,
     pub secrets: Vec<(String, SecretRef)>,
-    pub merge: Vec<(String, String)>,
     pub state: ProjectState,
 }
 
@@ -141,13 +140,8 @@ impl Project {
                 .iter()
                 .map(|(k, r)| (k.clone(), SecretRef(r.clone())))
                 .collect(),
-            merge: c.merge.clone(),
             state: ProjectState::Active,
         }
-    }
-
-    pub fn owner_merges_only(&self) -> bool {
-        self.merge.iter().all(|(_, m)| m == "owner")
     }
 }
 

@@ -88,10 +88,10 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
         ("lead".into(), Value::str(&cfg.lead)),
         ("workers.max".into(), Value::int(cfg.workers_max.into())),
     ];
-    for (risk, who) in &cfg.merge {
-        out.push((format!("merge.{risk}"), Value::str(who)));
-    }
     out.extend([
+        ("merge.max_risk".into(), Value::str(&cfg.merge.max_risk)),
+        ("merge.hold".into(), argv(&cfg.merge.hold)),
+        ("merge.ci".into(), Value::str(&cfg.merge.ci)),
         ("test.command".into(), argv(&cfg.test_command)),
         ("cardsDir".into(), Value::str(&cfg.cards_dir)),
         ("repos".into(), argv(&cfg.repos)),
@@ -113,9 +113,6 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
 
 pub fn policy_values(policy: &Policy) -> Vec<(String, Value)> {
     let mut out = Vec::new();
-    if policy.ci != Policy::default().ci {
-        out.push(("merge.ci".into(), Value::str(&policy.ci)));
-    }
     for (repo, set) in &policy.verify {
         for (key, w) in set {
             out.push((format!("verify.{repo}.{key}"), words(w)));
@@ -136,12 +133,11 @@ pub fn show(cfg: &Config, policy: &Policy) -> Value {
     let obj = |rows: Vec<(&str, Value)>| {
         Value::Obj(rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     };
-    let mut merge: Vec<(&str, Value)> = cfg
-        .merge
-        .iter()
-        .map(|(risk, who)| (risk.as_str(), Value::str(who)))
-        .collect();
-    merge.push(("ci", Value::str(&policy.ci)));
+    let merge = vec![
+        ("max_risk", Value::str(&cfg.merge.max_risk)),
+        ("hold", argv(&cfg.merge.hold)),
+        ("ci", Value::str(&cfg.merge.ci)),
+    ];
     let verify = policy.verify.iter().map(|(repo, set)| {
         let keys = VERIFY_KEYS.iter().map(|k| {
             let w = set.iter().find(|(have, _)| have == k);

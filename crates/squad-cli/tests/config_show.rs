@@ -55,7 +55,7 @@ fn shown(root: &Path) -> Value {
     parse(&text).unwrap()
 }
 
-const DEFAULTS: &str = r#"{"merge": {"low": "auto", "medium": "owner", "high": "owner", "ci": "none"}, "verify": {}, "worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}"#;
+const DEFAULTS: &str = r#"{"merge": {"max_risk": "none", "hold": [], "ci": "none"}, "verify": {}, "worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}"#;
 
 #[test]
 fn a_project_with_no_applied_file_shows_every_default() {
@@ -75,11 +75,11 @@ fn an_applied_file_shows_merge_verify_worker_and_watch() {
     let root = tmp("applied");
     write_spec(
         &root,
-        "  merge:\n    low: owner\n    ci: required\n  verify:\n    web:\n      taste: \"off\"\n      ui_viewports: [mobile, desktop]\n      ui_test: tests\n    app:\n      ui_paths:\n      - src/ui\n      - src/screens\n      ui_invariants: [no-scroll]\n      fast_check: npm run lint\n      smoke: [bin/smoke, --quick]\n      writes: [db]\n      simulator: Bodr iPhone\n  worker:\n    command: [claude, -p]\n  watch:\n    passSeconds: 120\n    passCommand: [bin/pass]\n",
+        "  merge:\n    max_risk: low\n    ci: required\n  verify:\n    web:\n      taste: \"off\"\n      ui_viewports: [mobile, desktop]\n      ui_test: tests\n    app:\n      ui_paths:\n      - src/ui\n      - src/screens\n      ui_invariants: [no-scroll]\n      fast_check: npm run lint\n      smoke: [bin/smoke, --quick]\n      writes: [db]\n      simulator: Bodr iPhone\n  worker:\n    command: [claude, -p]\n  watch:\n    passSeconds: 120\n    passCommand: [bin/pass]\n",
     );
     let o = squad(&root, &["apply", "p"]);
     assert!(o.status.success(), "{}", err(&o));
-    let want = r#"{"merge": {"low": "owner", "medium": "owner", "high": "owner", "ci": "required"},
+    let want = r#"{"merge": {"max_risk": "low", "hold": [], "ci": "required"},
       "verify": {
         "web": {"taste": "off", "ui_viewports": ["mobile", "desktop"], "ui_test": "tests", "ui_paths": null, "ui_invariants": null, "fast_check": null, "smoke": null, "writes": null, "simulator": null},
         "app": {"taste": null, "ui_viewports": null, "ui_test": null, "ui_paths": ["src/ui", "src/screens"], "ui_invariants": ["no-scroll"], "fast_check": "npm run lint", "smoke": ["bin/smoke", "--quick"], "writes": ["db"], "simulator": "Bodr iPhone"}},
@@ -103,7 +103,7 @@ fn merge_ci_applies_and_a_change_shows_in_plan() {
     let o = squad(&root, &["plan", "p"]);
     assert_eq!(err(&o), "");
     let plan = out(&o);
-    assert!(plan.contains("merge.ci (none) -> required\n"), "{plan}");
+    assert!(plan.contains("merge.ci none -> required\n"), "{plan}");
     assert!(
         plan.contains("verify.web.taste (none) -> personal\n"),
         "{plan}"

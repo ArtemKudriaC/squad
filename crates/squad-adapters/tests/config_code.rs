@@ -1,6 +1,6 @@
 use squad_adapters::yaml::{node, parse};
 use squad_core::applied::{render, snapshot_file, Change};
-use squad_core::config::{Config, Limits, Machine, LIMIT_KEYS};
+use squad_core::config::{Config, Limits, Machine, Merge, LIMIT_KEYS};
 use squad_core::json::{parse as json, Value};
 use squad_core::Engine;
 use squad_fakes::{FixedClock, MemFiles};
@@ -19,9 +19,9 @@ spec:
     max: 5
 
   merge:
-    low: lead
-    medium: lead
-    high: owner
+    max_risk: low
+    hold: [README.md]
+    ci: required
   test:
     command: [cargo, test]
   cardsDir: work
@@ -77,11 +77,11 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
             worker_resume: s(&["--again", "{session}"]),
             name: "p".into(),
             lead: "lead-p".into(),
-            merge: vec![
-                ("low".into(), "lead".into()),
-                ("medium".into(), "lead".into()),
-                ("high".into(), "owner".into()),
-            ],
+            merge: Merge {
+                max_risk: "low".into(),
+                hold: s(&["README.md"]),
+                ci: "required".into(),
+            },
             test_command: s(&["cargo", "test"]),
             secrets: vec![("TOKEN".into(), "keychain:p-token".into())],
             rust: true,

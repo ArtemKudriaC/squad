@@ -1,7 +1,7 @@
 use squad_adapters::yaml::{lines, parse};
 use squad_core::config::{
-    check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Project,
-    Schedule,
+    check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Merge,
+    Project, Schedule,
 };
 use std::fs;
 use std::path::Path;
@@ -69,11 +69,11 @@ fn a_good_squad_yaml_parses() {
             rust: false,
             name: "ai-core".into(),
             lead: "claude-lead".into(),
-            merge: vec![
-                ("low".into(), "auto".into()),
-                ("medium".into(), "lead".into()),
-                ("high".into(), "owner".into()),
-            ],
+            merge: Merge {
+                max_risk: "low".into(),
+                hold: s(&["bin/**"]),
+                ci: "required".into(),
+            },
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits::default(),
@@ -294,7 +294,7 @@ fn wrong_types_and_unknown_keys_name_their_line() {
         (squad_err(&format!("{SQ}  lead: [a, b]\n")), "squad.yaml:6: spec.lead must be a single value"),
         (squad_err(&format!("{SQ}  merge: auto\n")), "squad.yaml:6: spec.merge must be a mapping"),
         (squad_err(&format!("{SQ}  merge:\n    urgent: auto\n")), "squad.yaml:7: unknown key spec.merge.urgent"),
-        (squad_err(&format!("{SQ}  merge:\n    low: maybe\n")), "squad.yaml:7: spec.merge.low is maybe, not auto, lead or owner"),
+        (squad_err(&format!("{SQ}  merge:\n    low: maybe\n")), "squad.yaml:7: spec.merge.low is the old per-risk form; set spec.merge.max_risk"),
         (squad_err(&format!("{SQ}  test:\n    cmd: x\n")), "squad.yaml:7: unknown key spec.test.cmd"),
         (squad_err(&format!("{SQ}  test:\n    command:\n      a: b\n")), "squad.yaml:7: spec.test.command must be a list"),
         (squad_err(&format!("{SQ}  lead: ''\n")), "squad.yaml:6: spec.lead is empty"),
