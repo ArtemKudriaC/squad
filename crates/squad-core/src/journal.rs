@@ -78,6 +78,19 @@ pub fn first_line(text: &str, n: usize) -> String {
     String::new()
 }
 
+pub fn apfs_order(name: &str) -> u64 {
+    let mut crc: u32 = 0xffff_ffff;
+    for c in name.to_lowercase().chars() {
+        for b in (c as u32).to_le_bytes() {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ if crc & 1 == 1 { 0x82F6_3B78 } else { 0 };
+            }
+        }
+    }
+    (u64::from(crc & 0x3f_ffff) << 10) | (name.len() as u64 + 1)
+}
+
 pub fn resolved(evs: &[Value]) -> bool {
     evs.iter()
         .rev()
@@ -191,7 +204,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     pub fn threads(&self, p: &str) -> io::Result<Vec<(String, String)>> {
         let mut out: Vec<(String, String)> = Vec::new();
         for d in THREAD_DIRS {
-            for name in self.store.list(&format!("{p}/{d}"))? {
+            let mut names = self.store.list(&format!("{p}/{d}"))?;
+            names.sort_by_key(|n| apfs_order(n));
+            for name in names {
                 let Some(t) = name.strip_suffix(".events.jsonl") else {
                     continue;
                 };

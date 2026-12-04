@@ -1,4 +1,5 @@
 pub mod card;
+pub mod cmds;
 pub mod config;
 pub mod engine;
 pub mod fence;

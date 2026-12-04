@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const TOKEN: &str = "@ROOT@";
 const WAIT: Duration = Duration::from_secs(120);
-const PENDING_FOR_CLI_PARITY: [&str; 5] = ["end", "inbox", "run", "tell", "watch"];
+const PENDING: [&str; 0] = [];
 const ORPHANED_RUN: &str = r#"(/usr/bin/env -i "$@" <"$T/in" >"$T/out" 2>"$T/err"; echo $? >"$T/rc.t"; mv "$T/rc.t" "$T/rc") &"#;
 
 fn obj(v: &Value) -> &[(String, Value)] {
@@ -272,7 +272,7 @@ fn the_binary_replays_every_recorded_case_byte_for_byte() {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let text = fs::read_to_string(f).unwrap();
         let case = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
-        if PENDING_FOR_CLI_PARITY.contains(&subcommand(&case).as_str()) {
+        if PENDING.contains(&subcommand(&case).as_str()) {
             pending.push(name);
             continue;
         }
@@ -288,12 +288,13 @@ fn the_binary_replays_every_recorded_case_byte_for_byte() {
     }
     let _ = fs::remove_dir_all(&tmp);
     for name in &pending {
-        println!("pending {name} (squad-rs-cli-parity)");
+        println!("pending {name}");
     }
     println!(
-        "squad contract: {same} replayed the same, {} differ, {} pending for squad-rs-cli-parity",
+        "squad contract: {same} replayed the same, {} differ, {} pending",
         bad.len(),
         pending.len()
     );
     assert!(bad.is_empty(), "cases that differ: {}", bad.join(", "));
+    assert!(pending.is_empty(), "pending cases: {}", pending.join(", "));
 }

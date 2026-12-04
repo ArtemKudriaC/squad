@@ -13,6 +13,7 @@ pub struct Config {
     pub merge: Vec<(String, String)>,
     pub test_command: Vec<String>,
     pub secrets: Vec<(String, String)>,
+    pub rust: bool,
 }
 
 pub const AT_START: [&str; 2] = ["login", "boot"];
@@ -37,6 +38,7 @@ impl Default for Config {
             ],
             test_command: Vec::new(),
             secrets: Vec::new(),
+            rust: false,
         }
     }
 }
@@ -484,6 +486,13 @@ fn squad(text: &str) -> Result<Config, ConfigError> {
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,
+            "rust" => {
+                cfg.rust = match text_of(v, no, "spec.rust")?.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    t => return fail(no, format!("spec.rust is {t}, not true or false")),
+                }
+            }
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }

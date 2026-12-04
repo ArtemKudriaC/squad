@@ -1,11 +1,13 @@
 use squad_adapters::board;
 use squad_adapters::doctor::{self, Row};
+use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
     home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
     FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
+use squad_core::cmds::Exit;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::json::{dumps, Value};
 use squad_core::queue::{Host, Load, TICK_SEC};
@@ -20,6 +22,7 @@ fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
+        Some(cmd @ ("run" | "end" | "tell" | "inbox" | "watch")) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
         Some("status") => status(&a),
         Some("config") => config(&a),
@@ -29,7 +32,7 @@ fn main() -> ExitCode {
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
+                "usage: squad lease <project> <key> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
             );
             ExitCode::from(2)
         }
@@ -512,4 +515,112 @@ fn doctor(json: bool) -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+fn fail(e: Exit) -> ExitCode {
+    eprintln!("{}", e.0);
+    ExitCode::from(1)
+}
+
+fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
+    if a.len() < 2 || !slug(&a[1], 61) {
+        return fail(Exit(format!("usage: bin/squad {cmd} <project> ...")));
+    }
+    let Some(root) = state_root() else {
+        return fail(Exit(format!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        )));
+    };
+    let state = root.join(STATE_DIR);
+    let engine = Engine {
+        store: FileStore::new(&state),
+        clock: SystemClock,
+    };
+    let ops = SystemOps {
+        root: root.clone(),
+        state: state.clone(),
+    };
+    let launch = CommandLaunch {
+        root: root.clone(),
+        state: state.clone(),
+    };
+    let forge = AdapterForge {
+        root: root.clone(),
+        command: env::var("SQUAD_FORGE_COMMAND").ok(),
+        timeout: FORGE_TIMEOUT,
+    };
+    let machine = Machine::default();
+    let host = Host {
+        load: &SystemLoad,
+        forge: &forge,
+        launch: &launch,
+        load_max: None,
+        machine: &machine,
+    };
+    let p = a[1].clone();
+    let io_fail = |e: io::Error| fail(Exit(format!("squad: {p}: {cmd}: {e}")));
+    match cmd {
+        "run" => match engine.run(&p, &a[2..], &host, &ops) {
+            Ok(out) if out.is_empty() => println!("usage: bin/squad run <project> <key>..."),
+            Ok(out) => println!("{}", out.join("\n")),
+            Err(e) => return io_fail(e),
+        },
+        "end" => {
+            if a.len() < 4 {
+                return fail(Exit(
+                    "usage: bin/squad end <project> <card> <complete|fail|release|block|cancel> [reason]".into(),
+                ));
+            }
+            let reason = a[4..].join(" ");
+            match engine.end(&p, &a[2], &a[3], reason.trim(), &host, &ops) {
+                Ok(r) => println!("{}", dumps(&r, None)),
+                Err(e) => return fail(e),
+            }
+        }
+        "tell" => {
+            let rid = match a.iter().position(|x| x == "--request-id") {
+                None => None,
+                Some(i) if i + 1 == a.len() => {
+                    return fail(Exit("squad: --request-id needs a value".into()))
+                }
+                Some(i) => {
+                    a.remove(i);
+                    Some(a.remove(i))
+                }
+            };
+            let said = a[2..].join(" ");
+            let r = engine.once("tell", rid.as_deref(), &a[1..], || {
+                engine.tell(&p, &said, &ops)
+            });
+            match r {
+                Ok(r) => {
+                    println!("{}", dumps(&r, None));
+                    let on = r.get("listening").is_some_and(Value::truthy);
+                    return ExitCode::from(if on { 0 } else { 3 });
+                }
+                Err(e) => return fail(e),
+            }
+        }
+        "inbox" => match engine.inbox(&p) {
+            Ok(t) => println!("{t}"),
+            Err(e) => return io_fail(e),
+        },
+        _ => loop {
+            let lead = board::lead_with_asleep(&engine, &p, &root);
+            match engine.watch(&p, &host, &ops, lead) {
+                Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+                Err(e) => return io_fail(e),
+            }
+            let more = a.iter().any(|x| x == "--loop") && engine.watch_more(&p).unwrap_or(false);
+            if !more {
+                break;
+            }
+            let every = number("SQUAD_WATCH_SEC").ok().flatten().unwrap_or(300.0);
+            let until = (wall_now() + every).min(engine.next_schedule(&p));
+            while wall_now() < until {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        },
+    }
+    ExitCode::SUCCESS
 }

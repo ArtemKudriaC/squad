@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod board;
 pub mod doctor;
+pub mod ops;
 pub mod services;
 pub mod setup;
 
@@ -185,6 +186,27 @@ impl Clock for SystemClock {
         wall_now()
     }
 
+    fn stamp(&self, t: f64) -> String {
+        let mut tm = Tm::default();
+        let secs = t as i64;
+        let done = unsafe {
+            tzset();
+            !localtime_r(&secs, &mut tm).is_null()
+        };
+        if !done {
+            return squad_core::iso(t).replace(['-', ':', 'Z'], "");
+        }
+        format!(
+            "{:04}{:02}{:02}T{:02}{:02}{:02}",
+            tm.year + 1900,
+            tm.mon + 1,
+            tm.mday,
+            tm.hour,
+            tm.min,
+            tm.sec
+        )
+    }
+
     fn mono(&self) -> Option<f64> {
         if squad_now().is_some() {
             return Some(FROZEN_MONO);
@@ -209,8 +231,26 @@ const MONO_CLOCK: i32 = 8;
 #[cfg(not(target_os = "macos"))]
 const MONO_CLOCK: i32 = 1;
 
+#[repr(C)]
+#[derive(Default)]
+struct Tm {
+    sec: i32,
+    min: i32,
+    hour: i32,
+    mday: i32,
+    mon: i32,
+    year: i32,
+    wday: i32,
+    yday: i32,
+    isdst: i32,
+    gmtoff: i64,
+    zone: usize,
+}
+
 extern "C" {
     fn clock_gettime(id: i32, ts: *mut Timespec) -> i32;
+    fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+    fn tzset();
 }
 
 pub fn lease_hook_output(p: &str, key: &str, words: &str) -> String {
@@ -482,5 +522,22 @@ impl Forge for AdapterForge {
 
     fn run_has(&self, task_id: &str, file: &str) -> bool {
         slug(task_id, 120) && self.root.join("runs").join(task_id).join(file).is_file()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_is_local_time_in_the_inbox_name_form() {
+        let s = Clock::stamp(&SystemClock, 1_764_806_400.0);
+        assert_eq!(s.len(), 15, "{s}");
+        assert_eq!(&s[8..9], "T");
+        assert!(
+            s.chars().filter(|c| c.is_ascii_digit()).count() == 14,
+            "{s}"
+        );
+        assert!(s.starts_with("2025120"), "{s}");
     }
 }

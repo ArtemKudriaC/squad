@@ -65,6 +65,7 @@ fn a_good_squad_yaml_parses() {
                 "{key}"
             ]),
             worker_resume: s(&["--resume", "{session}"]),
+            rust: false,
             name: "ai-core".into(),
             lead: "claude-lead".into(),
             merge: vec![

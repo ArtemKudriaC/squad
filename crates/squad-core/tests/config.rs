@@ -42,6 +42,7 @@ fn defaults_are_todays_python_values() {
             repos: vec![],
             worker_command: vec![],
             worker_resume: vec!["--resume".into(), "{session}".into()],
+            rust: false,
             name: String::new(),
             lead: String::new(),
             merge: vec![
