@@ -1,0 +1,21 @@
+{
+ "git": {
+  ".claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  ".claude/squad/app/LEAD.md": "# lead\n\none\ntwo\nthree\nfour\nfive\nold\nsix\nseven\neight\nnine\n"
+ },
+ "files": {},
+ "argv": [
+  "propose",
+  "app",
+  "lead-md-cockpit-120000",
+  "Say new"
+ ],
+ "stdin": "# lead\n\none\ntwo\nthree\nfour\nfive\nnew\nsix\nseven\neight\nnine\n",
+ "stdout": ".claude/squad/app/proposals/2026-12-04-lead-md-cockpit-120000.md\n",
+ "stderr": "",
+ "exit": 0,
+ "wrote": {
+  ".claude/squad/app/proposals/2026-12-04-lead-md-cockpit-120000.md": "# Say new\n\ntarget: .claude/squad/app/LEAD.md\nauthor: s-1\n\n## Что\n\n(the change, in the owner's words: what will be different)\n\n## Почему\n\n(the case it fixes: the run, the finding or the refusal, with links)\n\n## Дифф\n\n```diff\n--- a/.claude/squad/app/LEAD.md\n+++ b/.claude/squad/app/LEAD.md\n@@ -5,7 +5,7 @@\n three\n four\n five\n-old\n+new\n six\n seven\n eight\n```\n"
+ },
+ "fake": {}
+}

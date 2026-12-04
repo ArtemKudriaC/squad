@@ -11,17 +11,14 @@ fn stdin_lines() -> Vec<String> {
     input.lines().map(String::from).collect()
 }
 
-pub const ROUTED: [&str; 25] = [
+pub const ROUTED: [&str; 22] = [
     "queue",
     "decide",
-    "propose",
     "start",
     "lead",
     "stop",
     "report",
     "wait",
-    "context",
-    "commands",
     "model",
     "revive",
     "rename",
@@ -115,12 +112,6 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
                 request_id,
             })
         }
-        "propose" => e.propose(ProposeRequest {
-            repo: a.at(1),
-            slug: a.at(2),
-            title: a.words(3),
-            text: None,
-        }),
         "start" => {
             let repos = list(a.opt("--repos")?);
             e.start(StartRequest {
@@ -154,13 +145,6 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             })
         }
         "wait" => e.wait(WaitRequest { project: a.at(1) }),
-        "context" => e.context(ContextRequest {
-            json: a.flag("--json"),
-            project: a.at(1),
-        }),
-        "commands" => e.commands(CommandsRequest {
-            json: a.flag("--json"),
-        }),
         "model" => {
             let (effort, runner) = (a.opt("--effort")?, a.opt("--runner")?);
             let workers = a.opt("--workers")?;

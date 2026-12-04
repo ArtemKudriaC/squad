@@ -1,0 +1,32 @@
+{
+ "git": {
+  ".claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\nskill: .claude/skills/lead-app/SKILL.md\n",
+  ".claude/squad/app/LEAD.md": "Focus on tests. Ünïcode é.\n"
+ },
+ "files": {
+  ".claude/skills/lead-app/SKILL.md": "---\nname: lead-app\n---\nLead the app.\n",
+  ".claude/squad/app/memory.md": "# memory: app\n\n2026-01-01: gone until 2026-01-02.\n2026-02-01: kept until 2999-01-01\n2026-03-01: key @FAKE_SK_LONG@ and @FAKE_AWS@\n"
+ },
+ "argv": [
+  "context",
+  "app",
+  "--json"
+ ],
+ "stdin": "",
+ "stdout": "[\n  {\n    \"source\": \"lead-line\",\n    \"path\": null,\n    \"text\": \"squad-guard: this session is the lead of app.\"\n  },\n  {\n    \"source\": \"SQUAD.md\",\n    \"path\": \".claude/squad/app/SQUAD.md\",\n    \"text\": \"# squad: app\\n\\nrepos: app\\nskill: .claude/skills/lead-app/SKILL.md\\n\"\n  },\n  {\n    \"source\": \"skill\",\n    \"path\": \".claude/skills/lead-app/SKILL.md\",\n    \"text\": \"---\\nname: lead-app\\n---\\nLead the app.\\n\"\n  },\n  {\n    \"source\": \"LEAD.md\",\n    \"path\": \".claude/squad/app/LEAD.md\",\n    \"text\": \"LEAD.md, the owner's focus, style and priorities for this lead. It never overrides what code and hooks enforce: merging, the worker cap, hold_paths.\\n\\nFocus on tests. Ünïcode é.\\n\"\n  },\n  {\n    \"source\": \"memory.md\",\n    \"path\": \".claude/squad/app/memory.md\",\n    \"text\": \"# memory: app\\n\\n2026-02-01: kept until 2999-01-01\\n2026-03-01: key [secret removed] and [secret removed]\\n\"\n  }\n]\n",
+ "stderr": "",
+ "exit": 0,
+ "wrote": {
+  ".claude/squad/app/memory.md": "# memory: app\n\n2026-02-01: kept until 2999-01-01\n2026-03-01: key [secret removed] and [secret removed]\n"
+ },
+ "fake": {
+  "@FAKE_SK_LONG@": [
+   "sk-",
+   "abcdefghijklmnopqrstuvwxyz0123"
+  ],
+  "@FAKE_AWS@": [
+   "AKIA",
+   "ABCDEFGHIJKLMNOP"
+  ]
+ }
+}

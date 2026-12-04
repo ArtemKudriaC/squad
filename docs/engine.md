@@ -288,7 +288,8 @@ of the project's `spec.worker.command`; with none, `decide` refuses and names wh
 The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
 `squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,
 `run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`, and the board thread calls `post`, `read`,
-`react`, `resolve`, `settle`) and the Rust-only ones (`tick`, `setup`,
+`react`, `resolve`, `settle`, and the lead desk's `context`, `propose` and `commands` in `squad_adapters::lead`) and
+the Rust-only ones (`tick`, `setup`,
 `plan`, `apply`, `doctor`) still wire their adapters in `main.rs`; `crates/squad-cli/tests/thin.rs` lists those
 functions and fails on any other that names a Store or an adapter. Each moves behind its `Api` method in its own
 card; then `main.rs` builds the Engine once and does nothing else.
@@ -305,6 +306,14 @@ in `tests/contract/lead-desk-*.json`.
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
 `tell`, `propose`, `commands --json` and the board calls (ai-core `docs/squad-cockpit-compat.md` section 2). Those are
 the first methods the daemon socket serves.
+
+The lead desk's helpers answer as Python's do. `context <p> [--json]` gives squad-guard's lead context (the lead line,
+SQUAD.md and LEAD.md at HEAD, the skill SQUAD.md names, memory.md without expired lines and secrets), cut to 24 KB.
+`propose <p> <slug> <title>` writes `<p>/proposals/<date>-<slug>.md`; a `lead-md-` or `squad-md-` slug takes the
+new file on stdin and puts a one-hunk diff in it. `commands --json` reads the project's and the user's skill and
+command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the Python output that
+`tests/py/record-lead-helpers.py` records. A fake token the redaction cases need sits in a fixture as a placeholder,
+with its parts in the fixture's `fake` table; the test joins the parts at run time, so no file holds a token shape.
 
 The board thread calls write the journals and files of ai-core `docs/squad-cockpit-compat.md` section 5. Each case in
 `tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <ai-core checkout>`, on ai-core's

@@ -1,0 +1,20 @@
+{
+ "git": {
+  ".claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n"
+ },
+ "files": {},
+ "argv": [
+  "propose",
+  "app",
+  "squad-md-cockpit-120000",
+  "A squad file"
+ ],
+ "stdin": "# squad: app\n\nrepos: app\nnote: x",
+ "stdout": ".claude/squad/app/proposals/2026-12-04-squad-md-cockpit-120000.md\n",
+ "stderr": "",
+ "exit": 0,
+ "wrote": {
+  ".claude/squad/app/proposals/2026-12-04-squad-md-cockpit-120000.md": "# A squad file\n\ntarget: .claude/squad/app/SQUAD.md\nauthor: s-1\n\n## Что\n\n(the change, in the owner's words: what will be different)\n\n## Почему\n\n(the case it fixes: the run, the finding or the refusal, with links)\n\n## Дифф\n\n```diff\n--- a/.claude/squad/app/SQUAD.md\n+++ b/.claude/squad/app/SQUAD.md\n@@ -1,3 +1,4 @@\n # squad: app\n \n repos: app\n+note: x\n```\n"
+ },
+ "fake": {}
+}
