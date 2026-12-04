@@ -1,6 +1,6 @@
 use squad_core::config::{check_paths, parse_machine, ConfigError, Machine};
 use squad_core::json::{dumps, parse, Value};
-use squad_core::queue::{Forge, Launch, Load};
+use squad_core::queue::{Forge, Launch, Load, MrStates};
 use squad_core::{slug, Clock, Store};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -561,18 +561,29 @@ pub struct AdapterForge {
     pub timeout: Duration,
 }
 
-impl Forge for AdapterForge {
-    fn mr_state(&self, repo: &str, url: &str) -> Option<String> {
-        let cmd = self.command.as_deref().filter(|_| slug(repo, 61))?;
+impl AdapterForge {
+    fn ask(
+        &self,
+        repo: Option<&str>,
+        op: &str,
+        field: (&str, Value),
+    ) -> Option<(Option<i32>, Value)> {
+        let cmd = self
+            .command
+            .as_deref()
+            .filter(|_| repo.is_none_or(|r| slug(r, 61)))?;
         let mut argv = cmd.split_whitespace();
-        let cwd = self.root.parent().unwrap_or(&self.root).join(repo);
-        let ask = Value::Obj(vec![
+        let mut ask = vec![
             ("contract".into(), Value::str("squad.adapter/v1")),
             ("role".into(), Value::str("Forge")),
-            ("op".into(), Value::str("mr-state")),
-            ("cwd".into(), Value::str(&cwd.to_string_lossy())),
-            ("url".into(), Value::str(url)),
-        ]);
+            ("op".into(), Value::str(op)),
+        ];
+        if let Some(repo) = repo {
+            let cwd = self.root.parent().unwrap_or(&self.root).join(repo);
+            ask.push(("cwd".into(), Value::str(&cwd.to_string_lossy())));
+        }
+        ask.push((field.0.into(), field.1));
+        let ask = Value::Obj(ask);
         let mut child = Command::new(argv.next()?)
             .args(argv)
             .stdin(Stdio::piped())
@@ -601,11 +612,67 @@ impl Forge for AdapterForge {
             }
         };
         let out = reader.join().ok()?.ok()?;
-        if !status.success() {
-            return None;
+        Some((status.code(), parse(&out).unwrap_or(Value::Null)))
+    }
+}
+
+fn rate_limit_reset(answer: &Value) -> Option<f64> {
+    answer
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|e| *e == "rate-limit")?;
+    answer.get("reset").and_then(Value::as_f64)
+}
+
+const UNKNOWN_OP: i32 = 2;
+
+impl Forge for AdapterForge {
+    fn mr_state(&self, repo: &str, url: &str) -> Option<String> {
+        match self.ask(Some(repo), "mr-state", ("url", Value::str(url)))? {
+            (Some(0), answer) => answer.get("state")?.as_str().map(String::from),
+            _ => None,
         }
-        let answer = parse(&out).ok()?;
-        answer.get("state")?.as_str().map(String::from)
+    }
+
+    fn mr_states(&self, asks: &[(String, String)], limit: usize) -> MrStates {
+        let mut out = MrStates::default();
+        let asks: Vec<&(String, String)> = asks.iter().filter(|(r, _)| slug(r, 61)).collect();
+        if self.command.is_none() || asks.is_empty() || limit == 0 {
+            return out;
+        }
+        let urls = Value::Arr(asks.iter().map(|(_, u)| Value::str(u)).collect());
+        let answer = match self.ask(None, "mr-states", ("urls", urls)) {
+            Some((Some(UNKNOWN_OP), _)) => {
+                for (repo, url) in asks.into_iter().take(limit) {
+                    out.sent += 1;
+                    let Some((code, answer)) =
+                        self.ask(Some(repo), "mr-state", ("url", Value::str(url)))
+                    else {
+                        continue;
+                    };
+                    if let Some(reset) = rate_limit_reset(&answer) {
+                        out.reset = Some(reset);
+                        break;
+                    }
+                    if let (Some(0), Some(s)) = (code, answer.get("state").and_then(Value::as_str))
+                    {
+                        out.states.push((url.clone(), s.to_string()));
+                    }
+                }
+                return out;
+            }
+            Some((_, answer)) => answer,
+            None => Value::Null,
+        };
+        out.sent = 1;
+        out.reset = rate_limit_reset(&answer);
+        if let Some(Value::Obj(m)) = answer.get("states") {
+            out.states = m
+                .iter()
+                .filter_map(|(u, s)| s.as_str().map(|s| (u.clone(), s.to_string())))
+                .collect();
+        }
+        out
     }
 
     fn shipped_mr(&self, task_id: &str) -> Option<String> {

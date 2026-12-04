@@ -49,7 +49,8 @@ for the applied `spec.lease.seconds` (default 300 s); `SQUAD_LEASE_SEC` override
 `SQUAD_LOAD_MAX` overrides the load limit.
 The applied `spec.worker.command` of `<project>/squad.yaml` starts a worker (see Worker launch); without it no card starts
 (blocker `start`). `SQUAD_FORGE_COMMAND` is a `squad.adapter/v1` command (as Python's
-`bin/corrections adapter`) asked for `mr-state`; without it a merge request counts as unmerged.
+`bin/corrections adapter`) asked for `mr-states` (`mr-state` from an adapter without it); without it a merge request
+counts as unmerged.
 
 `squad status <project> [--json]` reads only: it writes no `state.json` and emits no event, unlike Python's `status`,
 so a Cockpit poll is not a write. Rows come in four groups:
@@ -117,6 +118,17 @@ stays `queued` with `hold: waits_owner`.
 A card counts as merged when its record is `done`, or its merge request merged: the record's `mr_url`, else the one in
 its run's shipped record (`Forge::shipped_mr`). A forge read that fails is asked up to 3 times (30 s each at most) before the card counts
 as unmerged. Run and tick ask the forge before they take the locks, so a slow forge never holds another project's start.
+
+### Forge budget
+
+A watch pass reads the forge once, before its tick: one `mr-states` request with the url of every `waits_owner`
+record and of every `after:` card that a queued card names. The tick and the watch then read those answers and send
+no request of their own, and a failed read is not retried in that pass. The pass logs
+`forge: requests this pass: <n>; this hour: <total> of <budget>`. `SQUAD_FORGE_BUDGET` (default 60) caps the requests
+per project per hour; `<project>/forge.json` keeps the hour's start (`window`), its count (`sent`) and a rate-limit end
+(`until`). Past the budget, a pass skips the forge read and logs `forge: budget spent until <time>` once. A
+`rate-limit` answer (adapter schema) stops forge requests until its `reset` and is logged once. The owner's `run` and
+`squad tick` still ask the forge themselves.
 A workers dir that cannot be read fails the tick: no card starts on a count that may be short. A tick drops an entry whose record left the queue (running, stopping, done, cancelled, waits_owner,
 needs_owner) or whose card's latest `outcome` event is the owner's `block`, given after it was queued. The owner's
 `run` of such a card queues it again.

@@ -1,0 +1,127 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "watch",
+   "app"
+  ],
+  "env": {
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-04T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC",
+   "SQUAD_FORGE_COMMAND": "@ROOT@/stub/forge"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  },
+  "ai-core/.claude/squad/app/cards/m1.md": "---\ntitle: Card m1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nm1\n",
+  "ai-core/.claude/squad/app/workers/m1.json": "{\n \"key\": \"m1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/app/pull/1\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/m1.md\"\n}",
+  "ai-core/.claude/squad/app/cards/c1.md": "---\ntitle: Card c1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nc1\n",
+  "ai-core/.claude/squad/app/workers/c1.json": "{\n \"key\": \"c1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/app/pull/2\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/c1.md\"\n}",
+  "ai-core/.claude/squad/app/cards/o1.md": "---\ntitle: Card o1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\no1\n",
+  "ai-core/.claude/squad/app/workers/o1.json": "{\n \"key\": \"o1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/app/pull/3\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/o1.md\"\n}",
+  "ai-core/.claude/squad/app/cards/s1.md": "---\ntitle: Card s1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\ns1\n",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"stopped\",\n \"mr_url\": \"https://forge.example/app/pull/4\",\n \"attempt\": 1\n}",
+  "ai-core/.claude/squad/app/cards/n1.md": "---\ntitle: Card n1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: s1\n---\nn1\n",
+  "ai-core/.claude/squad/app/workers/n1.json": "{\n \"key\": \"n1\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"hold\": \"after\",\n \"reason\": \"after s1, which has not merged (stopped)\",\n \"queued_at\": \"2026-12-04T11:00:00Z\"\n}",
+  "stub/forge": {
+   "text": "#!/bin/sh\n# contract stub: a forge adapter that read two merge requests, then hit the rate limit; it logs each request\nd=$(dirname \"$0\")\ncat >> \"$d/forge-requests.log\"\necho >> \"$d/forge-requests.log\"\necho '{\"error\": \"rate-limit\", \"reset\": 1796386200, \"states\": {\"https://forge.example/app/pull/1\": \"merged\", \"https://forge.example/app/pull/2\": \"closed\"}}'\nexit 1\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/cards/c1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"c1\", \"actor\": \"worker-c1\", \"type\": \"state\", \"text\": \"rejected by the owner: closed in the forge\", \"status\": \"stopped\"}\n{\"n\": 2, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"c1\", \"actor\": \"worker-c1\", \"type\": \"mr\", \"text\": \"https://forge.example/app/pull/2\"}\n",
+  "ai-core/.claude/squad/app/cards/c1.md": "---\ntitle: Card c1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nc1\n",
+  "ai-core/.claude/squad/app/cards/m1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"m1\", \"actor\": \"worker-m1\", \"type\": \"state\", \"text\": \"approved by the owner: merged in the forge\", \"status\": \"done\"}\n{\"n\": 2, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"m1\", \"actor\": \"worker-m1\", \"type\": \"mr\", \"text\": \"https://forge.example/app/pull/1\"}\n",
+  "ai-core/.claude/squad/app/cards/m1.md": "---\ntitle: Card m1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nm1\n",
+  "ai-core/.claude/squad/app/cards/n1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"n1\", \"actor\": \"worker-n1\", \"type\": \"state\", \"text\": \"after s1, which has not merged (stopped)\", \"status\": \"queued\"}\n",
+  "ai-core/.claude/squad/app/cards/n1.md": "---\ntitle: Card n1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: s1\n---\nn1\n",
+  "ai-core/.claude/squad/app/cards/o1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"o1\", \"actor\": \"worker-o1\", \"type\": \"state\", \"status\": \"waits_owner\"}\n{\"n\": 2, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"o1\", \"actor\": \"worker-o1\", \"type\": \"mr\", \"text\": \"https://forge.example/app/pull/3\"}\n",
+  "ai-core/.claude/squad/app/cards/o1.md": "---\ntitle: Card o1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\no1\n",
+  "ai-core/.claude/squad/app/cards/s1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"s1\", \"actor\": \"worker-s1\", \"type\": \"state\", \"status\": \"stopped\"}\n{\"n\": 2, \"ts\": \"2026-12-04T12:00:00Z\", \"thread\": \"s1\", \"actor\": \"worker-s1\", \"type\": \"mr\", \"text\": \"https://forge.example/app/pull/4\"}\n",
+  "ai-core/.claude/squad/app/cards/s1.md": "---\ntitle: Card s1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\ns1\n",
+  "ai-core/.claude/squad/app/forge.json": "{\n \"window\": 1796385600.0,\n \"sent\": 1.0,\n \"until\": 1796386200.0\n}",
+  "ai-core/.claude/squad/app/journal-sync.json": "{\n \"c1\": {\n  \"status\": \"stopped\",\n  \"step\": null,\n  \"mr\": \"https://forge.example/app/pull/2\"\n },\n \"m1\": {\n  \"status\": \"done\",\n  \"step\": null,\n  \"mr\": \"https://forge.example/app/pull/1\"\n },\n \"n1\": {\n  \"status\": \"queued\",\n  \"step\": null,\n  \"mr\": null\n },\n \"o1\": {\n  \"status\": \"waits_owner\",\n  \"step\": null,\n  \"mr\": \"https://forge.example/app/pull/3\"\n },\n \"s1\": {\n  \"status\": \"stopped\",\n  \"step\": null,\n  \"mr\": \"https://forge.example/app/pull/4\"\n }\n}",
+  "ai-core/.claude/squad/app/journal-sync.json.lock": "",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"worker-c1\": {\n  \"c1\": 2\n },\n \"worker-m1\": {\n  \"m1\": 2\n },\n \"worker-n1\": {\n  \"n1\": 1\n },\n \"worker-o1\": {\n  \"o1\": 2\n },\n \"worker-s1\": {\n  \"s1\": 2\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/run.lock": "",
+  "ai-core/.claude/squad/app/state.json": "{\n \"project\": \"app\",\n \"updated\": \"2026-12-04T12:00:00Z\",\n \"lead\": null,\n \"workers\": [\n  {\n   \"key\": \"c1\",\n   \"repo\": \"app\",\n   \"status\": \"stopped\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": \"https://forge.example/app/pull/2\",\n   \"risk\": null,\n   \"reason\": \"rejected by the owner: closed in the forge\",\n   \"proof\": null,\n   \"title\": \"Card c1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": \"2026-12-04T12:00:00Z\",\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"c1\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"m1\",\n   \"repo\": \"app\",\n   \"status\": \"done\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": \"https://forge.example/app/pull/1\",\n   \"risk\": null,\n   \"reason\": \"approved by the owner: merged in the forge\",\n   \"proof\": null,\n   \"title\": \"Card m1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": \"2026-12-04T12:00:00Z\",\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"m1\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"n1\",\n   \"repo\": \"app\",\n   \"status\": \"queued\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": \"after s1, which has not merged (stopped)\",\n   \"proof\": null,\n   \"title\": \"Card n1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": \"2026-12-04T11:00:00Z\",\n   \"thread\": \"n1\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"o1\",\n   \"repo\": \"app\",\n   \"status\": \"waits_owner\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": \"https://forge.example/app/pull/3\",\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card o1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": \"app:mr-3\",\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"o1\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"s1\",\n   \"repo\": \"app\",\n   \"status\": \"stopped\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": \"https://forge.example/app/pull/4\",\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card s1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"s1\",\n   \"outcome\": null,\n   \"lease_until\": null\n  }\n ],\n \"waiting_on_owner\": 1,\n \"batch\": null,\n \"batches\": [],\n \"channel\": {\n  \"kind\": \"project\",\n  \"repos\": [\n   \"app\"\n  ],\n  \"name\": null\n },\n \"threads\": [\n  {\n   \"id\": \"n1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card n1\",\n   \"created\": \"2026-12-04T12:00:00Z\",\n   \"updated\": \"2026-12-04T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-n1\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-04T12:00:00Z\",\n    \"actor\": \"worker-n1\",\n    \"type\": \"state\",\n    \"text\": \"after s1, which has not merged (stopped)\"\n   }\n  },\n  {\n   \"id\": \"m1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card m1\",\n   \"created\": \"2026-12-04T12:00:00Z\",\n   \"updated\": \"2026-12-04T12:00:00Z\",\n   \"events\": 2,\n   \"unread\": 2,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-m1\": 2\n   },\n   \"last\": {\n    \"n\": 2,\n    \"ts\": \"2026-12-04T12:00:00Z\",\n    \"actor\": \"worker-m1\",\n    \"type\": \"mr\",\n    \"text\": \"https://forge.example/app/pull/1\"\n   }\n  },\n  {\n   \"id\": \"c1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card c1\",\n   \"created\": \"2026-12-04T12:00:00Z\",\n   \"updated\": \"2026-12-04T12:00:00Z\",\n   \"events\": 2,\n   \"unread\": 2,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-c1\": 2\n   },\n   \"last\": {\n    \"n\": 2,\n    \"ts\": \"2026-12-04T12:00:00Z\",\n    \"actor\": \"worker-c1\",\n    \"type\": \"mr\",\n    \"text\": \"https://forge.example/app/pull/2\"\n   }\n  },\n  {\n   \"id\": \"s1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card s1\",\n   \"created\": \"2026-12-04T12:00:00Z\",\n   \"updated\": \"2026-12-04T12:00:00Z\",\n   \"events\": 2,\n   \"unread\": 2,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-s1\": 2\n   },\n   \"last\": {\n    \"n\": 2,\n    \"ts\": \"2026-12-04T12:00:00Z\",\n    \"actor\": \"worker-s1\",\n    \"type\": \"mr\",\n    \"text\": \"https://forge.example/app/pull/4\"\n   }\n  },\n  {\n   \"id\": \"o1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card o1\",\n   \"created\": \"2026-12-04T12:00:00Z\",\n   \"updated\": \"2026-12-04T12:00:00Z\",\n   \"events\": 2,\n   \"unread\": 2,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-o1\": 2\n   },\n   \"last\": {\n    \"n\": 2,\n    \"ts\": \"2026-12-04T12:00:00Z\",\n    \"actor\": \"worker-o1\",\n    \"type\": \"mr\",\n    \"text\": \"https://forge.example/app/pull/3\"\n   }\n  }\n ],\n \"coordinator\": null,\n \"typing\": [],\n \"schedules\": []\n}",
+  "ai-core/.claude/squad/app/watch.json": "{\n \"_pass\": {\n  \"wall\": 1796385600.0,\n  \"mono\": 1000.0\n }\n}",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/c1.json": "{\n \"key\": \"c1\",\n \"repo\": \"app\",\n \"status\": \"stopped\",\n \"mr_url\": \"https://forge.example/app/pull/2\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/c1.md\",\n \"reason\": \"rejected by the owner: closed in the forge\",\n \"finished\": \"2026-12-04T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/c1.json.lock": "",
+  "ai-core/.claude/squad/app/workers/m1.json": "{\n \"key\": \"m1\",\n \"repo\": \"app\",\n \"status\": \"done\",\n \"mr_url\": \"https://forge.example/app/pull/1\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/m1.md\",\n \"reason\": \"approved by the owner: merged in the forge\",\n \"finished\": \"2026-12-04T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/m1.json.lock": "",
+  "ai-core/.claude/squad/app/workers/n1.json": "{\n \"key\": \"n1\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"hold\": \"after\",\n \"reason\": \"after s1, which has not merged (stopped)\",\n \"queued_at\": \"2026-12-04T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/o1.json": "{\n \"key\": \"o1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/app/pull/3\",\n \"attempt\": 1,\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/o1.md\"\n}",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"stopped\",\n \"mr_url\": \"https://forge.example/app/pull/4\",\n \"attempt\": 1\n}",
+  "ai-core/.claude/squad/decisions.jsonl": "{\"ts\": \"2026-12-04T12:00:00Z\", \"id\": \"\", \"verb\": \"approve\", \"feedback\": \"\", \"kind\": \"merge\", \"project\": \"app\", \"status\": \"applied\", \"message\": \"merged by the owner in the forge\"}\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/forge": {
+   "text": "#!/bin/sh\n# contract stub: a forge adapter that read two merge requests, then hit the rate limit; it logs each request\nd=$(dirname \"$0\")\ncat >> \"$d/forge-requests.log\"\necho >> \"$d/forge-requests.log\"\necho '{\"error\": \"rate-limit\", \"reset\": 1796386200, \"states\": {\"https://forge.example/app/pull/1\": \"merged\", \"https://forge.example/app/pull/2\": \"closed\"}}'\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/forge-requests.log": "{\"contract\": \"squad.adapter/v1\", \"role\": \"Forge\", \"op\": \"mr-states\", \"urls\": [\"https://forge.example/app/pull/2\", \"https://forge.example/app/pull/1\", \"https://forge.example/app/pull/3\", \"https://forge.example/app/pull/4\"]}\n",
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "stdout": "forge: requests this pass: 1; this hour: 1 of 60\nforge: rate-limited until 2026-12-04T12:10:00Z; no forge request before then\nc1: closed in the forge, rejected by the owner\nm1: merged in the forge, approved by the owner\n",
+ "stderr": "",
+ "exit": "0\n"
+}
