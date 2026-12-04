@@ -121,6 +121,12 @@ A workers dir that cannot be read fails the tick: no card starts on a count that
 needs_owner) or whose card's latest `outcome` event is the owner's `block`, given after it was queued. The owner's
 `run` of such a card queues it again.
 
+A card merged outside squad is closed by the owner or the lead: `end <p> <key> complete` on a `failed`, `stalled`,
+`interrupted`, `stopped`, `waits_owner` or `running` record sets it `done` (a running attempt is stopped first), clears
+`hold`, keeps the old `reason` as `prior_reason` and sets `finished`; the cards after it start on the next tick. It
+refuses a `done` or `cancelled` record, and one whose merge request waits on the owner (merge or reject it instead), as
+`cancel` does. A worker's own `complete` writes only the event. Python wrote only the event for every actor.
+
 Each blocker is also written to the worker record (`status: queued`, `hold`, `reason`, `queued_at`) as Python's hold
 does, so `bin/squad status` shows it. A start reserves the record (`running`, `reserved`, `dispatch`, `attempt`,
 `retry_of`, `prior_status`) by compare-and-set on its status, then calls `Launch::start`.
