@@ -359,7 +359,7 @@ fn a_start_that_loses_the_compare_and_set_starts_nothing() {
 #[test]
 fn a_lease_that_ran_out_stops_the_worker_and_its_next_start_continues_its_session() {
     let w = World::new("lease");
-    w.stub("sleep 30");
+    w.stub("exec sleep 30");
     assert_eq!(w.tick(T0, Some(1000.0)), ["started k"]);
     let rec = w.record();
     let pid = pid_of(&rec);
