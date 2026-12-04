@@ -42,6 +42,9 @@ pub trait Launch {
     fn working(&self, _w: &Value, _since: f64) -> bool {
         false
     }
+    fn busy(&self, _w: &Value) -> bool {
+        false
+    }
     fn kill(&self, pid: i64);
 }
 
