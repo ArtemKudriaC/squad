@@ -44,6 +44,13 @@ has news, else nothing. The state root is `$SQUAD_ROOT/.claude/squad`. Without `
 (as Python finds its repo), then above the current directory; with none, the run exits 1 and names `SQUAD_ROOT`. The lease runs
 for the applied `spec.lease.seconds` (default 300 s); `SQUAD_LEASE_SEC` overrides it.
 
+`squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json '<fields>'` writes a
+worker record through the fence (`Engine::put_worker`), so a worker runner needs no copy of `bin/squad_fence.py`. The
+fields go over the record as it is. `--dispatch` and `--attempt` come together; they expect the record to name this
+attempt and to be `running`, as Python's `bin/drain` `fenced_write` does. `--status` replaces that expected status
+with one or more statuses. Exit 0 prints the written record; exit 3 means the record moved on from this attempt; exit 2
+names a move the fence forbids, or bad arguments; exit 1 is a store error. A refusal writes nothing.
+
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
 `SQUAD_LOAD_MAX` overrides the load limit.

@@ -14,9 +14,10 @@ use squad_core::applied::render;
 use squad_core::cmds::Exit;
 use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
-use squad_core::json::{dumps, Value};
+use squad_core::fence::{self, FenceError, Want};
+use squad_core::json::{dumps, parse, Value};
 use squad_core::queue::{Host, Load, TICK_SEC};
-use squad_core::{slug, Engine};
+use squad_core::{slug, Engine, Store};
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -29,6 +30,7 @@ fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
+        Some("record") => record(&a),
         Some(cmd @ ("run" | "end" | "tell" | "inbox" | "watch")) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
         Some("status") => status(&a),
@@ -44,7 +46,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project>"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project>"
             );
             ExitCode::from(2)
         }
@@ -85,6 +87,122 @@ fn lease(a: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn record(a: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields>");
+        ExitCode::from(2)
+    };
+    if a.len() < 3 || !slug(&a[1], 61) || !slug(&a[2], 81) {
+        return usage();
+    }
+    let (p, key) = (&a[1], &a[2]);
+    let (mut dispatch, mut attempt, mut status, mut fields) = (None, None, None, None);
+    for pair in a[3..].chunks(2) {
+        let [flag, v] = pair else { return usage() };
+        let slot = match flag.as_str() {
+            "--dispatch" => &mut dispatch,
+            "--attempt" => &mut attempt,
+            "--status" => &mut status,
+            "--json" => &mut fields,
+            _ => return usage(),
+        };
+        if slot.replace(v.as_str()).is_some() {
+            return usage();
+        }
+    }
+    let Some(Ok(Value::Obj(fields))) = fields.map(parse) else {
+        return usage();
+    };
+    let attempt = match attempt.map(str::parse::<u32>) {
+        None => None,
+        Some(Ok(n)) => Some(Value::int(n.into())),
+        Some(Err(_)) => return usage(),
+    };
+    let mut expect = Vec::new();
+    match (dispatch, attempt) {
+        (Some(d), Some(n)) => {
+            expect.push(("dispatch", Want::Is(Value::str(d))));
+            expect.push(("attempt", Want::Is(n)));
+        }
+        (None, None) => {}
+        _ => return usage(),
+    }
+    let statuses: Vec<Value> = match status.or(dispatch.map(|_| "running")) {
+        Some(s) if s.split(',').any(str::is_empty) => return usage(),
+        Some(s) => s.split(',').map(Value::str).collect(),
+        None => Vec::new(),
+    };
+    match statuses.len() {
+        0 => {}
+        1 => expect.push(("status", Want::Is(statuses[0].clone()))),
+        _ => expect.push(("status", Want::AnyOf(statuses))),
+    }
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    if !engine.store.is_dir(p) {
+        eprintln!("squad: {p}: no such project");
+        return ExitCode::from(2);
+    }
+    let path = format!("{p}/workers/{key}.json");
+    let held = match engine.store.lock(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("squad: {p}/{key}: record: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut data = fence::read(&engine.store, &path);
+    for (k, v) in fields {
+        data.set(&k, v);
+    }
+    let written = fence::put(&Held(&engine.store), &path, data, &expect);
+    drop(held);
+    match written {
+        Ok(v) => {
+            println!("{}", dumps(&v, None));
+            ExitCode::SUCCESS
+        }
+        Err(FenceError::Refused(why)) => {
+            eprintln!("squad: {p}/{key}: transition refused: {why}");
+            ExitCode::from(if why.ends_with(": squad moved on from this attempt") {
+                3
+            } else {
+                2
+            })
+        }
+        Err(FenceError::Io(e)) => {
+            eprintln!("squad: {p}/{key}: record: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+struct Held<'a>(&'a FileStore);
+
+impl Store for Held<'_> {
+    type Lock = ();
+    fn lock(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.0.read(path)
+    }
+    fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(path, bytes)
+    }
+    fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.0.take(path)
+    }
+    fn is_dir(&self, path: &str) -> bool {
+        self.0.is_dir(path)
+    }
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        self.0.list(dir)
+    }
 }
 
 fn lead(a: &[String]) -> ExitCode {
