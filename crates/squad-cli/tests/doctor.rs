@@ -122,9 +122,10 @@ fn applied_and_each_job_exited_0_and_logged_secs_ago(name: &str, ago: u64) -> Pa
     let home = tmp(name);
     let o = squad(&home, "launchd", &["apply"]);
     assert!(o.status.success(), "{}", err(&o));
+    let ran = now() - ago;
     for job in ["auto-push", "nightly-suites", "squad-revive"] {
         loaded(&home, job, "0");
-        touch(&log(&home, job), now() - ago);
+        touch(&log(&home, job), ran);
     }
     home
 }
@@ -143,7 +144,8 @@ fn lines(o: &Output) -> Vec<String> {
 fn all_jobs_installed_loaded_and_recent_give_exit_0_and_one_ok_line_per_job() {
     let home = applied_and_each_job_exited_0_and_logged_secs_ago("ok", 300);
     let o = squad(&home, "launchd", &["doctor"]);
-    let at = iso((now() - 300) as f64);
+    let logged_at = fs::metadata(log(&home, "auto-push")).unwrap().mtime();
+    let at = iso(logged_at as f64);
     assert_eq!(err(&o), "");
     assert_eq!(
         out(&o),
