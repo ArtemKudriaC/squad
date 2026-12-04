@@ -163,6 +163,16 @@ impl SystemOps {
         (!sha.is_empty()).then_some(sha)
     }
 
+    fn fetched_sha(&self, repo: &str) -> Result<Option<String>, String> {
+        let d = self.repo_dir(repo);
+        let remote = d.is_dir() && ok(&git(&d, &["remote", "get-url", "origin"]));
+        // ponytail: one fetch per queued card per tick; cache it per tick if a repo queues many cards.
+        if remote && !ok(&git(&d, &["fetch", "-q", "origin"])) {
+            return Err("fetch failed".into());
+        }
+        Ok(self.current_sha(repo))
+    }
+
     fn spawn_quiet(&self, mut cmd: Command, log: &Path) -> io::Result<u32> {
         fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
         let out = OpenOptions::new().append(true).create(true).open(log)?;
@@ -310,7 +320,10 @@ impl Ops for SystemOps {
             );
             named && fix_closed(w.get("status").and_then(Value::as_str).unwrap_or(""))
         };
-        let sha = self.current_sha(repo);
+        let sha = match self.fetched_sha(repo) {
+            Ok(sha) => sha,
+            Err(why) => return Some(Value::Obj(vec![("unknown".into(), Value::Str(why))])),
+        };
         let sha = sha.as_deref();
         red_row(upto_sha(&rows, sha), sha, closed).or_else(|| unjudged(&rows, sha))
     }
@@ -577,7 +590,13 @@ impl Ops for SystemOps {
                 continue;
             }
             let (repo, task) = (s("repo"), s("task_id"));
-            let (rows, sha) = (self.health_rows(&repo), self.current_sha(&repo));
+            let rows = self.health_rows(&repo);
+            if rows.is_empty() {
+                continue;
+            }
+            let Ok(sha) = self.fetched_sha(&repo) else {
+                continue;
+            };
             if !green_row(upto_sha(&rows, sha.as_deref()), sha.as_deref()) {
                 continue;
             }
