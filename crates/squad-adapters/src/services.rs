@@ -45,11 +45,11 @@ pub struct Unit {
     pub when: String,
     pub id: String,
     pub files: Vec<(PathBuf, String)>,
-    pub log_dir: Option<PathBuf>,
+    pub log: Option<PathBuf>,
 }
 
 impl Units {
-    fn resolve(&self, from: &Path, path: &str) -> PathBuf {
+    pub fn resolve(&self, from: &Path, path: &str) -> PathBuf {
         match path.strip_prefix("~/") {
             Some(rest) => self.home.join(rest),
             None => from.join(path),
@@ -142,7 +142,7 @@ impl Units {
             when,
             id,
             files,
-            log_dir: log.and_then(|l| l.parent().map(Path::to_path_buf)),
+            log,
         }
     }
 }
@@ -196,7 +196,7 @@ fn plist(
     o + "</dict>\n</plist>\n"
 }
 
-fn seconds(every: &str) -> Option<u64> {
+pub fn seconds(every: &str) -> Option<u64> {
     let (n, unit) = every.split_at_checked(every.len().checked_sub(1)?)?;
     let mult = match unit {
         "s" => 1,
@@ -279,7 +279,7 @@ pub fn read_record(file: &Path) -> Result<Vec<Unit>, String> {
                 when: s(u, "when")?,
                 id: s(u, "id")?,
                 files,
-                log_dir: None,
+                log: None,
             })
         })
         .collect::<Option<_>>()
@@ -360,6 +360,13 @@ pub trait ServiceManager {
     fn reload(&self) -> Result<(), String>;
 }
 
+#[derive(Debug, Default)]
+pub struct Probe {
+    pub loaded: bool,
+    pub last_exit: Option<i64>,
+    pub last_run: Option<f64>,
+}
+
 pub struct Ctl {
     pub kind: Kind,
     pub program: String,
@@ -388,19 +395,90 @@ impl Ctl {
         Ok(Ctl { kind, program, uid })
     }
 
-    fn run(&self, args: &[&str]) -> Result<(), String> {
+    fn ask(&self, args: &[&str]) -> Result<(bool, String), String> {
         let cmd = format!("{} {}", self.program, args.join(" "));
         let out = Command::new(&self.program)
             .args(args)
             .output()
             .map_err(|e| format!("{cmd}: {e}"))?;
         if out.status.success() {
-            return Ok(());
+            return Ok((true, String::from_utf8_lossy(&out.stdout).into_owned()));
         }
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("{cmd}: {} {}", out.status, err.trim())
-            .trim_end()
-            .to_string())
+        let why = format!("{cmd}: {} {}", out.status, err.trim());
+        Ok((false, why.trim_end().to_string()))
+    }
+
+    fn run(&self, args: &[&str]) -> Result<(), String> {
+        match self.ask(args)? {
+            (true, _) => Ok(()),
+            (false, why) => Err(why),
+        }
+    }
+
+    fn show(&self, unit: &str, props: &[&str]) -> Result<String, String> {
+        let mut args = vec!["--user", "show", unit, "--timestamp=unix"];
+        props.iter().for_each(|p| args.extend(["-p", p]));
+        match self.ask(&args)? {
+            (true, text) => Ok(text),
+            (false, why) => Err(why),
+        }
+    }
+
+    pub fn probe(&self, u: &Unit) -> Result<Probe, String> {
+        let value = |text: &str, key: &str, sep: &str| {
+            let v = text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix(sep));
+            v.map(str::to_string)
+        };
+        let number = |v: Option<String>| {
+            let v = v?;
+            let end = v
+                .find(|c: char| !c.is_ascii_digit() && c != '-')
+                .unwrap_or(v.len());
+            v[..end].parse::<i64>().ok()
+        };
+        match self.kind {
+            Kind::Launchd => match self.ask(&["print", &format!("gui/{}/{}", self.uid, u.id)])? {
+                (true, text) => Ok(Probe {
+                    loaded: true,
+                    last_exit: number(value(&text, "last exit code", " = ")),
+                    last_run: None,
+                }),
+                (false, _) => Ok(Probe::default()),
+            },
+            Kind::Systemd => {
+                let unit = self.show(&u.id, &["UnitFileState", "ActiveState"])?;
+                let is = |k: &str, want: &str| value(&unit, k, "=").as_deref() == Some(want);
+                let timer = u.id.strip_suffix(".timer");
+                let loaded = is("UnitFileState", "enabled")
+                    && (timer.is_none() || is("ActiveState", "active"));
+                if !loaded {
+                    return Ok(Probe::default());
+                }
+                let service = timer.map_or_else(|| u.id.clone(), |b| format!("{b}.service"));
+                let s = self.show(&service, &["ExecMainStatus", "ExecMainStartTimestamp"])?;
+                let last_run =
+                    value(&s, "ExecMainStartTimestamp", "=@").and_then(|t| t.parse().ok());
+                Ok(Probe {
+                    loaded,
+                    last_exit: last_run.and(number(value(&s, "ExecMainStatus", "="))),
+                    last_run,
+                })
+            }
+        }
+    }
+
+    pub fn load_hint(&self, u: &Unit) -> String {
+        match self.kind {
+            Kind::Launchd => format!(
+                "launchctl bootstrap gui/{} {}",
+                self.uid,
+                u.files[0].0.display()
+            ),
+            Kind::Systemd => format!("systemctl --user enable --now {}", u.id),
+        }
     }
 
     fn user(&self, args: &[&str]) -> Result<(), String> {
@@ -515,7 +593,7 @@ fn install(
         }
     }
     let dirs = u.files.iter().filter_map(|(p, _)| p.parent());
-    for dir in dirs.chain(u.log_dir.as_deref()) {
+    for dir in dirs.chain(u.log.as_deref().and_then(Path::parent)) {
         fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     }
     for (p, text) in &u.files {

@@ -156,6 +156,36 @@ ai-core's `bin/drain-schedule` labels and the agent-box timers, so the units tho
 run instead of `launchctl` or `systemctl`, with the same arguments: the tests set it to a fake. With a `HOME` inside the
 temp directory and no `SQUAD_SERVICE_COMMAND`, apply refuses to run, so a test never loads a real unit.
 
+## squad doctor
+
+`squad doctor [--json]` checks this machine and changes nothing: it reads files and asks the service manager only
+(`launchctl print`, `systemctl --user show`). It prints one line per row and exits 1 when any row fails, else 0.
+
+- machine.yaml: a missing file fails with the fix `squad setup`; an invalid one fails with its file and line, and no job
+  is checked.
+- Each project's `<path>/.claude/squad/<name>/squad.yaml`, when it exists: an invalid one fails with its file and line.
+- Each schedule in machine.yaml: one `ok` line, or one line per failure, each with its fix:
+
+| failure | fix |
+|---|---|
+| a unit file is missing: `not installed` | `squad apply` |
+| a unit file is not what machine.yaml gives: `the installed unit differs from machine.yaml` | `squad plan`, then `squad apply` |
+| `not loaded` (systemd: not enabled, or its timer not active) | `launchctl bootstrap gui/<uid> <plist>` or `systemctl --user enable --now <unit>` |
+| `last run <time>, over 2x its interval <every>`; an `at HH:MM` job has the interval 1d; a login or boot job is never late | see the log |
+| `last exit <n>`, n not 0 | see the log |
+
+The last run is systemd's `ExecMainStartTimestamp`; launchd keeps no run time, so it is the log file's change time.
+With no run yet, the time is the unit file's: `no run since install at <time>`.
+
+```
+ok auto-push every 10m: last run 2026-12-04T09:20:00Z
+FAIL nightly-suites at 01:30: not loaded; run `launchctl bootstrap gui/501 ~/Library/LaunchAgents/local.ai-core.nightly-suites.plist`
+FAIL squad-revive at login: last exit 1; see ~/IdeaProjects/ai-core/queue/log/squad-revive.log
+```
+
+`--json` prints the same rows as a list of `{"name", "when", "status": "ok" | "fail", "what", "fix"}`; `fix` is
+`null` on an ok row. A config row has an empty `when` and its `file:line` as the name.
+
 ## Validation
 
 `squad config` and `squad tick` read both files and stop on the first error, with exit 1 and one line on stderr:

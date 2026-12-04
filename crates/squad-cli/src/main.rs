@@ -1,3 +1,4 @@
+use squad_adapters::doctor::{self, Row};
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
@@ -14,6 +15,7 @@ use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
@@ -25,9 +27,10 @@ fn main() -> ExitCode {
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
+        Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force]"
+                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
             );
             ExitCode::from(2)
         }
@@ -448,5 +451,37 @@ fn setup(a: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(code) => code,
+    }
+}
+
+fn doctor(json: bool) -> ExitCode {
+    let (host, file) = match host() {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    let (machine, mut rows) = doctor::configs(&file, &host);
+    if let Some(m) = machine.filter(|m| !m.schedules.is_empty()) {
+        let ctl = match Ctl::from_env(host.kind, &host.home) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(1);
+            }
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        rows.extend(doctor::jobs(&host, &m, &ctl, now));
+    }
+    if json {
+        let rows = rows.iter().map(Row::json).collect();
+        println!("{}", dumps(&Value::Arr(rows), Some(1)));
+    } else {
+        rows.iter().for_each(|r| println!("{}", r.line()));
+    }
+    if rows.iter().all(|r| r.ok) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
     }
 }
