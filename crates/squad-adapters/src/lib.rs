@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod board;
 pub mod doctor;
+pub mod lead;
 pub mod ops;
 pub mod services;
 pub mod setup;
@@ -455,6 +456,10 @@ const WNOHANG: i32 = 1;
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
+}
+
+pub fn term(pid: i64) -> bool {
+    matches!(i32::try_from(pid), Ok(pid @ 1..) if unsafe { kill(pid, SIGTERM) } == 0)
 }
 
 pub fn pid_alive(pid: i64) -> bool {

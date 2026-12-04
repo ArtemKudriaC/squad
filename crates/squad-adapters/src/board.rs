@@ -95,13 +95,17 @@ pub fn listening(state: &Path, p: &str) -> bool {
     else {
         return false;
     };
+    runs(pid, "wait", p)
+}
+
+pub fn runs(pid: i64, verb: &str, p: &str) -> bool {
     let out = Command::new("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output();
     let cmd = out.map_or(String::new(), |o| {
         String::from_utf8_lossy(&o.stdout).into_owned()
     });
-    let want = format!("squad wait {p}");
+    let want = format!("squad {verb} {p}");
     cmd.match_indices(&want).any(|(i, _)| {
         cmd[i + want.len()..]
             .chars()

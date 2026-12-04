@@ -766,6 +766,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(out)
     }
 
+    pub fn stop_workers(&self, p: &str, host: &Host) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for w in self.workers(p)? {
+            if ["running", "queued"].contains(&text(&w, "status")) {
+                self.stop_attempt(p, &w, "stopped", "the owner stopped squad", host)?;
+                out.push(format!("stopped {}", text(&w, "key")));
+            }
+        }
+        Ok(out)
+    }
+
     fn stop_attempt(
         &self,
         p: &str,
