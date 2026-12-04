@@ -3,7 +3,7 @@ use crate::config::Machine;
 use crate::engine::setting;
 use crate::fence::{self, FenceError, Want};
 use crate::json::{dumps, parse, py_float, Value};
-use crate::{epoch, iso, slug, Clock, Engine, Store, LEASE_SEC};
+use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fmt;
@@ -61,11 +61,6 @@ pub const DIGEST_WAIT_SEC: f64 = 2.0 * 3600.0;
 pub const TICK_SEC: f64 = 60.0;
 pub(crate) const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
 pub const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
-pub const RESTART_MAX: i64 = 3;
-// ponytail: fixed; Python reads SQUAD_HEARTBEAT_MAX_SEC, and a heartbeat renews by LEASE_SEC, not SQUAD_LEASE_SEC.
-pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
-const SLEEP_MIN_SEC: f64 = 60.0;
-const MAX_FAILURES: f64 = 3.0;
 const DIED: &str = "the worker process ended without writing its result";
 pub(crate) const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
 
@@ -368,6 +363,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         let _run = self.store.lock(&format!("{p}/run"))?;
         let now = self.clock.now();
+        let lim = self.config_or_default(p).limits;
         self.slept_by(p, &running, now)?;
         let mut steps = Vec::new();
         for key in running {
@@ -389,12 +385,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     s => s,
                 };
                 let step_t = epoch(step).unwrap_or(0.0);
-                if now - step_t < HEARTBEAT_MAX_SEC
+                if now - step_t < lim.heartbeat_max_seconds
                     && host.launch.working(&w, epoch(at).unwrap_or(0.0))
                 {
                     if text(&fence::read(&self.store, &lf), "at") == at {
                         let renewed = Value::Obj(vec![
-                            ("until".into(), Value::str(&iso(now + LEASE_SEC))),
+                            ("until".into(), Value::str(&iso(now + lim.lease_seconds))),
                             ("at".into(), Value::str(&iso(now))),
                             ("by".into(), Value::str("heartbeat")),
                             ("step".into(), Value::str(step)),
@@ -455,7 +451,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             } else {
                 0.0
             };
-            if gap >= SLEEP_MIN_SEC {
+            if gap >= self.config_or_default(p).limits.sleep_min_seconds {
                 for key in running {
                     let lf = format!("{p}/leases/{key}.json");
                     let mut lease = fence::read(&self.store, &lf);
@@ -627,7 +623,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let now = self.clock.now();
         let mut running = self.running_all()?;
         let project = self.project(p).unwrap_or_default();
-        let set = self.settings(p, &project, host.machine, host.load_max, host.load.cpus());
+        let no_env = |_: &str| None;
+        let set = self
+            .settings(
+                p,
+                &project,
+                host.machine,
+                host.load_max,
+                &no_env,
+                host.load.cpus(),
+            )
+            .unwrap_or_default();
         let cap = setting(&set, "workers.max") as i64;
         let mcap = setting(&set, "machine.workers.max") as i64;
         let limit = setting(&set, "machine.load.max");
@@ -851,7 +857,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let cfg = match self.config(p) {
             Ok(c) if c.worker_command.is_empty() => {
                 return Ok(Err(format!(
-                    "no worker command; set spec.worker.command in {p}/squad.yaml"
+                    "no worker command; set spec.worker.command in {p}/squad.yaml, then run squad apply {p}"
                 )))
             }
             Ok(c) => c,
@@ -869,7 +875,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         as_prior.set("status", prior.clone());
         let cut = prior.as_str() == Some("interrupted")
             || prior.as_str() == Some("failed") && self.ended_early(&as_prior, host);
-        let again = cut && n < RESTART_MAX;
+        let again = cut && (n as f64) < cfg.limits.restart_max;
         let session = text(old, "session");
         let mut argv = cfg.worker_command.clone();
         // ponytail: no check that the session's transcript exists before a resume, as Python's transcript_id.
@@ -886,7 +892,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
             RandomState::new().hash_one((p, key, now.to_bits())) & 0xffff_ffff_ffff
         );
         let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
-        let spent = old.get("failures").and_then(Value::as_f64).unwrap_or(0.0) >= MAX_FAILURES;
+        let spent =
+            old.get("failures").and_then(Value::as_f64).unwrap_or(0.0) >= cfg.limits.max_failures;
         let mut data = without(old, &["hold", "reason", "finished", "sim", "sim_udid"]);
         for (k, v) in [
             ("key", Value::str(key)),

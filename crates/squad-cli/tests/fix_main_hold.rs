@@ -69,8 +69,9 @@ fn batched(root: &Path, key: &str) {
         ),
     );
     let starter = script(root, "starter", "exit 0");
+    fs::create_dir_all(s.join("applied")).unwrap();
     fs::write(
-        s.join("squad.yaml"),
+        s.join("applied/squad.yaml"),
         format!(
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{starter}\"]\n"
         ),
@@ -169,8 +170,9 @@ fn held_run(name: &str, row_sha: &str) -> (PathBuf, String) {
         "runner",
         "mkdir -p \"$2/runs/$4\" && echo '{\"mr_url\": \"https://forge/mr/9\"}' > \"$2/runs/$4/SHIPPED.json\"",
     );
+    fs::create_dir_all(root.join(".claude/squad/p/applied")).unwrap();
     fs::write(
-        root.join(".claude/squad/p/squad.yaml"),
+        root.join(".claude/squad/p/applied/squad.yaml"),
         format!(
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{runner}\"]\n"
         ),

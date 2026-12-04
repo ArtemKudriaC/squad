@@ -1,4 +1,5 @@
-use crate::config::{self, Config, ConfigError, Machine, Pipeline};
+use crate::applied;
+use crate::config::{self, Config, ConfigError, Machine, Pipeline, LIMIT_ENV};
 use crate::fence::{self, FenceError, Want};
 use crate::json::{dumps, parse, py_float, Value};
 use crate::queue::{whole, MACHINE_CAP, PROJECT_CAP};
@@ -35,8 +36,6 @@ pub trait Clock {
         iso(t).replace(['-', ':', 'Z'], "")
     }
 }
-
-pub const LEASE_SEC: f64 = 300.0;
 
 pub fn slug(s: &str, max: usize) -> bool {
     let b = s.as_bytes();
@@ -146,23 +145,33 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn config(&self, p: &str) -> Result<Config, ConfigError> {
-        self.project(p).map(|(c, _, _)| c)
+        self.config_with(p, &|name| std::env::var(name).ok())
+    }
+
+    pub fn config_with(
+        &self,
+        p: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Config, ConfigError> {
+        let (mut cfg, _, _) = self.project(p)?;
+        cfg.limits = cfg.limits.with_env(env)?;
+        Ok(cfg)
+    }
+
+    pub fn config_or_default(&self, p: &str) -> Config {
+        let cfg = self.project(p).map(|(c, _, _)| c).unwrap_or_default();
+        let limits = cfg.limits.with_valid_env(&|name| std::env::var(name).ok());
+        Config { limits, ..cfg }
     }
 
     pub fn project(&self, p: &str) -> Result<Project, ConfigError> {
-        let file = format!("{p}/squad.yaml");
-        match self.store.read(&file) {
-            Ok(b) => {
-                let text = String::from_utf8_lossy(&b);
-                let (cfg, pl) = config::parse_with_pipeline(&text)?;
+        match self.applied(p)? {
+            Some((text, _)) => {
+                let (cfg, pl) = config::parse_with_pipeline(&text)
+                    .map_err(|e| e.in_file(applied::snapshot_file(p)))?;
                 Ok((cfg, config::lines(&text)?, pl))
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Project::default()),
-            Err(e) => Err(ConfigError {
-                file,
-                line: 0,
-                msg: e.to_string(),
-            }),
+            None => Ok(Project::default()),
         }
     }
 
@@ -172,8 +181,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         (cfg, lines, pl): &Project,
         m: &Machine,
         load_env: Option<f64>,
+        env: &dyn Fn(&str) -> Option<String>,
         cpus: usize,
-    ) -> Vec<Setting> {
+    ) -> Result<Vec<Setting>, ConfigError> {
+        let limits = cfg.limits.with_env(env)?;
         let mut out = Vec::new();
         let mut put = |key: &str, value: Value, source: &'static str, at: String| {
             out.push(Setting {
@@ -193,41 +204,36 @@ impl<S: Store, C: Clock> Engine<S, C> {
             lines.iter().find(|(k, _)| k == key).map(|(_, n)| *n)
         };
         let inherited = line("pipeline.worker").is_none() && line("worker.command").is_some();
-        let mut project = |key: &str, value: Value| match line(match key {
-            "pipeline.worker" if inherited => "worker.command",
-            _ => key,
-        }) {
-            Some(n) => put(key, value, "project", format!("{p}/squad.yaml:{n}")),
-            None => put(key, value, "default", String::new()),
+        let source = |key: &str| {
+            line(match key {
+                "pipeline.worker" if inherited => "worker.command",
+                _ => key,
+            })
         };
-        let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
-        project("name", Value::str(&cfg.name));
-        project("lead", Value::str(&cfg.lead));
-        for (risk, who) in &cfg.merge {
-            project(&format!("merge.{risk}"), Value::str(who));
-        }
-        project("test.command", argv(&cfg.test_command));
-        project("cardsDir", Value::str(&cfg.cards_dir));
-        project("repos", argv(&cfg.repos));
-        project("worker.command", argv(&cfg.worker_command));
-        project("worker.resume", argv(&cfg.worker_resume));
-        project("rust", Value::Bool(cfg.rust));
-        for (name, r) in &cfg.secrets {
-            project(&format!("secrets.{name}"), Value::str(r));
+        let snapshot = applied::snapshot_file(p);
+        for (key, value) in applied::values(cfg) {
+            if key == "workers.max" {
+                continue;
+            }
+            let env_name = LIMIT_ENV
+                .iter()
+                .find(|(name, k)| *k == key && env(name).is_some())
+                .map(|(name, _)| *name);
+            match (env_name, source(&key)) {
+                (Some(name), _) => {
+                    let n = limits.get(&key).unwrap_or(0.0);
+                    put(&key, applied::number(n), "env", name.to_string());
+                }
+                (None, Some(n)) => put(&key, value, "applied", format!("{snapshot}:{n}")),
+                (None, None) => put(&key, value, "default", String::new()),
+            }
         }
         if line("pipeline").is_some() {
-            project("pipeline.runs", Value::str(&pl.runs));
-            for (key, a) in [
-                ("pipeline.new_run", &pl.new_run),
-                ("pipeline.worker", &pl.worker),
-                ("pipeline.evidence", &pl.evidence),
-                ("pipeline.verdict", &pl.verdict),
-                ("pipeline.ship", &pl.ship),
-                ("pipeline.forge", &pl.forge),
-                ("pipeline.hooks.lease", &pl.hooks_lease),
-                ("pipeline.hooks.stop", &pl.hooks_stop),
-            ] {
-                project(key, argv(a));
+            for (key, value) in applied::pipeline_values(pl) {
+                match source(&key) {
+                    Some(n) => put(&key, value, "applied", format!("{snapshot}:{n}")),
+                    None => put(&key, value, "default", String::new()),
+                }
             }
         }
         let legacy = |file: &str, key: &str, (dflt, lo, hi): (i64, i64, i64)| match whole(
@@ -240,8 +246,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let (v, src, at) = match line("workers.max") {
             Some(n) => (
                 Value::int(cfg.workers_max.into()),
-                "project",
-                format!("{p}/squad.yaml:{n}"),
+                "applied",
+                format!("{snapshot}:{n}"),
             ),
             None => legacy(&format!("{p}/model.json"), "workers", PROJECT_CAP),
         };
@@ -265,7 +271,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let at = format!("{}:{}", m.file, pr.line);
             put("machine.project.path", Value::str(&pr.path), "machine", at);
         }
-        out
+        Ok(out)
     }
 }
 

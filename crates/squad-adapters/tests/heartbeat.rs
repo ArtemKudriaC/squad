@@ -60,8 +60,9 @@ impl RunningWorkerWithAnExpiredLease {
             r#"[{"project": "p", "key": "k", "priority": 0, "queued_at": "2025-12-02T00:00:00Z", "blocker": {"kind": "new", "text": ""}}]"#,
         )
         .unwrap();
+        fs::create_dir_all(state.join("p/applied")).unwrap();
         fs::write(
-            state.join("p/squad.yaml"),
+            state.join("p/applied/squad.yaml"),
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/worker]\n",
         )
         .unwrap();

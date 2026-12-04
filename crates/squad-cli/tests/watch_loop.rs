@@ -95,7 +95,7 @@ fn project(root: &Path) {
     );
     put(
         root,
-        ".claude/squad/p/squad.yaml",
+        ".claude/squad/p/applied/squad.yaml",
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/work, \"{key}\"]\n",
     );
     put(root, "bin/work", SLEEPER);

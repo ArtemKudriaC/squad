@@ -517,7 +517,7 @@ fn plan_and_apply_refuse_bad_input() {
         "squad: SQUAD_SERVICE_MANAGER is \"upstart\", not launchd or systemd\n"
     );
     for args in [
-        &["plan", "x"][..],
+        &["plan", "x", "y"][..],
         &["apply", "--forse"],
         &["setup", "--answers"],
     ] {

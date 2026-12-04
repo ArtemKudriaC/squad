@@ -7,11 +7,13 @@ use squad_adapters::{
     home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
     FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
+use squad_core::applied::render;
 use squad_core::cmds::Exit;
+use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::json::{dumps, Value};
 use squad_core::queue::{Host, Load, TICK_SEC};
-use squad_core::{slug, Engine, LEASE_SEC};
+use squad_core::{slug, Engine};
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -31,10 +33,11 @@ fn main() -> ExitCode {
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
+        Some(cmd @ ("validate" | "plan" | "diff" | "apply")) => project_cmd(cmd, &a),
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
+                "usage: squad lease <project> <key> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project>"
             );
             ExitCode::from(2)
         }
@@ -61,15 +64,9 @@ fn lease(a: &[String]) -> ExitCode {
     if !io::stdin().is_terminal() && io::stdin().read_to_string(&mut payload).is_err() {
         payload.clear();
     }
-    let secs = match env::var("SQUAD_LEASE_SEC") {
-        Ok(s) => match s.trim().parse::<f64>() {
-            Ok(n) => n,
-            Err(_) => {
-                eprintln!("squad: SQUAD_LEASE_SEC is {s:?}, not a number");
-                return ExitCode::from(1);
-            }
-        },
-        Err(_) => LEASE_SEC,
+    let secs = match engine.config(p) {
+        Ok(cfg) => cfg.limits.lease_seconds,
+        Err(e) => return refused(&root.join(STATE_DIR), e),
     };
     match engine.lease(p, key, &payload, secs) {
         Ok(Some(words)) => println!("{}", lease_hook_output(p, key, &words)),
@@ -143,6 +140,9 @@ fn tick(a: &[String]) -> ExitCode {
         machine: &machine,
     };
     let p = &a[1];
+    if let Err(e) = engine.config(p) {
+        return refused(&launch.state, e);
+    }
     let mut failed = false;
     let rounds = if looping { None } else { Some(1) };
     engine.tick_loop(p, &host, every, rounds, &mut |r| match r {
@@ -252,6 +252,29 @@ fn machine() -> Result<Machine, ExitCode> {
     })
 }
 
+fn state_engine() -> Result<(Engine<FileStore, SystemClock>, PathBuf), ExitCode> {
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return Err(ExitCode::from(1));
+    };
+    let state = root.join(STATE_DIR);
+    let engine = Engine {
+        store: FileStore::new(&state),
+        clock: SystemClock,
+    };
+    Ok((engine, root))
+}
+
+fn refused(state: &std::path::Path, e: ConfigError) -> ExitCode {
+    match e.file.as_str() {
+        "env" => eprintln!("squad: {}", e.msg),
+        f => eprintln!("{}:{}: {}", state.join(f).display(), e.line, e.msg),
+    }
+    ExitCode::from(1)
+}
+
 fn config(a: &[String]) -> ExitCode {
     let json = a.get(2).map(String::as_str) == Some("--json");
     if a.len() < 2 || !slug(&a[1], 61) || a.len() > 3 || a.len() == 3 && !json {
@@ -263,56 +286,64 @@ fn config(a: &[String]) -> ExitCode {
         (Ok(l), Ok(m)) => (l, m),
         (Err(code), _) | (_, Err(code)) => return code,
     };
-    let Some(root) = state_root() else {
-        eprintln!(
-            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
-        );
-        return ExitCode::from(1);
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
     };
     let state = root.join(STATE_DIR);
-    let engine = Engine {
-        store: FileStore::new(&state),
-        clock: SystemClock,
-    };
-    let project = match engine.project(p) {
-        Ok(pr) => pr,
-        Err(e) => {
-            let file = state.join(p).join("squad.yaml");
-            eprintln!("{}:{}: {}", file.display(), e.line, e.msg);
-            return ExitCode::from(1);
-        }
-    };
-    let set = engine.settings(p, &project, &machine, load_env, SystemLoad.cpus());
-    let at = |source: &str, at: &str| match source {
-        "project" | "state" => state.join(at).display().to_string(),
-        _ => at.to_string(),
-    };
-    if json {
-        let rows = set.iter().map(|s| {
-            let row = vec![
-                ("value".to_string(), s.value.clone()),
-                ("source".to_string(), Value::str(s.source)),
-                ("at".to_string(), Value::str(&at(s.source, &s.at))),
-            ];
-            (s.key.clone(), Value::Obj(row))
-        });
-        println!("{}", dumps(&Value::Obj(rows.collect()), Some(1)));
-        return ExitCode::SUCCESS;
-    }
-    for s in &set {
-        let value = match &s.value {
-            Value::Str(t) if !t.is_empty() => t.clone(),
-            v => dumps(v, None),
-        };
-        let at = at(s.source, &s.at);
-        let from = if at.is_empty() {
-            s.source.to_string()
-        } else {
-            format!("{} {at}", s.source)
-        };
-        println!("{}: {value} ({from})", s.key);
+    let env = |name: &str| env::var(name).ok();
+    let set = engine
+        .project(p)
+        .and_then(|pr| engine.settings(p, &pr, &machine, load_env, &env, SystemLoad.cpus()));
+    match set {
+        Ok(set) => print!("{}", render(&set, json, &state.display().to_string())),
+        Err(e) => return refused(&state, e),
     }
     ExitCode::SUCCESS
+}
+
+fn project_cmd(cmd: &str, a: &[String]) -> ExitCode {
+    if a.len() != 2 || !slug(&a[1], 61) {
+        eprintln!("usage: squad {cmd} <project>");
+        return ExitCode::from(2);
+    }
+    let p = &a[1];
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let state = root.join(STATE_DIR);
+    let plan = match cmd {
+        "validate" => match engine.spec(p) {
+            Ok((Some(_), _)) => {
+                println!("{}: valid", state.join(p).join("squad.yaml").display());
+                return ExitCode::SUCCESS;
+            }
+            Ok((None, _)) => {
+                println!("{p}: no squad.yaml; every value is its default");
+                return ExitCode::SUCCESS;
+            }
+            Err(e) => return refused(&state, e),
+        },
+        "apply" => {
+            let ops = SystemOps {
+                root: root.clone(),
+                state: state.clone(),
+            };
+            engine.apply(p, &ops.actor())
+        }
+        _ => engine.plan(p),
+    };
+    match plan {
+        Ok(plan) => {
+            plan.lines().iter().for_each(|l| println!("{l}"));
+            match cmd != "apply" && !plan.changes.is_empty() {
+                true => ExitCode::from(2),
+                false => ExitCode::SUCCESS,
+            }
+        }
+        Err(e) => refused(&state, e),
+    }
 }
 
 fn host() -> Result<(Units, PathBuf), ExitCode> {
@@ -612,6 +643,9 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
             Ok(t) => println!("{t}"),
             Err(e) => return io_fail(e),
         },
+        _ if engine.config(&p).is_err() => {
+            return refused(&state, engine.config(&p).unwrap_err());
+        }
         _ => {
             let looping = a.iter().any(|x| x == "--loop");
             let exe = env::current_exe().ok();
@@ -645,7 +679,7 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                 if !more {
                     break;
                 }
-                let every = number("SQUAD_WATCH_SEC").ok().flatten().unwrap_or(300.0);
+                let every = engine.config_or_default(&p).limits.pass_seconds;
                 let until = (wall_now() + every).min(engine.next_schedule(&p));
                 while wall_now() < until && !rebuilt(built) {
                     std::thread::sleep(std::time::Duration::from_secs(1));

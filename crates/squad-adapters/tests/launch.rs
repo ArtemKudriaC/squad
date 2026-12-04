@@ -78,8 +78,9 @@ impl World {
         )
         .unwrap();
         fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(self.state.join("p/applied")).unwrap();
         fs::write(
-            self.state.join("p/squad.yaml"),
+            self.state.join("p/applied/squad.yaml"),
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/worker, --root, \"{root}\", --card, \"{card}\", --name, \"{key}\"]\n",
         )
         .unwrap();
@@ -505,7 +506,7 @@ fn the_binary_names_no_ai_core_path_and_the_command_comes_from_squad_yaml() {
     let w = World::new("no-command");
     assert_eq!(
         w.tick(T0, Some(1000.0)),
-        ["waiting k: start: no worker command; set spec.worker.command in p/squad.yaml"]
+        ["waiting k: start: no worker command; set spec.worker.command in p/squad.yaml, then run squad apply p"]
     );
     assert_eq!(s(&w.record(), "status"), "queued");
 }
@@ -608,4 +609,32 @@ fn a_worker_that_did_not_start_keeps_the_prior_status_of_this_start() {
     assert_eq!(s(&rec, "status"), "queued");
     assert_eq!(s(&rec, "prior_status"), "failed");
     assert_eq!(s(&rec, "prior_reason"), "boom");
+}
+
+#[test]
+fn the_applied_max_failures_decides_when_a_start_clears_the_failure_count() {
+    for (max_failures, failures_after) in [(None, 2), (Some(2), 0)] {
+        let w = World::new(&format!("max-failures-{failures_after}"));
+        w.stub("");
+        if let Some(n) = max_failures {
+            let f = w.state.join("p/applied/squad.yaml");
+            let mut spec = fs::read_to_string(&f).unwrap();
+            spec += &format!("  retries:\n    maxFailures: {n}\n");
+            fs::write(&f, &spec).unwrap();
+            fs::write(
+                w.state.join("p/squad.yaml"),
+                spec.replace(&format!("maxFailures: {n}"), "maxFailures: 9"),
+            )
+            .unwrap();
+        }
+        w.put(r#"{"key": "k", "repo": "r", "status": "queued", "dispatch": "d0", "attempt": 2, "failures": 2}"#);
+        assert_eq!(w.tick(T0, Some(1000.0)), ["started k"], "{max_failures:?}");
+        let rec = w.record();
+        assert_eq!(
+            rec.get("failures"),
+            Some(&Value::int(failures_after)),
+            "{max_failures:?}"
+        );
+        assert!(gone(pid_of(&rec)));
+    }
 }

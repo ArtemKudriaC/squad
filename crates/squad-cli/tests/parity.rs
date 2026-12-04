@@ -78,7 +78,7 @@ fn project(root: &Path, squad_yaml: &str) {
     );
     put(root, ".claude/squad/p/watch.pid", "1\n");
     put(root, ".claude/squad/p/cards/k.md", CARD);
-    put(root, ".claude/squad/p/squad.yaml", squad_yaml);
+    put(root, ".claude/squad/p/applied/squad.yaml", squad_yaml);
     put(root, "bin/work", WORKER);
     fs::set_permissions(root.join("bin/work"), fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -149,7 +149,7 @@ fn run_with_no_worker_command_refuses_and_keeps_no_slot() {
     let o = squad(&root, &["run", "p", "k"], "");
     assert_eq!(
         out(&o),
-        "refused k: bin/drain did not start (no worker command; set spec.worker.command in p/squad.yaml)\nbatch 1 finished; the lead has a wake in inbox/\n"
+        "refused k: bin/drain did not start (no worker command; set spec.worker.command in p/squad.yaml, then run squad apply p)\nbatch 1 finished; the lead has a wake in inbox/\n"
     );
     let w = json(&root, ".claude/squad/p/workers/k.json");
     assert_eq!(s(&w, "status"), "failed");
@@ -157,29 +157,20 @@ fn run_with_no_worker_command_refuses_and_keeps_no_slot() {
 }
 
 #[test]
-fn squad_yaml_takes_rust_and_config_shows_its_source() {
+fn an_applied_squad_yaml_takes_rust_and_config_shows_its_source() {
     let root = tmp("rust");
     let yaml = "apiVersion: squad/v1\nkind: Squad\nspec:\n  rust: true\n";
     put(&root, ".claude/squad/p/squad.yaml", yaml);
-    let o = squad(&root, &["config", "p"], "");
+    assert!(out(&squad(&root, &["config", "p"], "")).contains("\nrust: false  # default\n"));
+    let o = squad(&root, &["apply", "p"], "");
     assert_eq!(err(&o), "");
-    let file = root.join(".claude/squad/p/squad.yaml");
-    assert!(
-        out(&o).contains(&format!("\nrust: true (project {}:4)\n", file.display())),
-        "{}",
-        out(&o)
-    );
+    let o = squad(&root, &["config", "p"], "");
+    assert!(out(&o).contains("\nrust: true  # applied\n"), "{}", out(&o));
     let o = squad(&root, &["config", "p", "--json"], "");
     let row = parse(&out(&o)).unwrap().get("rust").cloned().unwrap();
     assert_eq!(row.get("value"), Some(&Value::Bool(true)));
-    assert_eq!(s(&row, "source"), "project");
-    put(
-        &root,
-        ".claude/squad/p/squad.yaml",
-        "apiVersion: squad/v1\nkind: Squad\nspec:\n  rust: false\n",
-    );
-    assert!(out(&squad(&root, &["config", "p"], ""))
-        .contains(&format!("\nrust: false (project {}:4)\n", file.display())));
+    assert_eq!(s(&row, "source"), "applied");
+    let file = root.join(".claude/squad/p/squad.yaml");
     for (text, why) in [
         (
             "  rust: maybe\n",
@@ -192,9 +183,10 @@ fn squad_yaml_takes_rust_and_config_shows_its_source() {
             ".claude/squad/p/squad.yaml",
             &format!("apiVersion: squad/v1\nkind: Squad\nspec:\n{text}"),
         );
-        let o = squad(&root, &["config", "p"], "");
+        let o = squad(&root, &["apply", "p"], "");
         assert_eq!(o.status.code(), Some(1));
         assert_eq!(err(&o), format!("{}:{why}\n", file.display()));
+        assert!(out(&squad(&root, &["config", "p"], "")).contains("\nrust: true  # applied\n"));
     }
 }
 

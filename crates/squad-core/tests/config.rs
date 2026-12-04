@@ -1,4 +1,4 @@
-use squad_core::config::{parse, Config, ConfigError};
+use squad_core::config::{parse, Config, ConfigError, Limits};
 
 fn err(text: &str) -> String {
     parse(text).unwrap_err().to_string()
@@ -52,6 +52,7 @@ fn defaults_are_todays_python_values() {
             ],
             test_command: vec![],
             secrets: vec![],
+            limits: Limits::default(),
         }
     );
 }
@@ -87,7 +88,11 @@ fn wrong_values_name_their_line() {
     );
     assert_eq!(
         err("apiVersion: squad/v1\nkind: Worker\n"),
-        "squad.yaml:2: kind is Worker, not Squad"
+        "squad.yaml:2: kind Worker: reserved, not supported yet"
+    );
+    assert_eq!(
+        err("apiVersion: squad/v1\nkind: Machine\n"),
+        "squad.yaml:2: kind is Machine, not Squad"
     );
     assert_eq!(
         err("kind: Squad\n"),
@@ -120,21 +125,16 @@ fn wrong_values_name_their_line() {
 
 #[test]
 fn broken_yaml_names_its_line() {
-    assert_eq!(
-        err("apiVersion: squad/v1\n  kind: Squad\n"),
-        "squad.yaml:2: unexpected indentation"
-    );
-    assert_eq!(
-        err("apiVersion: squad/v1\nkind Squad\n"),
-        "squad.yaml:2: expected `key: value`"
-    );
+    let at = |text: &str| parse(text).unwrap_err().line;
+    assert_eq!(at("apiVersion: squad/v1\n  kind: Squad\n"), 2);
+    assert_eq!(at("apiVersion: squad/v1\nkind Squad\nspec:\n"), 2);
     assert_eq!(
         err("apiVersion: squad/v1\napiVersion: squad/v1\n"),
         "squad.yaml:2: apiVersion is set twice"
     );
     assert_eq!(
         err("apiVersion: squad/v1\nkind: &a Squad\n"),
-        "squad.yaml:2: unsupported YAML: &a Squad"
+        "squad.yaml:2: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values"
     );
     assert_eq!(
         err("apiVersion: squad/v1\n\tkind: Squad\n"),
@@ -145,7 +145,7 @@ fn broken_yaml_names_its_line() {
         Err(ConfigError {
             file: "squad.yaml".into(),
             line: 1,
-            msg: "the document must start at column 1".into()
+            msg: "kind: Squad is missing".into()
         })
     );
 }

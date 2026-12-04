@@ -279,3 +279,26 @@ fn a_worker_whose_only_live_process_is_a_grandchild_is_left_alone() {
     assert_eq!(w.ops.asked.get(), 0);
     assert_eq!(w.status(), "running");
 }
+
+#[test]
+fn the_applied_quiet_thresholds_set_when_a_worker_is_asked_and_stopped() {
+    let w = World::new("thresholds");
+    let spec = |ask: u32, stop: u32| {
+        format!("apiVersion: squad/v1\nkind: Squad\nspec:\n  watch:\n    quietAskSeconds: {ask}\n    quietStopSeconds: {stop}\n")
+    };
+    fs::create_dir_all(w.dir.join("p/applied")).unwrap();
+    fs::write(w.dir.join("p/applied/squad.yaml"), spec(300, 1200)).unwrap();
+    fs::write(w.dir.join("p/squad.yaml"), spec(60, 120)).unwrap();
+    w.worker_child_exited();
+    assert!(w.watch(0.0).is_empty());
+    assert!(w.watch(4.0).is_empty());
+    assert_eq!(
+        w.watch(5.0),
+        ["k: quiet 5 minutes, asked what blocks it (p/logs/k-ask.log)"]
+    );
+    assert!(w.watch(19.0).is_empty());
+    assert_eq!(w.status(), "running");
+    assert_eq!(w.watch(20.0), [STOPPED]);
+    let rec = fs::read_to_string(w.dir.join("p/workers/k.json")).unwrap();
+    assert!(rec.contains("no progress for 20 minutes"), "{rec}");
+}

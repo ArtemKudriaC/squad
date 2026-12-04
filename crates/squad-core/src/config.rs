@@ -14,6 +14,110 @@ pub struct Config {
     pub test_command: Vec<String>,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
+    pub limits: Limits,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    pub pass_seconds: f64,
+    pub quiet_ask_seconds: f64,
+    pub quiet_stop_seconds: f64,
+    pub sleep_min_seconds: f64,
+    pub lease_seconds: f64,
+    pub heartbeat_max_seconds: f64,
+    pub restart_max: f64,
+    pub max_failures: f64,
+    pub usage_limit_hold_seconds: f64,
+    pub max_bytes: f64,
+}
+
+pub const LIMIT_KEYS: [&str; 10] = [
+    "watch.passSeconds",
+    "watch.quietAskSeconds",
+    "watch.quietStopSeconds",
+    "watch.sleepMinSeconds",
+    "lease.seconds",
+    "lease.heartbeatMaxSeconds",
+    "retries.restartMax",
+    "retries.maxFailures",
+    "retries.usageLimitHoldSeconds",
+    "attachments.maxBytes",
+];
+
+pub const LIMIT_ENV: [(&str, &str); 4] = [
+    ("SQUAD_LEASE_SEC", "lease.seconds"),
+    ("SQUAD_HEARTBEAT_MAX_SEC", "lease.heartbeatMaxSeconds"),
+    ("SQUAD_WATCH_SEC", "watch.passSeconds"),
+    ("SQUAD_LIMIT_SEC", "retries.usageLimitHoldSeconds"),
+];
+
+pub const RESERVED_KINDS: [&str; 5] = ["Blueprint", "Worker", "Automation", "Runner", "Scorer"];
+const KINDS: [&str; 3] = ["Squad", "Machine", "Jobs"];
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            pass_seconds: 300.0,
+            quiet_ask_seconds: 900.0,
+            quiet_stop_seconds: 1800.0,
+            sleep_min_seconds: 60.0,
+            lease_seconds: 300.0,
+            heartbeat_max_seconds: 3600.0,
+            restart_max: 3.0,
+            max_failures: 3.0,
+            usage_limit_hold_seconds: 600.0,
+            max_bytes: 20_971_520.0,
+        }
+    }
+}
+
+impl Limits {
+    pub fn get(&self, key: &str) -> Option<f64> {
+        let mut l = *self;
+        l.slot(key).map(|v| *v)
+    }
+
+    pub fn set(&mut self, key: &str, n: f64) -> bool {
+        self.slot(key).map(|v| *v = n).is_some()
+    }
+
+    fn slot(&mut self, key: &str) -> Option<&mut f64> {
+        Some(match key {
+            "watch.passSeconds" => &mut self.pass_seconds,
+            "watch.quietAskSeconds" => &mut self.quiet_ask_seconds,
+            "watch.quietStopSeconds" => &mut self.quiet_stop_seconds,
+            "watch.sleepMinSeconds" => &mut self.sleep_min_seconds,
+            "lease.seconds" => &mut self.lease_seconds,
+            "lease.heartbeatMaxSeconds" => &mut self.heartbeat_max_seconds,
+            "retries.restartMax" => &mut self.restart_max,
+            "retries.maxFailures" => &mut self.max_failures,
+            "retries.usageLimitHoldSeconds" => &mut self.usage_limit_hold_seconds,
+            "attachments.maxBytes" => &mut self.max_bytes,
+            _ => return None,
+        })
+    }
+
+    pub fn with_valid_env(self, env: &dyn Fn(&str) -> Option<String>) -> Self {
+        LIMIT_ENV.iter().fold(self, |l, (name, _)| {
+            let one = |n: &str| if n == *name { env(n) } else { None };
+            l.with_env(&one).unwrap_or(l)
+        })
+    }
+
+    pub fn with_env(mut self, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        for (name, key) in LIMIT_ENV {
+            if let Some(t) = env(name) {
+                match t.trim().parse::<f64>() {
+                    Ok(n) if n > 0.0 && n.is_finite() => self.set(key, n),
+                    _ => {
+                        return fail(0, format!("{name} is {t:?}, not a number above 0"))
+                            .map_err(|e| e.in_file("env"))
+                    }
+                };
+            }
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +184,7 @@ impl Default for Config {
             test_command: Vec::new(),
             secrets: Vec::new(),
             rust: false,
+            limits: Limits::default(),
         }
     }
 }
@@ -145,6 +250,7 @@ fn fail<T>(line: usize, msg: impl Into<String>) -> Result<T, ConfigError> {
 #[derive(Debug)]
 enum Node {
     Scalar(String),
+    Quoted(String),
     List(Vec<(usize, Node)>),
     Map(Vec<(usize, String, Node)>),
 }
@@ -182,7 +288,7 @@ pub fn parse_jobs(text: &str) -> Result<Jobs, ConfigError> {
 }
 
 fn jobs(text: &str) -> Result<Jobs, ConfigError> {
-    let (name, spec) = resource(text, "Jobs")?;
+    let (name, spec) = resource(doc(text)?, "Jobs")?;
     let mut out = Jobs {
         name,
         ..Jobs::default()
@@ -244,7 +350,7 @@ pub fn lines(text: &str) -> Result<Vec<(String, usize)>, ConfigError> {
         }
     }
     let mut out = Vec::new();
-    walk(&doc(text)?, "", &mut out);
+    walk(&yaml(text)?, "", &mut out);
     Ok(out)
 }
 
@@ -270,7 +376,7 @@ pub fn check_paths(m: &Machine, base: &Path, home: Option<&Path>) -> Result<(), 
     Ok(())
 }
 
-// ponytail: a YAML subset (block maps, lists of plain values or of maps, flow lists, quotes, comments); anything else is refused with its line.
+// ponytail: machine.yaml and jobs.yaml keep this YAML subset parser; only squad.yaml goes through serde-saphyr in yaml().
 fn doc(text: &str) -> Result<Node, ConfigError> {
     let mut lines = Vec::new();
     for (i, raw) in text.lines().enumerate() {
@@ -324,15 +430,134 @@ fn doc(text: &str) -> Result<Node, ConfigError> {
     Ok(root)
 }
 
+const NOT_IN_SUBSET: &str = "squad.yaml takes block maps, lists and one-line values";
+
+fn yaml(text: &str) -> Result<Node, ConfigError> {
+    use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle};
+    if let Some((i, _)) = text
+        .lines()
+        .enumerate()
+        .find(|(_, l)| l.trim_start_matches(' ').starts_with('\t'))
+    {
+        return fail(i + 1, "a tab in the indentation; indent with spaces");
+    }
+    let mut events = Vec::new();
+    let mut docs = 0;
+    let options = serde_saphyr::granit_parser::options! {
+        emit_unresolved_aliases: true,
+        emit_anchor_events: true,
+    };
+    for ev in Parser::new_from_str_with_options(text, options) {
+        let (ev, span) = ev.map_err(|e| ConfigError {
+            file: String::new(),
+            line: e.marker().line(),
+            msg: e.info(),
+        })?;
+        let mut no = span.start.line();
+        let refused = match &ev {
+            Event::DocumentStart(..) => {
+                docs += 1;
+                (docs > 1).then_some("a second document; one file holds one resource")
+            }
+            Event::Alias(_) | Event::UnresolvedAlias(_) => {
+                Some("an alias (*name); write the value out")
+            }
+            Event::Anchor(..) => Some("an anchor (&name); write the value out"),
+            Event::Scalar(_, _, _, Some(_))
+            | Event::SequenceStart(_, _, Some(_))
+            | Event::MappingStart(_, _, Some(_)) => {
+                no = span.tag_start.map_or(no, |m| m.line());
+                Some("a tag (!name); write a plain value")
+            }
+            Event::MappingStart(StructureStyle::Flow, ..) => {
+                Some("a {} map; write it as a block map")
+            }
+            Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..) => {
+                no = events.last().map_or(no, |(_, key_line)| *key_line);
+                Some("a multi-line string (| or >); write one line")
+            }
+            _ => None,
+        };
+        if let Some(why) = refused {
+            return fail(no, format!("{why}; {NOT_IN_SUBSET}"));
+        }
+        if matches!(
+            ev,
+            Event::Scalar(..)
+                | Event::SequenceStart(..)
+                | Event::SequenceEnd
+                | Event::MappingStart(..)
+                | Event::MappingEnd
+        ) {
+            events.push((ev, no));
+        }
+    }
+    let mut i = 0;
+    let root = match events.is_empty() {
+        true => Node::Map(Vec::new()),
+        false => tree(&events, &mut i)?,
+    };
+    secrets_in(&root, "", 1)?;
+    Ok(root)
+}
+
+type Events<'a> = [(serde_saphyr::granit_parser::Event<'a>, usize)];
+
+fn tree(events: &Events, i: &mut usize) -> Result<Node, ConfigError> {
+    use serde_saphyr::granit_parser::{Event, ScalarStyle};
+    let (ev, no) = &events[*i];
+    *i += 1;
+    match ev {
+        Event::Scalar(v, ScalarStyle::Plain, ..) if v == "~" || v == "null" => {
+            Ok(Node::Scalar(String::new()))
+        }
+        Event::Scalar(v, ScalarStyle::Plain, ..) => Ok(Node::Scalar(v.to_string())),
+        Event::Scalar(v, ..) => Ok(Node::Quoted(v.to_string())),
+        Event::SequenceStart(..) => {
+            let mut items = Vec::new();
+            while !matches!(events[*i].0, Event::SequenceEnd) {
+                let no = events[*i].1;
+                match tree(events, i)? {
+                    Node::Scalar(s) if s.is_empty() => return fail(no, "a list item is empty"),
+                    item => items.push((no, item)),
+                }
+            }
+            *i += 1;
+            Ok(Node::List(items))
+        }
+        Event::MappingStart(..) => {
+            let mut map: Fields = Vec::new();
+            while !matches!(events[*i].0, Event::MappingEnd) {
+                let no = events[*i].1;
+                let (Node::Scalar(k) | Node::Quoted(k)) = tree(events, i)? else {
+                    return fail(no, "a key must be one plain value");
+                };
+                if map.iter().any(|(_, have, _)| *have == k) {
+                    return fail(no, format!("{k} is set twice"));
+                }
+                let v = tree(events, i)?;
+                map.push((no, k, v));
+            }
+            *i += 1;
+            Ok(Node::Map(map))
+        }
+        _ => fail(*no, "unexpected YAML event"),
+    }
+}
+
 fn secrets_in(n: &Node, path: &str, no: usize) -> Result<(), ConfigError> {
     match n {
-        Node::Scalar(s) if !reference(s) && TOKEN_MARKS.iter().any(|m| s.contains(m)) => fail(
-            no,
-            format!(
-                "{path} holds a secret as a value; give a reference: env:NAME or keychain:NAME"
-            ),
-        ),
-        Node::Scalar(_) => Ok(()),
+        Node::Scalar(s) | Node::Quoted(s)
+            if !reference(s) && TOKEN_MARKS.iter().any(|m| s.contains(m)) =>
+        {
+            fail(
+                no,
+                format!(
+                    "{path} holds a secret as a value; give a reference: env:NAME or keychain:NAME"
+                ),
+            )
+        }
+        Node::Scalar(_) | Node::Quoted(_) => Ok(()),
         Node::List(items) => items
             .iter()
             .try_for_each(|(no, v)| secrets_in(v, path, *no)),
@@ -453,9 +678,9 @@ fn scalar(text: &str, no: usize) -> Result<String, ConfigError> {
     Ok(t.to_string())
 }
 
-fn resource(text: &str, want: &str) -> Result<(String, Fields), ConfigError> {
+fn resource(root: Node, want: &str) -> Result<(String, Fields), ConfigError> {
     let (mut api, mut kind, mut name, mut spec) = (None, None, String::new(), Vec::new());
-    for (no, k, v) in fields(doc(text)?, 1, "the document")? {
+    for (no, k, v) in fields(root, 1, "the document")? {
         match k.as_str() {
             "apiVersion" => api = Some((no, text_of(v, no, &k)?)),
             "kind" => kind = Some((no, text_of(v, no, &k)?)),
@@ -468,6 +693,10 @@ fn resource(text: &str, want: &str) -> Result<(String, Fields), ConfigError> {
                 }
             }
             "spec" => spec = fields(v, no, "spec")?,
+            "status" => return fail(
+                no,
+                "status is written by squad into its state dir; a committed file holds spec only",
+            ),
             _ => return fail(no, format!("unknown key {k}")),
         }
     }
@@ -478,21 +707,45 @@ fn resource(text: &str, want: &str) -> Result<(String, Fields), ConfigError> {
     }
     match kind {
         Some((_, k)) if k == want => Ok((name, spec)),
+        Some((no, k)) if RESERVED_KINDS.contains(&k.as_str()) => {
+            fail(no, format!("kind {k}: reserved, not supported yet"))
+        }
+        Some((no, k)) if !KINDS.contains(&k.as_str()) => fail(no, format!("unknown kind {k}")),
         Some((no, k)) => fail(no, format!("kind is {k}, not {want}")),
         None => fail(1, format!("kind: {want} is missing")),
     }
 }
 
 fn squad(text: &str) -> Result<(Config, Pipeline), ConfigError> {
-    let (name, spec) = resource(text, "Squad")?;
+    let (name, spec) = resource(yaml(text)?, "Squad")?;
     let mut cfg = Config {
         name,
         ..Config::default()
     };
     let (mut pl, mut own_worker) = (Pipeline::default(), false);
+    let mut quiet_line = 0;
     for (no, k, v) in spec {
         match k.as_str() {
             "pipeline" => own_worker = pipeline(&mut pl, v, no)?,
+            "watch" | "lease" | "retries" | "attachments" => {
+                for (no, f, v) in fields(v, no, &format!("spec.{k}"))? {
+                    let key = format!("{k}.{f}");
+                    let t = bare(v, no, &format!("spec.{key}"))?;
+                    let n = match t.parse::<u64>() {
+                        Ok(n) if n > 0 && t.bytes().all(|b| b.is_ascii_digit()) => n as f64,
+                        _ => {
+                            let why = format!("spec.{key} is {t}, not a whole number above 0");
+                            return fail(no, why);
+                        }
+                    };
+                    if !cfg.limits.set(&key, n) {
+                        return fail(no, format!("unknown key spec.{key}"));
+                    }
+                    if key.starts_with("watch.quiet") {
+                        quiet_line = no;
+                    }
+                }
+            }
             "workers" => {
                 if let Some((n, _)) = max_of(v, no, "spec.workers", 10)? {
                     cfg.workers_max = n;
@@ -534,7 +787,7 @@ fn squad(text: &str) -> Result<(Config, Pipeline), ConfigError> {
             }
             "secrets" => cfg.secrets = secrets(v, no)?,
             "rust" => {
-                cfg.rust = match text_of(v, no, "spec.rust")?.as_str() {
+                cfg.rust = match bare(v, no, "spec.rust")?.as_str() {
                     "true" => true,
                     "false" => false,
                     t => return fail(no, format!("spec.rust is {t}, not true or false")),
@@ -542,6 +795,14 @@ fn squad(text: &str) -> Result<(Config, Pipeline), ConfigError> {
             }
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
+    }
+    let l = &cfg.limits;
+    if l.quiet_stop_seconds <= l.quiet_ask_seconds {
+        let why = format!(
+            "spec.watch.quietStopSeconds is {}, not above spec.watch.quietAskSeconds {}",
+            l.quiet_stop_seconds, l.quiet_ask_seconds
+        );
+        return fail(quiet_line, why);
     }
     if !own_worker && !cfg.worker_command.is_empty() {
         pl.worker = cfg.worker_command.clone();
@@ -578,7 +839,7 @@ fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> 
 }
 
 fn machine(text: &str) -> Result<Machine, ConfigError> {
-    let (name, spec) = resource(text, "Machine")?;
+    let (name, spec) = resource(doc(text)?, "Machine")?;
     let mut m = Machine {
         file: "machine.yaml".into(),
         name,
@@ -728,7 +989,7 @@ fn max_of(v: Node, no: usize, what: &str, hi: u32) -> Result<Option<(u32, usize)
         if k != "max" {
             return fail(no, format!("unknown key {what}.{k}"));
         }
-        let t = text_of(v, no, &format!("{what}.max"))?;
+        let t = bare(v, no, &format!("{what}.max"))?;
         let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
         out = match t.parse() {
             Ok(n) if digits && (1..=hi).contains(&n) => Some((n, no)),
@@ -752,7 +1013,7 @@ fn filled(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
 fn argv(v: Node, no: usize, what: &str) -> Result<Vec<String>, ConfigError> {
     match v {
         Node::List(items) => plain(items),
-        Node::Scalar(s) => Ok(s.split_whitespace().map(String::from).collect()),
+        Node::Scalar(s) | Node::Quoted(s) => Ok(s.split_whitespace().map(String::from).collect()),
         Node::Map(_) => fail(no, format!("{what} must be a list")),
     }
 }
@@ -761,7 +1022,7 @@ fn plain(items: Vec<(usize, Node)>) -> Result<Vec<String>, ConfigError> {
     items
         .into_iter()
         .map(|(no, n)| match n {
-            Node::Scalar(s) => Ok(s),
+            Node::Scalar(s) | Node::Quoted(s) => Ok(s),
             _ => fail(no, "a list item must be a plain value"),
         })
         .collect()
@@ -783,9 +1044,19 @@ fn fields(v: Node, no: usize, what: &str) -> Result<Fields, ConfigError> {
     }
 }
 
+fn bare(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
+    match v {
+        Node::Quoted(s) => fail(
+            no,
+            format!("{what} is \"{s}\", a quoted string; write it bare"),
+        ),
+        v => text_of(v, no, what),
+    }
+}
+
 fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
     match v {
-        Node::Scalar(s) => Ok(s),
+        Node::Scalar(s) | Node::Quoted(s) => Ok(s),
         _ => fail(no, format!("{what} must be a single value")),
     }
 }
@@ -855,7 +1126,7 @@ pub fn render_machine(m: &Machine) -> String {
     o
 }
 
-fn quoted(v: &str) -> String {
+pub fn quoted(v: &str) -> String {
     let plain = !["", "-", "~"].contains(&v)
         && !v.starts_with(['@', '%'])
         && v.bytes()

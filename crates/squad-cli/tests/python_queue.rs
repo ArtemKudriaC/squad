@@ -72,7 +72,7 @@ fn tick_starts_a_card_the_python_squad_queued_without_a_queue_file() {
     record_as_bin_squad_writes_it(&root, "k", "slots", "2026-12-03T12:35:41Z");
     put(
         &root,
-        "squad.yaml",
+        "applied/squad.yaml",
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"true\"]\n",
     );
     assert!(!root.join(".claude/squad/p/queue.json").exists());
@@ -97,7 +97,7 @@ fn python_queued_cards_start_in_priority_order_and_an_after_hold_still_waits() {
     record_as_bin_squad_writes_it(&root, "gone", "slots", "2026-12-03T12:00:00Z");
     put(
         &root,
-        "squad.yaml",
+        "applied/squad.yaml",
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: 1\n  worker:\n    command: [\"true\"]\n",
     );
 
@@ -166,7 +166,7 @@ fn a_card_python_queues_after_the_first_rust_tick_is_picked_up_too() {
     card(&root, "never", "after: first\n");
     put(
         &root,
-        "squad.yaml",
+        "applied/squad.yaml",
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"true\"]\n",
     );
     let first = out(&squad(&root, &["tick", "p"]));

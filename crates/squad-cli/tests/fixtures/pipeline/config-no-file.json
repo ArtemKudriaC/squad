@@ -57,6 +57,56 @@
   "source": "default",
   "at": ""
  },
+ "watch.passSeconds": {
+  "value": 300,
+  "source": "default",
+  "at": ""
+ },
+ "watch.quietAskSeconds": {
+  "value": 900,
+  "source": "default",
+  "at": ""
+ },
+ "watch.quietStopSeconds": {
+  "value": 1800,
+  "source": "default",
+  "at": ""
+ },
+ "watch.sleepMinSeconds": {
+  "value": 60,
+  "source": "default",
+  "at": ""
+ },
+ "lease.seconds": {
+  "value": 300,
+  "source": "default",
+  "at": ""
+ },
+ "lease.heartbeatMaxSeconds": {
+  "value": 3600,
+  "source": "default",
+  "at": ""
+ },
+ "retries.restartMax": {
+  "value": 3,
+  "source": "default",
+  "at": ""
+ },
+ "retries.maxFailures": {
+  "value": 3,
+  "source": "default",
+  "at": ""
+ },
+ "retries.usageLimitHoldSeconds": {
+  "value": 600,
+  "source": "default",
+  "at": ""
+ },
+ "attachments.maxBytes": {
+  "value": 20971520,
+  "source": "default",
+  "at": ""
+ },
  "workers.max": {
   "value": 3,
   "source": "default",
@@ -69,7 +119,7 @@
  },
  "machine.load.max": {
   "value": 16.0,
-  "source": "env",
-  "at": "SQUAD_LOAD_MAX"
+  "source": "env:SQUAD_LOAD_MAX",
+  "at": ""
  }
 }
