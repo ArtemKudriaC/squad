@@ -2,6 +2,7 @@ pub mod card;
 pub mod config;
 pub mod engine;
 pub mod fence;
+pub mod journal;
 pub mod json;
 pub mod queue;
 pub mod status;

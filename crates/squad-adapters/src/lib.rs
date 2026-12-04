@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub mod board;
 pub mod doctor;
 pub mod services;
 pub mod setup;
@@ -122,6 +123,25 @@ impl Store for FileStore {
         self.root.join(path).is_dir()
     }
 
+    fn append(&self, path: &str, add: &mut dyn FnMut(&[u8]) -> Vec<u8>) -> io::Result<()> {
+        let f = self.root.join(path);
+        fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
+        let mut fh = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(f)?;
+        fh.lock()?;
+        let mut have = Vec::new();
+        fh.read_to_end(&mut have)?;
+        let more = add(&have);
+        if !more.is_empty() {
+            fh.write_all(&more)?;
+            fh.sync_all()?;
+        }
+        Ok(())
+    }
+
     fn list(&self, dir: &str) -> io::Result<Vec<String>> {
         let d = match fs::read_dir(self.root.join(dir)) {
             Err(e)
@@ -144,14 +164,31 @@ impl Store for FileStore {
 
 pub struct SystemClock;
 
-impl Clock for SystemClock {
-    fn now(&self) -> f64 {
+pub const FROZEN_MONO: f64 = 1000.0;
+
+fn squad_now() -> Option<f64> {
+    std::env::var("SQUAD_NOW")
+        .ok()
+        .and_then(|s| squad_core::epoch(&s))
+}
+
+pub fn wall_now() -> f64 {
+    squad_now().unwrap_or_else(|| {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |d| d.as_secs_f64())
+    })
+}
+
+impl Clock for SystemClock {
+    fn now(&self) -> f64 {
+        wall_now()
     }
 
     fn mono(&self) -> Option<f64> {
+        if squad_now().is_some() {
+            return Some(FROZEN_MONO);
+        }
         let mut ts = Timespec {
             tv_sec: 0,
             tv_nsec: 0,
@@ -277,12 +314,7 @@ impl Launch for CommandLaunch {
     }
 
     fn alive(&self, pid: i64) -> bool {
-        let Ok(pid) = i32::try_from(pid) else {
-            return false;
-        };
-        pid > 0
-            && (unsafe { kill(pid, 0) } == 0
-                || io::Error::last_os_error().raw_os_error() == Some(EPERM))
+        pid_alive(pid)
     }
 
     fn kill(&self, pid: i64) {
@@ -365,6 +397,15 @@ extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
 }
 
+pub fn pid_alive(pid: i64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    pid > 0
+        && (unsafe { kill(pid, 0) } == 0
+            || io::Error::last_os_error().raw_os_error() == Some(EPERM))
+}
+
 pub const FORGE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct AdapterForge {
@@ -433,6 +474,14 @@ impl Forge for AdapterForge {
         match fs::read_to_string(f).map(|t| parse(&t)) {
             Ok(Ok(v @ Value::Obj(_))) if slug(task_id, 120) => v,
             _ => Value::Obj(Vec::new()),
+        }
+    }
+
+    fn run_text(&self, task_id: &str, file: &str) -> String {
+        let f = self.root.join("runs").join(task_id).join(file);
+        match fs::read(f) {
+            Ok(b) if slug(task_id, 120) => String::from_utf8_lossy(&b).into_owned(),
+            _ => String::new(),
         }
     }
 

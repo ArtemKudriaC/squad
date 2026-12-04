@@ -1,9 +1,10 @@
-use squad_core::iso;
 use squad_core::json::{parse, Value};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+const NOW: &str = "2026-12-03T12:00:00Z";
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-status-{}-{name}", std::process::id()));
@@ -16,15 +17,11 @@ fn squad(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(args)
         .env("SQUAD_ROOT", root)
+        .env("SQUAD_NOW", NOW)
+        .env("LAUNCH_AGENTS_DIR", root.join("agents"))
+        .env("SQUAD_CLAUDE", root.join("stub/claude"))
         .output()
         .unwrap()
-}
-
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs_f64()
 }
 
 fn put(root: &Path, rel: &str, text: &str) {
@@ -33,124 +30,16 @@ fn put(root: &Path, rel: &str, text: &str) {
     fs::write(f, text).unwrap();
 }
 
-fn card(root: &Path, key: &str) {
+fn read(root: &Path, rel: &str) -> String {
+    fs::read_to_string(root.join(".claude/squad/p").join(rel)).unwrap_or_default()
+}
+
+fn card(root: &Path, key: &str, extra: &str) {
     put(
         root,
         &format!("cards/{key}.md"),
-        &format!("---\ntitle: the {key} card\nrepo: r\n---\nbody\n"),
+        &format!("---\ntitle: the {key} card\nrepo: r\n{extra}---\nbody\n"),
     );
-}
-
-fn entry(key: &str, priority: i64, queued_at: &str, kind: &str, text: &str) -> String {
-    format!(
-        r#"{{"project": "p", "key": "{key}", "priority": {priority}, "queued_at": "{queued_at}", "blocker": {{"kind": "{kind}", "text": "{text}"}}}}"#
-    )
-}
-
-struct Project {
-    root: PathBuf,
-    started: String,
-    progress: String,
-}
-
-fn project_with_every_section(name: &str) -> Project {
-    let root = tmp(name);
-    let t = now();
-    let started = iso(t - 1800.0);
-    let progress = iso(t - 60.0);
-    for k in ["a", "q-old", "q-hi", "q-new", "w", "n", "d"] {
-        card(&root, k);
-    }
-    put(
-        &root,
-        "workers/a.json",
-        &format!(
-            r#"{{"key": "a", "repo": "r", "status": "running", "started": "{started}", "task_id": "t1", "session": "s1"}}"#
-        ),
-    );
-    put(
-        &root,
-        "leases/a.json",
-        &format!(r#"{{"until": "{}", "at": "{progress}"}}"#, iso(t + 240.0)),
-    );
-    put(
-        &root,
-        "watch.json",
-        &format!(r#"{{"a": {{"at": {}}}}}"#, t - 60.0),
-    );
-    for f in ["REQUEST.md", "NOTES.md", "REVIEW.md"] {
-        let run = root.join("runs/t1");
-        fs::create_dir_all(&run).unwrap();
-        fs::write(run.join(f), "x").unwrap();
-    }
-    put(
-        &root,
-        "queue.json",
-        &format!(
-            "[{}, {}, {}, {}]",
-            entry("q-old", 0, &iso(t - 3.0 * 3600.0), "slots", "3 workers run"),
-            entry(
-                "a",
-                9,
-                &iso(t - 9000.0),
-                "slots",
-                "a stale entry of a running card"
-            ),
-            entry(
-                "q-new",
-                0,
-                &iso(t - 3600.0 - 30.0),
-                "after",
-                "after a, which has not merged (running)"
-            ),
-            entry(
-                "q-hi",
-                5,
-                &iso(t - 600.0 - 30.0),
-                "touches",
-                "touches: crates/x overlaps crates of a in r"
-            ),
-        ),
-    );
-    put(
-        &root,
-        "workers/q-old.json",
-        r#"{"key": "q-old", "repo": "r", "status": "queued", "hold": "slots", "reason": "a stale hold text"}"#,
-    );
-    put(
-        &root,
-        "workers/w.json",
-        r#"{"key": "w", "repo": "r", "status": "waits_owner", "reason": "verdict all-met", "mr_url": "https://forge/mr/7", "risk": "medium", "finished": "2026-12-03T10:00:00Z"}"#,
-    );
-    put(
-        &root,
-        "workers/n.json",
-        r#"{"key": "n", "repo": "r", "status": "needs_owner", "reason": "after w is needs_owner", "finished": "2026-12-03T11:00:00Z"}"#,
-    );
-    put(
-        &root,
-        "workers/d.json",
-        r#"{"key": "d", "repo": "r", "status": "done", "mr_url": "https://forge/mr/3"}"#,
-    );
-    Project {
-        root,
-        started,
-        progress,
-    }
-}
-
-fn files(d: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut out = Vec::new();
-    for e in fs::read_dir(d).unwrap() {
-        let p = e.unwrap().path();
-        if p.is_dir() {
-            out.extend(files(&p));
-        } else {
-            out.push((p.clone(), fs::read(&p).unwrap()));
-        }
-    }
-    out.sort();
-    out
 }
 
 fn text(o: &Output) -> String {
@@ -158,156 +47,260 @@ fn text(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-#[test]
-fn status_lists_running_then_the_queue_in_start_order_then_the_owners_cards() {
-    let pr = project_with_every_section("text");
-    let out = text(&squad(&pr.root, &["status", "p"]));
-    let want = format!(
-        "running: a, step Review 4/7, started {}, last progress {}\n\
-         queued 1: q-hi, waited 10m, touches: touches: crates/x overlaps crates of a in r\n\
-         queued 2: q-old, waited 3h00m, over 2 hours, slots: 3 workers run\n\
-         queued 3: q-new, waited 1h00m, after: after a, which has not merged (running)\n\
-         waits_owner: w, verdict all-met, https://forge/mr/7\n\
-         needs_owner: n, after w is needs_owner\n\
-         done: d, https://forge/mr/3\n",
-        pr.started, pr.progress
-    );
-    assert_eq!(out, want);
+fn json(o: &Output) -> Value {
+    parse(&text(o)).unwrap()
 }
 
 #[test]
-fn json_gives_the_same_rows_with_pythons_field_names() {
-    let pr = project_with_every_section("json");
-    let v = parse(&text(&squad(&pr.root, &["status", "p", "--json"]))).unwrap();
-    assert_eq!(v.get("project").and_then(Value::as_str), Some("p"));
-    assert_eq!(v.get("waiting_on_owner"), Some(&Value::int(1)));
-    let Some(Value::Arr(rows)) = v.get("workers") else {
-        panic!("no workers list")
-    };
-    let s = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(String::from);
-    let keys: Vec<_> = rows.iter().map(|r| s(r, "key").unwrap()).collect();
-    assert_eq!(keys, ["a", "q-hi", "q-old", "q-new", "w", "n", "d"]);
-    let python = [
-        "key",
-        "repo",
-        "status",
-        "session",
-        "task_id",
-        "mr_url",
-        "risk",
-        "reason",
-        "proof",
-        "title",
-        "started",
-        "last_progress",
-        "step",
-        "finished",
-        "queued_at",
-        "lease_until",
-        "queue_id",
-        "batch",
-        "thread",
-        "outcome",
-    ];
-    for r in rows {
-        for k in python {
-            assert!(r.get(k).is_some(), "{k} missing in {r:?}");
-        }
-    }
-    let a = &rows[0];
-    assert_eq!(s(a, "section").as_deref(), Some("running"));
-    assert_eq!(s(a, "title").as_deref(), Some("the a card"));
-    assert_eq!(s(a, "started"), Some(pr.started.clone()));
-    assert_eq!(s(a, "last_progress"), Some(pr.progress.clone()));
-    let step = a.get("step").unwrap();
-    assert_eq!(s(step, "name").as_deref(), Some("Review"));
-    assert_eq!(step.get("n"), Some(&Value::int(4)));
-    assert_eq!(step.get("of"), Some(&Value::int(7)));
-    assert!(s(a, "lease_until").is_some());
-
-    let old = &rows[2];
-    assert_eq!(s(old, "section").as_deref(), Some("queued"));
-    assert_eq!(s(old, "status").as_deref(), Some("queued"));
-    assert_eq!(old.get("position"), Some(&Value::int(2)));
-    let b = old.get("blocker").unwrap();
-    assert_eq!(s(b, "kind").as_deref(), Some("slots"));
-    assert_eq!(s(b, "text").as_deref(), Some("3 workers run"));
-    assert_eq!(s(old, "reason").as_deref(), Some("3 workers run"));
-    assert_eq!(s(old, "waited").as_deref(), Some("3h00m"));
-    let waited = old.get("waited_sec").and_then(Value::as_f64).unwrap();
-    assert!((10800.0..10900.0).contains(&waited), "{waited}");
-    assert_eq!(old.get("over_2h"), Some(&Value::Bool(true)));
-    assert_eq!(rows[1].get("over_2h"), Some(&Value::Bool(false)));
-    assert_eq!(rows[3].get("over_2h"), Some(&Value::Bool(false)));
-
-    let w = &rows[4];
-    assert_eq!(s(w, "section").as_deref(), Some("owner"));
-    assert_eq!(s(w, "mr_url").as_deref(), Some("https://forge/mr/7"));
-    assert_eq!(s(w, "reason").as_deref(), Some("verdict all-met"));
-    assert_eq!(s(w, "risk").as_deref(), Some("medium"));
-    assert_eq!(s(w, "queue_id").as_deref(), Some("r:mr-7"));
-    assert_eq!(s(w, "outcome").as_deref(), Some("complete"));
-    assert_eq!(s(w, "thread").as_deref(), Some("w"));
-    assert_eq!(s(&rows[6], "outcome").as_deref(), Some("complete"));
-    assert_eq!(s(&rows[5], "section").as_deref(), Some("owner"));
-    assert_eq!(rows[5].get("mr_url"), Some(&Value::Null));
-    assert_eq!(s(&rows[6], "section").as_deref(), Some("other"));
-}
-
-#[test]
-fn status_writes_nothing() {
-    let pr = project_with_every_section("readonly");
-    let before = files(&pr.root);
-    text(&squad(&pr.root, &["status", "p"]));
-    text(&squad(&pr.root, &["status", "p", "--json"]));
-    assert_eq!(files(&pr.root), before);
-}
-
-#[test]
-fn an_empty_project_prints_one_line() {
-    let root = tmp("empty");
-    assert_eq!(
-        text(&squad(&root, &["status", "p"])),
-        "p: no card runs, waits in the queue or waits for the owner\n"
-    );
-    let v = parse(&text(&squad(&root, &["status", "p", "--json"]))).unwrap();
-    assert_eq!(v.get("workers"), Some(&Value::Arr(Vec::new())));
-    let none = tmp("none");
-    fs::remove_dir_all(none.join(".claude/squad/p")).unwrap();
-    assert_eq!(
-        text(&squad(&none, &["status", "p"])),
-        "p: no card runs, waits in the queue or waits for the owner\n"
-    );
-}
-
-#[test]
-fn a_running_card_without_a_run_or_progress_says_none() {
-    let root = tmp("bare");
-    card(&root, "a");
+fn text_names_the_lead_then_each_worker_with_its_merge_request_or_reason() {
+    let root = tmp("text");
+    put(&root, "lead.id", "5e55e55e-0000-4000-8000-00000000000a\n");
     put(
         &root,
         "workers/a.json",
-        r#"{"key": "a", "repo": "r", "status": "running", "started": "2026-12-03T10:00:00Z"}"#,
+        r#"{"key": "a", "status": "running"}"#,
     );
+    put(
+        &root,
+        "workers/b.json",
+        r#"{"key": "b", "status": "waits_owner", "mr_url": "https://forge/-/merge_requests/7", "reason": "r"}"#,
+    );
+    put(
+        &root,
+        "workers/c.json",
+        r#"{"key": "c", "status": "failed", "reason": "it crashed"}"#,
+    );
+    let want = "lead: 5e55e55e-0000-4000-8000-00000000000a background, unknown\n\
+                a: running\n\
+                b: waits_owner https://forge/-/merge_requests/7\n\
+                c: failed it crashed\n";
+    assert_eq!(text(&squad(&root, &["status", "p"])), want);
+    put(&root, "lead.asleep", "");
+    let out = text(&squad(&root, &["status", "p"]));
+    assert!(out.starts_with("lead: 5e55e55e-0000-4000-8000-00000000000a background, asleep\n"));
+}
+
+fn sessions(root: &Path, listed: &str) {
+    let stub = root.join("stub");
+    fs::create_dir_all(&stub).unwrap();
+    fs::write(stub.join("agents.json"), listed).unwrap();
+    fs::write(
+        stub.join("claude"),
+        "#!/bin/sh\ncat \"$(dirname \"$0\")/agents.json\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(stub.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn the_lead_is_alive_when_the_session_list_names_a_live_pid_and_gone_when_it_does_not() {
+    let root = tmp("lead");
+    put(&root, "lead-session", "s-1\n");
+    let me = std::process::id();
+    sessions(
+        &root,
+        &format!(
+            r#"[{{"sessionId": "s-1", "kind": "interactive", "pid": {me}, "status": "idle", "startedAt": 1796299200000, "state": "blocked", "waitingFor": "permission"}}]"#
+        ),
+    );
+    let v = json(&squad(&root, &["status", "p", "--json"]));
+    let want = format!(
+        r#"{{"session": "s-1", "kind": "interactive", "pid": {me}, "status": "idle", "alive": true, "login": false, "since": "2026-12-03T12:00:00Z", "waiting": "permission", "asleep": false}}"#
+    );
+    assert_eq!(v.get("lead"), Some(&parse(&want).unwrap()));
+    sessions(&root, "[]");
+    let out = text(&squad(&root, &["status", "p"]));
+    assert_eq!(out, "lead: s-1 interactive, gone\nno workers\n");
+}
+
+#[test]
+fn an_empty_project_says_no_lead_and_no_workers() {
+    let root = tmp("empty");
     assert_eq!(
         text(&squad(&root, &["status", "p"])),
-        "running: a, step none, started 2026-12-03T10:00:00Z, last progress none\n"
+        "lead: none\nno workers\n"
     );
 }
 
 #[test]
-fn status_refuses_a_bad_project_or_flag() {
+fn status_refuses_a_project_that_is_no_slug() {
     let root = tmp("usage");
-    for args in [
-        &["status"][..],
-        &["status", "P!"],
-        &["status", "p", "--yaml"],
-        &["status", "p", "--json", "x"],
-    ] {
-        let o = squad(&root, args);
-        assert_eq!(o.status.code(), Some(2), "{args:?}");
-        assert!(String::from_utf8_lossy(&o.stderr).contains("usage"));
-    }
+    let o = squad(&root, &["status", "P!"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&o.stderr),
+        "usage: bin/squad status <project> ...\n"
+    );
+}
+
+#[test]
+fn idle_exits_one_while_a_worker_runs() {
+    let root = tmp("idle");
+    put(&root, "workers/a.json", r#"{"key": "a", "status": "done"}"#);
+    assert_eq!(
+        squad(&root, &["status", "p", "--idle"]).status.code(),
+        Some(0)
+    );
+    put(
+        &root,
+        "workers/b.json",
+        r#"{"key": "b", "status": "running"}"#,
+    );
+    let o = squad(&root, &["status", "p", "--idle"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(o.stdout.is_empty());
+}
+
+#[test]
+fn a_status_change_is_one_event_in_the_cards_thread_and_a_second_status_adds_none() {
+    let root = tmp("sync");
+    card(&root, "w", "");
+    put(
+        &root,
+        "workers/w.json",
+        r#"{"key": "w", "repo": "r", "status": "running"}"#,
+    );
+    text(&squad(&root, &["status", "p"]));
+    text(&squad(&root, &["status", "p"]));
+    let state = r#"{"n": 1, "ts": "2026-12-03T12:00:00Z", "thread": "w", "actor": "worker-w", "type": "state", "status": "running"}"#;
+    assert_eq!(read(&root, "cards/w.events.jsonl"), format!("{state}\n"));
+    assert_eq!(
+        read(&root, "reads.json"),
+        "{\n \"worker-w\": {\n  \"w\": 1\n }\n}"
+    );
+    assert_eq!(
+        read(&root, "journal-sync.json"),
+        "{\n \"w\": {\n  \"status\": \"running\",\n  \"step\": null,\n  \"mr\": null\n }\n}"
+    );
+}
+
+#[test]
+fn a_merge_request_is_an_mr_event_with_its_risk_and_the_tests_it_added() {
+    let root = tmp("mr");
+    card(&root, "w", "");
+    put(
+        &root,
+        "workers/w.json",
+        r#"{"key": "w", "repo": "r", "status": "running", "mr_url": "https://forge/-/merge_requests/9", "risk": "low", "proof": {"tests_added": [{"name": "t1"}, {"file": "x"}]}}"#,
+    );
+    text(&squad(&root, &["status", "p"]));
+    let lines: Vec<Value> = read(&root, "cards/w.events.jsonl")
+        .lines()
+        .map(|l| parse(l).unwrap())
+        .collect();
+    let kinds: Vec<&str> = lines
+        .iter()
+        .map(|e| e.get("type").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["state", "mr", "proof"]);
+    assert_eq!(
+        lines[1].get("text"),
+        Some(&Value::str("https://forge/-/merge_requests/9"))
+    );
+    assert_eq!(lines[1].get("risk"), Some(&Value::str("low")));
+    let tests = lines[2].get("data").and_then(|d| d.get("tests")).cloned();
+    assert_eq!(tests, Some(Value::Arr(vec![Value::str("t1")])));
+    assert_eq!(read(&root, "reads.json").matches("\"w\": 3").count(), 1);
+}
+
+#[test]
+fn a_finished_run_is_a_summary_event_from_its_state_file_and_verdict() {
+    let root = tmp("summary");
+    card(&root, "w", "");
+    put(
+        &root,
+        "workers/w.json",
+        r#"{"key": "w", "repo": "r", "status": "done", "task_id": "t-1"}"#,
+    );
+    let run = root.join("runs/t-1");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        run.join("STATE.md"),
+        "## behaviour\nexport has totals\n\n## assumptions\n- picked csv\n- kept order\nnot a pick\n## risk\nlow\n",
+    )
+    .unwrap();
+    fs::write(run.join("verdict.json"), r#"{"overall": "all-met"}"#).unwrap();
+    text(&squad(&root, &["status", "p"]));
+    let last = read(&root, "cards/w.events.jsonl")
+        .lines()
+        .last()
+        .unwrap()
+        .to_string();
+    let want = r#"{"n": 3, "ts": "2026-12-03T12:00:00Z", "thread": "w", "actor": "worker-w", "type": "summary", "text": "export has totals", "schema": "summary@1", "data": {"verdict": "all-met", "decided": ["picked csv", "kept order"], "mr": null}}"#;
+    assert_eq!(last, want);
+}
+
+#[test]
+fn a_merge_request_waiting_tells_the_owner_in_the_thread_the_card_came_from() {
+    let root = tmp("from");
+    card(&root, "w", "from: #p t-1\n");
+    put(&root, "threads/t-1.events.jsonl", "");
+    put(
+        &root,
+        "workers/w.json",
+        r#"{"key": "w", "repo": "r", "status": "waits_owner", "mr_url": "https://forge/-/merge_requests/4"}"#,
+    );
+    let v = json(&squad(&root, &["status", "p", "--json"]));
+    let said = read(&root, "threads/t-1.events.jsonl");
+    let want = r#"{"n": 1, "ts": "2026-12-03T12:00:00Z", "thread": "t-1", "actor": "lead-p", "type": "message", "text": "@you the w card: the merge request waits for you, https://forge/-/merge_requests/4", "mentions": ["owner"]}"#;
+    assert_eq!(said, format!("{want}\n"));
+    let Some(Value::Arr(threads)) = v.get("threads") else {
+        panic!("no threads")
+    };
+    let ids: Vec<&str> = threads
+        .iter()
+        .map(|t| t.get("id").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["w", "t-1"]);
+    assert_eq!(threads[0].get("from"), Some(&Value::str("t-1")));
+}
+
+#[test]
+fn a_continuing_cards_journal_folds_into_its_first_cards_thread_once() {
+    let root = tmp("fold");
+    card(&root, "a", "");
+    card(&root, "b", "continues: a\n");
+    put(
+        &root,
+        "cards/a.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T10:00:00Z\", \"thread\": \"a\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"hi\"}\n",
+    );
+    put(
+        &root,
+        "cards/b.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"b\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"more\"}\n\
+         {\"n\": 2, \"ts\": \"2026-12-03T11:01:00Z\", \"thread\": \"b\", \"actor\": \"lead-p\", \"type\": \"react\", \"target\": 1}\n",
+    );
+    let v = json(&squad(&root, &["status", "p", "--json"]));
+    assert!(!root.join(".claude/squad/p/cards/b.events.jsonl").exists());
+    let a = read(&root, "cards/a.events.jsonl");
+    let folded: Vec<&str> = a.lines().skip(1).collect();
+    assert_eq!(
+        folded,
+        [
+            r#"{"n": 2, "ts": "2026-12-03T11:00:00Z", "thread": "a", "actor": "owner", "type": "message", "text": "more", "folded_from": ["b", 1]}"#,
+            r#"{"n": 3, "ts": "2026-12-03T11:01:00Z", "thread": "a", "actor": "lead-p", "type": "react", "target": 2, "folded_from": ["b", 2]}"#,
+        ]
+    );
+    let Some(Value::Arr(threads)) = v.get("threads") else {
+        panic!("no threads")
+    };
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].get("events"), Some(&Value::int(3)));
+    assert_eq!(threads[0].get("unread"), Some(&Value::int(3)));
+}
+
+#[test]
+fn a_continuing_cards_journal_with_a_torn_line_is_kept_not_folded() {
+    let root = tmp("torn");
+    card(&root, "a", "");
+    card(&root, "b", "continues: a\n");
+    let torn =
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:00:00Z\", \"type\": \"message\"}\n{\"n\": 2, \"ts\n";
+    put(&root, "cards/b.events.jsonl", torn);
+    text(&squad(&root, &["status", "p"]));
+    assert_eq!(read(&root, "cards/b.events.jsonl"), torn);
+    assert_eq!(read(&root, "cards/a.events.jsonl"), "");
 }
 
 #[test]
@@ -333,126 +326,134 @@ fn waiting_on_owner_counts_only_the_latest_worker_of_each_retry_line() {
         "workers/z.json",
         r#"{"key": "z", "status": "waits_owner", "waits_main": "main is red"}"#,
     );
-    let v = parse(&text(&squad(&root, &["status", "p", "--json"]))).unwrap();
+    let v = json(&squad(&root, &["status", "p", "--json"]));
     assert_eq!(v.get("waiting_on_owner"), Some(&Value::int(1)));
 }
 
 #[test]
-fn a_queued_row_keeps_its_records_status_and_a_key_once() {
-    let root = tmp("requeued");
-    card(&root, "f");
+fn the_last_batch_and_up_to_five_finished_ones_with_their_summary() {
+    let root = tmp("batches");
     put(
         &root,
-        "workers/f.json",
-        r#"{"key": "f", "repo": "r", "status": "failed", "reason": "the worker process ended without writing its result"}"#,
+        "workers/k.json",
+        r#"{"key": "k", "status": "queued"}"#,
     );
     put(
         &root,
-        "queue.json",
-        &format!(
-            "[{}, {}]",
-            entry("f", 0, "2026-12-03T10:00:00Z", "slots", "3 workers run"),
-            entry("f", 0, "2026-12-03T11:00:00Z", "new", "")
-        ),
+        "batches/1.json",
+        r#"{"id": 1, "keys": ["j"], "finished": "2026-12-01T10:00:00Z", "report": null}"#,
     );
-    let v = parse(&text(&squad(&root, &["status", "p", "--json"]))).unwrap();
-    let Some(Value::Arr(rows)) = v.get("workers") else {
-        panic!("no workers list")
+    put(
+        &root,
+        "batches/2.json",
+        r#"{"id": 2, "keys": ["i"], "finished": "2026-12-02T10:00:00Z", "report": {"summary": "two shipped"}}"#,
+    );
+    put(
+        &root,
+        "batches/10.json",
+        r#"{"id": 10, "keys": ["k"], "finished": null, "report": null}"#,
+    );
+    let v = json(&squad(&root, &["status", "p", "--json"]));
+    assert_eq!(
+        v.get("batch").and_then(|b| b.get("id")),
+        Some(&Value::int(10))
+    );
+    let Some(Value::Arr(ws)) = v.get("workers") else {
+        panic!("no workers")
     };
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get("status"), Some(&Value::str("failed")));
-    assert_eq!(rows[0].get("section"), Some(&Value::str("queued")));
-    assert_eq!(v.get("waiting_on_owner"), Some(&Value::int(1)));
-    let out = text(&squad(&root, &["status", "p"]));
-    assert!(out.starts_with("queued 1: f, waited "), "{out}");
-    assert_eq!(out.lines().count(), 1, "{out}");
+    assert_eq!(ws[0].get("batch"), Some(&Value::int(10)));
+    let summaries: Vec<&str> = match v.get("batches") {
+        Some(Value::Arr(bs)) => bs
+            .iter()
+            .map(|b| b.get("summary").unwrap().as_str().unwrap())
+            .collect(),
+        _ => panic!("no batches"),
+    };
+    assert_eq!(summaries, ["two shipped", "finished without a report"]);
 }
 
 #[test]
-fn a_lease_without_a_start_time_is_not_shown() {
-    let root = tmp("nostart");
-    card(&root, "a");
+fn the_owners_message_while_the_lead_starts_shows_the_lead_typing() {
+    let root = tmp("typing");
+    put(&root, "lead.starting", "");
+    put(
+        &root,
+        "threads/t-1.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:59:00Z\", \"thread\": \"t-1\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"hi\"}\n",
+    );
+    put(
+        &root,
+        "threads/t-2.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:50:00Z\", \"thread\": \"t-2\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"old\"}\n",
+    );
+    let v = json(&squad(&root, &["status", "p", "--json"]));
+    let typing = r#"[{"thread": "t-1", "actor": "lead-p", "doing": "starting"}]"#;
+    assert_eq!(v.get("typing"), Some(&parse(typing).unwrap()));
+}
+
+#[test]
+fn every_project_lists_its_lead_workers_and_the_owners_inbox() {
+    let root = tmp("all");
+    put(&root, "SQUAD.md", "# squad: p\n\nrepos: r\n");
     put(
         &root,
         "workers/a.json",
-        r#"{"key": "a", "repo": "r", "status": "running"}"#,
+        r#"{"key": "a", "status": "running"}"#,
+    );
+    put(&root, "model.json", r#"{"workers": 2, "model": "m1"}"#);
+    put(
+        &root,
+        "threads/t-1.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"t-1\", \"actor\": \"lead-p\", \"type\": \"message\", \"text\": \"@you look\", \"mentions\": [\"owner\"]}\n",
     );
     put(
         &root,
-        "leases/a.json",
-        r#"{"until": "2026-12-03T10:05:00Z", "at": "2026-12-03T10:00:00Z"}"#,
+        "threads/t-2.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2026-12-03T11:30:00Z\", \"thread\": \"t-2\", \"actor\": \"lead-p\", \"type\": \"message\", \"text\": \"@you https://f/-/merge_requests/3 merged\", \"mentions\": [\"owner\"]}\n",
     );
-    let v = parse(&text(&squad(&root, &["status", "p", "--json"]))).unwrap();
-    let Some(Value::Arr(rows)) = v.get("workers") else {
-        panic!("no workers list")
+    put(
+        &root,
+        "workers/m.json",
+        r#"{"key": "m", "status": "done", "mr_url": "https://f/-/merge_requests/3"}"#,
+    );
+    fs::create_dir_all(root.join(".claude/squad/free")).unwrap();
+    fs::write(root.join(".claude/squad/free/SQUAD.md"), "name: Ideas\n").unwrap();
+    fs::write(
+        root.join(".claude/squad/config.json"),
+        r#"{"max_workers": "4"}"#,
+    )
+    .unwrap();
+    let v = json(&squad(&root, &["status", "--json"]));
+    assert_eq!(
+        v.get("machine"),
+        Some(&parse(r#"{"used": 1, "max": 4, "free": 3}"#).unwrap())
+    );
+    let Some(Value::Arr(leads)) = v.get("leads") else {
+        panic!("no leads")
     };
-    assert_eq!(rows[0].get("lease_until"), Some(&Value::Null));
-}
-
-#[test]
-fn a_folder_in_the_run_is_no_step() {
-    let root = tmp("folder");
-    card(&root, "a");
-    put(
-        &root,
-        "workers/a.json",
-        r#"{"key": "a", "repo": "r", "status": "running", "task_id": "t2", "started": "2026-12-03T10:00:00Z"}"#,
-    );
-    fs::create_dir_all(root.join("runs/t2/SHIPPED.json")).unwrap();
-    fs::write(root.join("runs/t2/REQUEST.md"), "x").unwrap();
-    assert!(text(&squad(&root, &["status", "p"])).contains("step Claimed 1/7"));
-}
-
-#[test]
-fn the_queue_skips_what_the_tick_drops() {
-    let root = tmp("drops");
-    card(&root, "a");
-    card(&root, "blocked");
-    put(
-        &root,
-        "cards/blocked.events.jsonl",
-        "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"type\": \"outcome\", \"outcome\": \"block\"}\n",
-    );
-    put(
-        &root,
-        "queue.json",
-        &format!(
-            "[{}, {}, {}]",
-            entry("ghost", 5, "2026-12-03T10:00:00Z", "slots", "x"),
-            entry("blocked", 4, "2026-12-03T10:00:00Z", "slots", "x"),
-            entry("a", 0, "2026-12-03T10:00:00Z", "slots", "x")
-        ),
-    );
-    let out = text(&squad(&root, &["status", "p"]));
-    assert!(out.starts_with("queued 1: a, "), "{out}");
-    assert_eq!(out.lines().count(), 1, "{out}");
-}
-
-#[test]
-fn a_continuing_card_names_its_first_cards_thread_and_its_outcome() {
-    let root = tmp("thread");
-    card(&root, "first");
-    put(
-        &root,
-        "cards/next.md",
-        "---\ntitle: next\nrepo: r\ncontinues: first\n---\nbody\n",
-    );
-    put(
-        &root,
-        "workers/next.json",
-        r#"{"key": "next", "repo": "r", "status": "failed", "started": "2026-12-03T10:00:00Z", "task_id": "t"}"#,
-    );
-    put(
-        &root,
-        "cards/next.events.jsonl",
-        "{\"n\": 1, \"ts\": \"2026-12-03T09:00:00Z\", \"type\": \"outcome\", \"outcome\": \"block\"}\n\
-         {\"n\": 2, \"ts\": \"2026-12-03T11:00:00Z\", \"type\": \"outcome\", \"outcome\": \"release\"}\n",
-    );
-    let v = parse(&text(&squad(&root, &["status", "p", "--json"]))).unwrap();
-    let Some(Value::Arr(rows)) = v.get("workers") else {
-        panic!("no workers list")
+    let names: Vec<&str> = leads
+        .iter()
+        .map(|l| l.get("project").unwrap().as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["free", "p"]);
+    assert_eq!(leads[0].get("channel"), Some(&Value::str("free")));
+    assert_eq!(leads[0].get("name"), Some(&Value::str("Ideas")));
+    assert_eq!(leads[1].get("unread"), Some(&Value::int(2)));
+    assert_eq!(leads[1].get("model"), Some(&Value::str("m1")));
+    let inbox = r#"[{"project": "p", "thread": "t-1", "card": false, "why": "mention", "unread": 1, "last": {"n": 1, "ts": "2026-12-03T11:00:00Z", "actor": "lead-p", "type": "message", "text": "@you look"}}]"#;
+    assert_eq!(v.get("inbox"), Some(&parse(inbox).unwrap()));
+    assert_eq!(leads[1].get("persistent"), Some(&Value::Bool(false)));
+    fs::create_dir_all(root.join("agents")).unwrap();
+    fs::write(root.join("agents/local.ai-core.squad-revive.plist"), "").unwrap();
+    let v = json(&squad(&root, &["status", "--json"]));
+    let leads = match v.get("leads") {
+        Some(Value::Arr(l)) => l.clone(),
+        _ => panic!("no leads"),
     };
-    assert_eq!(rows[0].get("thread"), Some(&Value::str("first")));
-    assert_eq!(rows[0].get("outcome"), Some(&Value::str("release")));
-    assert_eq!(rows[0].get("queue_id"), Some(&Value::Null));
+    assert_eq!(leads[1].get("persistent"), Some(&Value::Bool(true)));
+    let lines = text(&squad(&root, &["status"]));
+    assert_eq!(
+        lines,
+        "workers: 1 of 4 on this machine, 3 free\nfree: 0 of 3 workers, lead none\np: 1 of 2 workers, lead none\n"
+    );
 }
