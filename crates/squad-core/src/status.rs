@@ -253,8 +253,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .filter_map(|f| f.strip_suffix(".md"))
             .filter(|key| !recorded.contains(&format!("{key}.json")))
             .map(|key| {
-                let held_for_owner =
-                    |k: &str| DEAD_ENDS.contains(&text(&self.record(p, k), "status"));
+                let held_for_owner = |k: &str| {
+                    self.after_record(p, k)
+                        .is_ok_and(|w| DEAD_ENDS.contains(&text(&w, "status")))
+                };
                 let open = self
                     .card(p, key)
                     .filter(|c| !after(c).any(held_for_owner))
