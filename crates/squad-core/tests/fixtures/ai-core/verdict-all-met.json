@@ -1,0 +1,36 @@
+{
+ "task_id": "2026-12-04-squad-7",
+ "repo": "squad",
+ "overall": "all-met",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "5 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 101)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "MET",
+   "why": "the latest captured answer (20261204T102859171142Z-adversarial-review-a74d3b9073a2b7918.md) says `open: none`"
+  },
+  {
+   "name": "runtime",
+   "status": "MET",
+   "why": "the repo boots nothing: no-runtime: an engine library and a CLI with no server to boot; the contract fixtures drive the binary in `test`."
+  }
+ ],
+ "not_verified": [],
+ "classes": [],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "c07f87395aa1e187bb3296eb63955a250886ce07",
+  "diff": "184a7d65a5a7"
+ },
+ "done_condition": "Today the quiet watch judges a worker only by its transcript and log size, so a worker busy in a long silent step (the evidence run, a full test suite) is asked at 15 minutes and stopped at 30. After this card a worker with a live child is left alone, and only a worker with no child and no output for 30 minutes is stopped. These pass: `cargo test --workspace` in a new test file, with a fake process tree and a fake clock: (1) a running worker whose command has a live child at any depth and no transcript or log growth for 45 minutes is neither asked nor stopped, and its quiet timer resets; (2) with no live child and no write for 15 minutes it is asked, and at 30 minutes it is stopped, as today; (3) a child that exits starts the 30-minute window from that moment; (4) existing quiet and heartbeat tests unchanged and green. CI green.. Evidence: cmd cargo test --workspace; cmd cargo clippy --workspace -- -D warnings. Not verified: none.",
+ "judge": "bin/verdict-json"
+}

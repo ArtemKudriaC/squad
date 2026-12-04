@@ -1,0 +1,50 @@
+{
+  "task_id": "2026-12-04-ai-core-6",
+  "repo": "ai-core",
+  "branch": "feat/call-the-rust-squad-binary-for-run-status-tick",
+  "commit": "7c5a081993c316380a91b680e4d33bd1746c030d",
+  "base": "16d275f0c5baab1d95271beccae9d15521e8285b",
+  "diff": "fe5d89052e67",
+  "target": "main",
+  "worktree": "../.wt/ai-core/2026-12-04-ai-core-6",
+  "mr_url": "https://github.com/ArtemKudriaC/ai-core/pull/165",
+  "merge_state": "open",
+  "draft": true,
+  "risk": {
+    "level": "high",
+    "reason": ".claude/hooks/squad-lease.sh is in ai-core's check chain (judge_paths .claude/hooks/*): a change to it waits for the owner"
+  },
+  "review_rounds": 1,
+  "review_max": 3,
+  "ui": null,
+  "proof": {
+    "tests_added": [],
+    "steps": [
+      {
+        "label": "test-all",
+        "tests": null
+      },
+      {
+        "label": "card-1",
+        "tests": null
+      },
+      {
+        "label": "card-2",
+        "tests": null
+      }
+    ],
+    "check": {
+      "command": "SQUAD_BIN=\"$(cd ../../squad/e0e0814-build && pwd)/target/release/squad\" bin/test-squad-contract",
+      "red_before": true,
+      "green_after": true
+    },
+    "finding_checks": [],
+    "ui_test": null
+  },
+  "session_id": "8b4c3544-b09a-4686-88c4-bb05db465d41",
+  "ts": "2026-12-04T11:07:42Z",
+  "merge": "waits for the owner: draft: a squad merge request, the owner reviews it",
+  "owner_checklist": [
+    "runtime [owner-taste:no-runtime]: no `[runtime]` step in the `## Verify` recipe, so nothing booted the app: tag the drive, smoke or e2e step `[runtime]`, add one (create-verification-skill), or say `no-runtime: <why>`"
+  ]
+}

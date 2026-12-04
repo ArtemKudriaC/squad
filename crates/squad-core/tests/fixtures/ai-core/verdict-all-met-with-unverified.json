@@ -1,0 +1,60 @@
+{
+ "task_id": "2026-12-04-squad-2",
+ "repo": "squad",
+ "overall": "all-met-with-unverified",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "5 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 101)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "MET",
+   "why": "the latest captured answer (20261204T084010735830Z-adversarial-review-a80da0ee2d420f967.md) says `open: none`"
+  },
+  {
+   "name": "runtime",
+   "status": "MET",
+   "why": "the repo boots nothing: no-runtime: an engine library and a CLI with no server to boot; the contract fixtures drive the binary in `test`."
+  },
+  {
+   "name": "gate:deps",
+   "status": "not-verified",
+   "why": "FLAG: dependency manifest M",
+   "class": "owner-taste:gate-deps"
+  },
+  {
+   "name": "gate:tests",
+   "status": "not-verified",
+   "why": "FLAG: net 12 assertion line(s) removed",
+   "class": "owner-taste:gate-tests"
+  }
+ ],
+ "not_verified": [
+  "gate:deps [owner-taste:gate-deps]: FLAG: dependency manifest M",
+  "gate:tests [owner-taste:gate-tests]: FLAG: net 12 assertion line(s) removed"
+ ],
+ "classes": [
+  {
+   "name": "gate:deps",
+   "class": "owner-taste:gate-deps"
+  },
+  {
+   "name": "gate:tests",
+   "class": "owner-taste:gate-tests"
+  }
+ ],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "bc4b0fd36dc78c6328b768eac81d21e6ba6a20ee",
+  "diff": "352e616aeb10"
+ },
+ "done_condition": "Today nothing compares the Rust squad with the Python squad it replaces, and the first comparison found every case different. After this card the squad tests replay ai-core's recorded cases and fail on any byte that differs. These pass: `cargo test --workspace`: (1) tests/contract/ holds the 39 packed files copied unchanged from ai-core tests/squad-contract/<case>.json (main f5c5e2c or later); a new tests/contract/run.rs unpacks each case to a temp dir, runs the squad binary with the case's argv, env and stdin, and diffs after/, stdout, stderr and exit byte for byte. (2) The binary honours SQUAD_NOW as its clock. (3) It writes cards/<key>.events.jsonl, journal-sync.json, reads.json, batches/ and inbox/ as the fixtures show. (4) Every case whose subcommand the binary has passes; a case for a subcommand it lacks (end, tell, inbox, fence, run) is listed by name as pending for squad-rs-cli-parity, and the count of pending cases is printed. CI green.. Evidence: cmd cargo test --workspace; cmd cargo clippy --workspace -- -D warnings. Not verified: none.",
+ "judge": "bin/verdict-json"
+}

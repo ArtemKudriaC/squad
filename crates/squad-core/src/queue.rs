@@ -66,7 +66,6 @@ pub const RESTART_MAX: i64 = 3;
 pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
 const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
-const PASSING: [&str; 2] = ["all-met", "all-met-with-unverified"];
 const DIED: &str = "the worker process ended without writing its result";
 const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
 pub(crate) const LEFT_THE_QUEUE: [&str; 6] = [
@@ -587,7 +586,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         match verdict.get("overall").filter(|v| v.truthy()) {
             None => true,
             Some(o) => {
-                PASSING.contains(&o.as_str().unwrap_or(""))
+                crate::schema::overall_lets_it_ship(o.as_str().unwrap_or(""))
                     && !host
                         .forge
                         .run_file(task, "SHIPPED.json")

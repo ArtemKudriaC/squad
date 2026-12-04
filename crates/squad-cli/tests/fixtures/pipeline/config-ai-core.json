@@ -1,0 +1,83 @@
+{
+ "name": {
+  "value": "ai-core",
+  "source": "project",
+  "at": "@ROOT@/.claude/squad/ai-core/squad.yaml:4"
+ },
+ "lead": {
+  "value": "",
+  "source": "default",
+  "at": ""
+ },
+ "merge.low": {
+  "value": "auto",
+  "source": "default",
+  "at": ""
+ },
+ "merge.medium": {
+  "value": "owner",
+  "source": "default",
+  "at": ""
+ },
+ "merge.high": {
+  "value": "owner",
+  "source": "default",
+  "at": ""
+ },
+ "test.command": {
+  "value": [],
+  "source": "default",
+  "at": ""
+ },
+ "cardsDir": {
+  "value": "cards",
+  "source": "default",
+  "at": ""
+ },
+ "repos": {
+  "value": [],
+  "source": "default",
+  "at": ""
+ },
+ "worker.command": {
+  "value": [
+   "bin/drain",
+   "--root",
+   "{root}",
+   "--card",
+   "{card}",
+   "--name",
+   "{key}"
+  ],
+  "source": "project",
+  "at": "@ROOT@/.claude/squad/ai-core/squad.yaml:7"
+ },
+ "worker.resume": {
+  "value": [
+   "--resume",
+   "{session}"
+  ],
+  "source": "default",
+  "at": ""
+ },
+ "rust": {
+  "value": true,
+  "source": "project",
+  "at": "@ROOT@/.claude/squad/ai-core/squad.yaml:8"
+ },
+ "workers.max": {
+  "value": 3,
+  "source": "default",
+  "at": ""
+ },
+ "machine.workers.max": {
+  "value": 6,
+  "source": "default",
+  "at": ""
+ },
+ "machine.load.max": {
+  "value": 16.0,
+  "source": "env",
+  "at": "SQUAD_LOAD_MAX"
+ }
+}

@@ -14,7 +14,6 @@ pub const STALL_SEC: f64 = 15.0 * 60.0;
 const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
 const OPEN_DONE: [&str; 3] = ["done", "cancelled", "stopped"];
-const REWORK_PASS: [&str; 2] = ["all-met", "all-met-with-unverified"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -1228,7 +1227,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 } else {
                     format!(": {why}")
                 };
-                let wait = if REWORK_PASS.contains(&verdict.as_str()) {
+                let wait = if crate::schema::overall_lets_it_ship(&verdict) {
                     ""
                 } else {
                     "; the merge request still lacks it, so it waits without Approve"
