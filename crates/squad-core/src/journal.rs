@@ -292,9 +292,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         said: Value,
         data: Vec<(&str, Value)>,
     ) -> io::Result<i64> {
+        Ok(int_of(self.event(p, t, kind, who, said, data)?.get("n")))
+    }
+
+    pub fn event(
+        &self,
+        p: &str,
+        t: &str,
+        kind: &str,
+        who: &str,
+        said: Value,
+        data: Vec<(&str, Value)>,
+    ) -> io::Result<Value> {
         let t = self.thread(p, t);
         let ts = iso(self.clock.now());
-        let mut n = 0;
+        let (mut n, mut made) = (0, Value::Null);
         self.store.append(&self.journal(p, &t), &mut |have| {
             n = count_lines(have) as i64 + 1;
             let mut ev = Value::Obj(vec![
@@ -318,7 +330,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     ev.set(k, v.clone());
                 }
             }
-            format!("{}\n", dumps(&ev, None)).into_bytes()
+            let line = format!("{}\n", dumps(&ev, None)).into_bytes();
+            made = ev;
+            line
         })?;
         if who != "squad" {
             self.locked(&format!("{p}/reads.json"), |r| {
@@ -329,7 +343,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 Ok(())
             })?;
         }
-        Ok(n)
+        Ok(made)
     }
 
     pub fn card_from(&self, p: &str, key: &str) -> Option<String> {

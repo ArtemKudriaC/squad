@@ -33,7 +33,10 @@ fn main() -> ExitCode {
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
         Some("record") => record(&a),
-        Some(cmd @ ("run" | "end" | "tell" | "inbox" | "watch")) => board_cmd(cmd, a.clone()),
+        Some(
+            cmd @ ("run" | "end" | "tell" | "inbox" | "watch" | "post" | "read" | "react"
+            | "resolve" | "settle"),
+        ) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
         Some("status") => status(&a),
         Some("config") if a.len() == 1 || a[1].starts_with("--") => routed(&a),
@@ -828,6 +831,15 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                     return ExitCode::from(if on { 0 } else { 3 });
                 }
                 Err(e) => return fail(e),
+            }
+        }
+        "post" | "read" | "react" | "resolve" | "settle" => {
+            return match engine.board_call(cmd, a, &ops) {
+                Ok(r) => {
+                    println!("{}", dumps(&r, None));
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(e),
             }
         }
         "inbox" => match engine.inbox(&p) {

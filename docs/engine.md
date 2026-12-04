@@ -287,7 +287,8 @@ of the project's `spec.worker.command`; with none, `decide` refuses and names wh
 
 The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
 `squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,
-`run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`) and the Rust-only ones (`tick`, `setup`,
+`run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`, and the board thread calls `post`, `read`,
+`react`, `resolve`, `settle`) and the Rust-only ones (`tick`, `setup`,
 `plan`, `apply`, `doctor`) still wire their adapters in `main.rs`; `crates/squad-cli/tests/thin.rs` lists those
 functions and fails on any other that names a Store or an adapter. Each moves behind its `Api` method in its own
 card; then `main.rs` builds the Engine once and does nothing else.
@@ -295,6 +296,15 @@ card; then `main.rs` builds the Engine once and does nothing else.
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
 `tell`, `propose`, `commands --json` and the board calls (ai-core `docs/squad-cockpit-compat.md` section 2). Those are
 the first methods the daemon socket serves.
+
+The board thread calls write the journals and files of ai-core `docs/squad-cockpit-compat.md` section 5. Each case in
+`tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <ai-core checkout>`, on ai-core's
+`bin/squad-contract-record` clock shim) and replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
+an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.rs` covers them by shape. `post`
+refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,
+the owner's reply that would rework a waiting decision, and the owner's message to a free channel's thread session.
+`react` refuses the owner's reaction to a free channel's lead for the same reason.
+The owner's message to a project with no lead waits in the coordinator's `inbox/`; the binary starts no coordinator.
 
 ## Namespaces
 

@@ -249,7 +249,18 @@ fn subcommand(case: &Value) -> String {
 
 #[test]
 fn the_binary_replays_every_recorded_case_byte_for_byte() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/contract");
+    replay("contract");
+}
+
+#[test]
+fn the_binary_replays_every_recorded_board_case_byte_for_byte() {
+    replay("board");
+}
+
+fn replay(suite: &str) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests")
+        .join(suite);
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -263,7 +274,7 @@ fn the_binary_replays_every_recorded_case_byte_for_byte() {
     let tmp = fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!(
-            "squad-contract-{}-{}",
+            "squad-{suite}-{}-{}",
             std::process::id(),
             stamp.as_nanos()
         ));
@@ -291,7 +302,7 @@ fn the_binary_replays_every_recorded_case_byte_for_byte() {
         println!("pending {name}");
     }
     println!(
-        "squad contract: {same} replayed the same, {} differ, {} pending",
+        "squad {suite}: {same} replayed the same, {} differ, {} pending",
         bad.len(),
         pending.len()
     );

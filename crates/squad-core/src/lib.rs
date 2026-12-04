@@ -1,5 +1,6 @@
 pub mod api;
 pub mod applied;
+pub mod board;
 pub mod card;
 pub mod cmds;
 pub mod config;
