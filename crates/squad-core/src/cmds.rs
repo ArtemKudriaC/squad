@@ -13,7 +13,7 @@ pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel
 pub const STALL_SEC: f64 = 15.0 * 60.0;
 const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
-const OPEN_DONE: [&str; 3] = ["done", "cancelled", "stopped"];
+const FIX_CLOSED: [&str; 5] = ["done", "cancelled", "stopped", "failed", "needs_owner"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -147,7 +147,7 @@ pub fn green_row(rows: &[Value], sha: Option<&str>) -> bool {
 }
 
 pub fn fix_closed(status: &str) -> bool {
-    OPEN_DONE.contains(&status)
+    FIX_CLOSED.contains(&status)
 }
 
 impl<S: Store, C: Clock> Engine<S, C> {
