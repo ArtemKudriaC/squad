@@ -1,6 +1,6 @@
 use crate::fence::{self, FenceError, Want, FINAL};
 use crate::forge;
-use crate::journal::{first_line, iso_epoch, jsonl, obj, or_empty};
+use crate::journal::{first_line, get_or_null, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
 use crate::queue::{names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP};
 use crate::status::{lead_repos, project_cap, queue_id};
@@ -1081,7 +1081,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ]))
     }
 
-    fn unread(&self, p: &str) -> io::Result<Vec<String>> {
+    pub fn unread(&self, p: &str) -> io::Result<Vec<String>> {
         let seen = self.text_of(&format!("{p}/inbox/.read"));
         let seen: Vec<&str> = seen.split_whitespace().collect();
         Ok(self
@@ -1203,6 +1203,304 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ]);
         self.store.write(&f, dumps(&row, None).as_bytes())?;
         Ok(answer)
+    }
+
+    pub fn idle(&self, p: &str) -> io::Result<bool> {
+        let (sid, kind) = self.lead_ref(p);
+        if sid.is_empty() || kind != "background" || !self.unread(p)?.is_empty() {
+            return Ok(false);
+        }
+        let open = self.batches(p)?.iter().any(|b| !truthy(b, "finished"));
+        let busy = self
+            .workers(p)?
+            .iter()
+            .any(|w| matches!(text(w, "status"), "running" | "queued"));
+        let c = fence::read(&self.store, &format!("{p}/coordinator.json"));
+        let coordinating =
+            truthy(&c, "session") && c.get("ended").is_none_or(|e| *e == Value::Null);
+        let scheduled = truthy(
+            &fence::read(&self.store, &format!("{p}/schedules.json")),
+            "items",
+        );
+        Ok(!open && !busy && !coordinating && !scheduled)
+    }
+
+    pub fn report(&self, p: &str, topic: &str) -> io::Result<(String, String)> {
+        let ws = self.workers(p)?;
+        let today = iso(self.clock.now())[..10].to_string();
+        let f = |w: &Value, k: &str| py_str(&get_or_null(w, k));
+        let mut need = Vec::new();
+        for w in ws.iter().filter(|w| !truthy(w, "waits_main")) {
+            match text(w, "status") {
+                "waits_owner" => {
+                    let risk = match w.get("risk").filter(|r| r.truthy()) {
+                        Some(r) => py_str(r),
+                        None => "risk не оценён".into(),
+                    };
+                    need.push(format!(
+                        "- {}: draft MR ждёт ревью ({risk}): {}",
+                        f(w, "key"),
+                        f(w, "mr_url")
+                    ));
+                }
+                s @ ("stalled" | "failed") => {
+                    need.push(format!("- {}: {s}: {}", f(w, "key"), f(w, "reason")))
+                }
+                _ => {}
+            }
+        }
+        let rows = |pick: &dyn Fn(&Value) -> Option<String>| -> Vec<String> {
+            ws.iter()
+                .filter_map(|w| pick(w).map(|x| format!("- {}: {x}", f(w, "key"))))
+                .collect()
+        };
+        let mut status = rows(&|w| {
+            (text(w, "status") == "done").then(|| format!("смёржено, {}", f(w, "mr_url")))
+        });
+        status.extend(rows(&|w| {
+            truthy(w, "waits_main").then(|| format!("ждёт зелёного main ({})", f(w, "waits_main")))
+        }));
+        status.extend(rows(&|w| {
+            (text(w, "status") == "running").then(|| format!("работает с {}", f(w, "started")))
+        }));
+        let or = |v: Vec<String>, none: &str| {
+            if v.is_empty() {
+                vec![none.to_string()]
+            } else {
+                v
+            }
+        };
+        let mut lines = vec![
+            format!("# squad {p}, {today}: {topic}"),
+            String::new(),
+            "## Needs you".into(),
+        ];
+        lines.extend(or(need, "Nothing needed."));
+        lines.extend([String::new(), "## Status".into()]);
+        lines.extend(or(status, "No workers."));
+        let body = lines.join("\n") + "\n";
+        let file = format!("{p}/reports/{today}.md");
+        self.store.write(&file, body.as_bytes())?;
+        Ok((body, file))
+    }
+
+    pub fn batch_report(
+        &self,
+        p: &str,
+        bid: &str,
+        decided: &[String],
+        step: &dyn Fn(&str) -> Value,
+        ops: &dyn Ops,
+    ) -> Result<(String, String), Exit> {
+        let digits = !bid.is_empty() && bid.chars().all(|c| c.is_ascii_digit());
+        let mut b = if digits {
+            fence::read(&self.store, &format!("{p}/batches/{bid}.json"))
+        } else {
+            Value::Null
+        };
+        if !b.truthy() {
+            return Err(Exit(format!(
+                "squad: no batch {bid} in {p}; bin/squad status {p} --json names it"
+            )));
+        }
+        let keys: Vec<String> = match b.get("keys") {
+            Some(Value::Arr(a)) => a.iter().map(py_str).collect(),
+            _ => Vec::new(),
+        };
+        let ws: Vec<Value> = keys
+            .iter()
+            .map(|k| fence::read(&self.store, &format!("{p}/workers/{k}.json")))
+            .filter(Value::truthy)
+            .collect();
+        let f = |w: &Value, k: &str| py_str(&get_or_null(w, k));
+        let (mut need, mut rest) = (Vec::new(), Vec::new());
+        for w in &ws {
+            let (k, s, st) = (f(w, "key"), f(w, "status"), step(&f(w, "key")));
+            let at = if st.truthy() {
+                format!(
+                    " at {} (step {} of {})",
+                    f(&st, "name"),
+                    f(&st, "n"),
+                    f(&st, "of")
+                )
+            } else {
+                String::new()
+            };
+            match s.as_str() {
+                "waits_owner" if truthy(w, "waits_main") => rest.push(format!(
+                    "{k}: passed; waits for green main ({}), then ships",
+                    f(w, "waits_main")
+                )),
+                "waits_owner" => {
+                    let risk = match w.get("risk").filter(|r| r.truthy()) {
+                        Some(r) => py_str(r),
+                        None => "risk not rated".into(),
+                    };
+                    need.push(format!(
+                        "{k}: draft MR waits for review ({risk}): {}{}",
+                        f(w, "mr_url"),
+                        self.proof_line(w, ops)
+                    ));
+                }
+                "stalled" | "failed" => need.push(format!("{k}: {s}{at}: {}", f(w, "reason"))),
+                "queued" => need.push(format!("{k}: waits: {}", f(w, "reason"))),
+                "done" => rest.push(format!("{k}: merged, {}", f(w, "mr_url"))),
+                _ => rest.push(format!("{k}: {s}{at}")),
+            }
+        }
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for w in &ws {
+            let s = f(w, "status");
+            match counts.iter_mut().find(|(x, _)| *x == s) {
+                Some(c) => c.1 += 1,
+                None => counts.push((s, 1)),
+            }
+        }
+        counts.sort();
+        let line = format!(
+            "{} cards: {}",
+            ws.len(),
+            counts
+                .iter()
+                .map(|(s, n)| format!("{n} {s}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let listed = |v: &[String], none: &str| -> Vec<String> {
+            if v.is_empty() {
+                vec![none.to_string()]
+            } else {
+                v.iter().map(|x| format!("- {x}")).collect()
+            }
+        };
+        let mut lines = vec![
+            format!("# squad {p}, batch {bid}: {line}"),
+            String::new(),
+            "## Needs you".into(),
+        ];
+        lines.extend(listed(&need, "Nothing needed."));
+        lines.extend([String::new(), "## Status".into()]);
+        lines.extend(listed(&rest, "Nothing else."));
+        lines.extend([String::new(), "## Decided for you".into()]);
+        lines.extend(listed(decided, "Nothing."));
+        let body = lines.join("\n") + "\n";
+        let now = iso(self.clock.now());
+        let file = format!("{p}/reports/{}-batch-{bid}.md", &now[..10]);
+        self.store.write(&file, body.as_bytes())?;
+        let strs = |v: &[String]| Value::Arr(v.iter().map(|x| Value::str(x)).collect());
+        b.set(
+            "report",
+            Value::Obj(vec![
+                ("at".into(), Value::str(&now)),
+                ("path".into(), Value::Str(ops.shown(&file))),
+                ("needs_you".into(), strs(&need)),
+                ("status".into(), strs(&rest)),
+                ("decided".into(), strs(decided)),
+                ("summary".into(), Value::Str(line)),
+            ]),
+        );
+        let saved = format!("{p}/batches/{}.json", f(&b, "id"));
+        self.store.write(&saved, dumps(&b, Some(1)).as_bytes())?;
+        Ok((body, file))
+    }
+
+    fn proof_line(&self, w: &Value, ops: &dyn Ops) -> String {
+        let run = format!("runs/{}", py_str(&get_or_null(w, "task_id")));
+        let json = |f: &str| {
+            ops.root_file(&format!("{run}/{f}"))
+                .and_then(|(b, _)| parse(&String::from_utf8_lossy(&b)).ok())
+                .unwrap_or(Value::Null)
+        };
+        let overall = json("verdict.json")
+            .get("overall")
+            .filter(|o| o.truthy())
+            .map(py_str);
+        let steps = or_empty(w.get("proof")).get("steps").cloned();
+        let counts: Vec<f64> = match steps {
+            Some(Value::Arr(ss)) => ss
+                .iter()
+                .filter_map(|s| s.get("tests").filter(|t| crate::journal::is_int(t)))
+                .filter_map(Value::as_f64)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let screens = match or_empty(json("SHIPPED.json").get("ui")).get("screens") {
+            Some(Value::Obj(m)) => m.len(),
+            _ => 0,
+        };
+        let mut parts = vec![
+            overall.unwrap_or_else(|| "no verdict".into()),
+            if counts.is_empty() {
+                "no test count".into()
+            } else {
+                format!("{} tests run", counts.iter().sum::<f64>() as i64)
+            },
+        ];
+        if screens > 0 {
+            parts.push(format!("{screens} screen(s) shot"));
+        }
+        format!("; proof: {}", parts.join(", "))
+    }
+
+    pub fn mark_unread(
+        &self,
+        p: &str,
+        t: &str,
+        upto: Option<&str>,
+        who: &str,
+    ) -> Result<Value, Exit> {
+        if !self.exists(&format!("{p}/SQUAD.md")) {
+            return Err(Exit(format!(
+                "squad: no project {p}: start it with /squad {p}, bin/squad start {p} or bin/squad channel {p}"
+            )));
+        }
+        let known = slug(t, 81)
+            && (self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md")));
+        if !known {
+            return Err(Exit(format!("squad: no thread {t} in #{p}")));
+        }
+        let t = self.thread(p, t);
+        let Some(upto) = upto else {
+            return Err(Exit(
+                "usage: bin/squad unread <project> <thread> <message n>".into(),
+            ));
+        };
+        let n = self.events(p, &t).len();
+        let at = upto
+            .parse::<usize>()
+            .ok()
+            .filter(|u| upto.chars().all(|c| c.is_ascii_digit()) && (1..=n).contains(u));
+        let Some(at) = at else {
+            return Err(Exit(format!(
+                "squad: thread {t} has no message {upto} (1 to {n})"
+            )));
+        };
+        let mut now = 0;
+        self.locked(&format!("{p}/reads.json"), |r| {
+            let mut mine = or_empty(r.get(who));
+            now = crate::journal::int_of(mine.get(&t)).min(at as i64 - 1);
+            mine.set(&t, Value::int(now));
+            r.set(who, mine);
+            Ok(())
+        })?;
+        Ok(Value::Obj(vec![
+            ("project".into(), Value::str(p)),
+            ("thread".into(), Value::str(&t)),
+            ("read".into(), Value::int(now)),
+        ]))
+    }
+
+    pub fn open_thread(
+        &self,
+        p: &str,
+        said: &str,
+        who: &str,
+        suffix: &str,
+    ) -> io::Result<(String, i64)> {
+        let stamp = self.clock.stamp(self.clock.now()).replace('T', "-");
+        let t = format!("t-{stamp}-{suffix}");
+        let n = self.journal_event(p, &t, "message", who, Value::str(said), Vec::new())?;
+        Ok((t, n))
     }
 
     fn lease_end(&self, p: &str, w: &Value) -> String {

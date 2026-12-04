@@ -1,0 +1,111 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "report",
+   "app",
+   "weekly",
+   "pass"
+  ],
+  "env": {
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"keys\": [\n  \"a\",\n  \"b\",\n  \"c\",\n  \"d\",\n  \"e\",\n  \"f\"\n ],\n \"started\": \"2026-12-03T10:00:00Z\",\n \"finished\": null\n}",
+  "ai-core/.claude/squad/app/cards/a.md": "---\ntitle: Card A\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\na\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/a.json": "{\n \"key\": \"a\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/7\",\n \"risk\": \"low\",\n \"task_id\": \"t-a\",\n \"proof\": {\n  \"steps\": [\n   {\n    \"tests\": 3\n   },\n   {\n    \"tests\": 4\n   }\n  ]\n }\n}",
+  "ai-core/.claude/squad/app/workers/b.json": "{\n \"key\": \"b\",\n \"repo\": \"app\",\n \"status\": \"failed\",\n \"reason\": \"tests red\",\n \"task_id\": \"t-b\"\n}",
+  "ai-core/.claude/squad/app/workers/c.json": "{\n \"key\": \"c\",\n \"repo\": \"app\",\n \"status\": \"done\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/8\",\n \"task_id\": \"t-c\"\n}",
+  "ai-core/.claude/squad/app/workers/d.json": "{\n \"key\": \"d\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"task_id\": \"t-d\",\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/e.json": "{\n \"key\": \"e\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"reason\": \"after a\"\n}",
+  "ai-core/.claude/squad/app/workers/f.json": "{\n \"key\": \"f\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"waits_main\": \"red since 11:00\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/9\",\n \"task_id\": \"t-f\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "ai-core/runs/t-a/CONTRACT.md": "x\n",
+  "ai-core/runs/t-a/EVIDENCE.md": "x\n",
+  "ai-core/runs/t-a/NOTES.md": "x\n",
+  "ai-core/runs/t-a/REQUEST.md": "x\n",
+  "ai-core/runs/t-a/REVIEW.md": "x\n",
+  "ai-core/runs/t-a/verdict.json": "{\n \"overall\": \"met\"\n}",
+  "ai-core/runs/t-b/CONTRACT.md": "x\n",
+  "ai-core/runs/t-b/NOTES.md": "x\n",
+  "ai-core/runs/t-b/REQUEST.md": "x\n",
+  "ai-core/runs/t-d/REQUEST.md": "x\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"keys\": [\n  \"a\",\n  \"b\",\n  \"c\",\n  \"d\",\n  \"e\",\n  \"f\"\n ],\n \"started\": \"2026-12-03T10:00:00Z\",\n \"finished\": null\n}",
+  "ai-core/.claude/squad/app/cards/a.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a\", \"actor\": \"worker-a\", \"type\": \"state\", \"status\": \"waits_owner\"}\n{\"n\": 2, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a\", \"actor\": \"worker-a\", \"type\": \"step\", \"step\": {\"name\": \"Verdict\", \"n\": 6, \"of\": 7}}\n{\"n\": 3, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a\", \"actor\": \"worker-a\", \"type\": \"mr\", \"text\": \"https://gitlab.com/g/app/-/merge_requests/7\", \"risk\": \"low\"}\n{\"n\": 4, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a\", \"actor\": \"worker-a\", \"type\": \"summary\", \"schema\": \"summary@1\", \"data\": {\"verdict\": \"met\", \"decided\": [], \"mr\": \"https://gitlab.com/g/app/-/merge_requests/7\"}}\n",
+  "ai-core/.claude/squad/app/cards/a.md": "---\ntitle: Card A\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\na\n",
+  "ai-core/.claude/squad/app/journal-sync.json": "{\n \"a\": {\n  \"status\": \"waits_owner\",\n  \"step\": \"Verdict\",\n  \"mr\": \"https://gitlab.com/g/app/-/merge_requests/7\"\n }\n}",
+  "ai-core/.claude/squad/app/journal-sync.json.lock": "",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"worker-a\": {\n  \"a\": 4\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/reports/2026-12-03.md": "# squad app, 2026-12-03: weekly pass\n\n## Needs you\n- a: draft MR ждёт ревью (low): https://gitlab.com/g/app/-/merge_requests/7\n- b: failed: tests red\n\n## Status\n- c: смёржено, https://gitlab.com/g/app/-/merge_requests/8\n- f: ждёт зелёного main (red since 11:00)\n- d: работает с 2026-12-03T11:00:00Z\n",
+  "ai-core/.claude/squad/app/state.json": "{\n \"project\": \"app\",\n \"updated\": \"2026-12-03T12:00:00Z\",\n \"lead\": null,\n \"workers\": [\n  {\n   \"key\": \"a\",\n   \"repo\": \"app\",\n   \"status\": \"waits_owner\",\n   \"session\": null,\n   \"task_id\": \"t-a\",\n   \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/7\",\n   \"risk\": \"low\",\n   \"reason\": null,\n   \"proof\": {\n    \"steps\": [\n     {\n      \"tests\": 3\n     },\n     {\n      \"tests\": 4\n     }\n    ]\n   },\n   \"title\": \"Card A\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": \"app:mr-7\",\n   \"step\": {\n    \"name\": \"Verdict\",\n    \"n\": 6,\n    \"of\": 7\n   },\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"a\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"b\",\n   \"repo\": \"app\",\n   \"status\": \"failed\",\n   \"session\": null,\n   \"task_id\": \"t-b\",\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": \"tests red\",\n   \"proof\": null,\n   \"title\": null,\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": {\n    \"name\": \"Implementing\",\n    \"n\": 3,\n    \"of\": 7\n   },\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"b\",\n   \"outcome\": \"fail\",\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"c\",\n   \"repo\": \"app\",\n   \"status\": \"done\",\n   \"session\": null,\n   \"task_id\": \"t-c\",\n   \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/8\",\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": null,\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"c\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"d\",\n   \"repo\": \"app\",\n   \"status\": \"running\",\n   \"session\": null,\n   \"task_id\": \"t-d\",\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": null,\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": {\n    \"name\": \"Claimed\",\n    \"n\": 1,\n    \"of\": 7\n   },\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"d\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"e\",\n   \"repo\": \"app\",\n   \"status\": \"queued\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": \"after a\",\n   \"proof\": null,\n   \"title\": null,\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"e\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"f\",\n   \"repo\": \"app\",\n   \"status\": \"waits_owner\",\n   \"session\": null,\n   \"task_id\": \"t-f\",\n   \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/9\",\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": null,\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": \"app:mr-9\",\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": null,\n   \"thread\": \"f\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  }\n ],\n \"waiting_on_owner\": 2,\n \"batch\": {\n  \"id\": 1,\n  \"keys\": [\n   \"a\",\n   \"b\",\n   \"c\",\n   \"d\",\n   \"e\",\n   \"f\"\n  ],\n  \"started\": \"2026-12-03T10:00:00Z\",\n  \"finished\": null\n },\n \"batches\": [],\n \"channel\": {\n  \"kind\": \"project\",\n  \"repos\": [\n   \"app\"\n  ],\n  \"name\": null\n },\n \"threads\": [\n  {\n   \"id\": \"a\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card A\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 4,\n   \"unread\": 4,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-a\": 4\n   },\n   \"last\": {\n    \"n\": 4,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-a\",\n    \"type\": \"summary\",\n    \"text\": \"\"\n   }\n  }\n ],\n \"coordinator\": null,\n \"typing\": [],\n \"schedules\": [],\n \"last_report\": \".claude/squad/app/reports/2026-12-03.md\"\n}",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/a.json": "{\n \"key\": \"a\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/7\",\n \"risk\": \"low\",\n \"task_id\": \"t-a\",\n \"proof\": {\n  \"steps\": [\n   {\n    \"tests\": 3\n   },\n   {\n    \"tests\": 4\n   }\n  ]\n }\n}",
+  "ai-core/.claude/squad/app/workers/b.json": "{\n \"key\": \"b\",\n \"repo\": \"app\",\n \"status\": \"failed\",\n \"reason\": \"tests red\",\n \"task_id\": \"t-b\"\n}",
+  "ai-core/.claude/squad/app/workers/c.json": "{\n \"key\": \"c\",\n \"repo\": \"app\",\n \"status\": \"done\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/8\",\n \"task_id\": \"t-c\"\n}",
+  "ai-core/.claude/squad/app/workers/d.json": "{\n \"key\": \"d\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"task_id\": \"t-d\",\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/e.json": "{\n \"key\": \"e\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"reason\": \"after a\"\n}",
+  "ai-core/.claude/squad/app/workers/f.json": "{\n \"key\": \"f\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\",\n \"waits_main\": \"red since 11:00\",\n \"mr_url\": \"https://gitlab.com/g/app/-/merge_requests/9\",\n \"task_id\": \"t-f\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "ai-core/runs/t-a/CONTRACT.md": "x\n",
+  "ai-core/runs/t-a/EVIDENCE.md": "x\n",
+  "ai-core/runs/t-a/NOTES.md": "x\n",
+  "ai-core/runs/t-a/REQUEST.md": "x\n",
+  "ai-core/runs/t-a/REVIEW.md": "x\n",
+  "ai-core/runs/t-a/verdict.json": "{\n \"overall\": \"met\"\n}",
+  "ai-core/runs/t-b/CONTRACT.md": "x\n",
+  "ai-core/runs/t-b/NOTES.md": "x\n",
+  "ai-core/runs/t-b/REQUEST.md": "x\n",
+  "ai-core/runs/t-d/REQUEST.md": "x\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "# squad app, 2026-12-03: weekly pass\n\n## Needs you\n- a: draft MR ждёт ревью (low): https://gitlab.com/g/app/-/merge_requests/7\n- b: failed: tests red\n\n## Status\n- c: смёржено, https://gitlab.com/g/app/-/merge_requests/8\n- f: ждёт зелёного main (red since 11:00)\n- d: работает с 2026-12-03T11:00:00Z\n",
+ "stderr": "",
+ "exit": "0\n"
+}

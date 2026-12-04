@@ -293,6 +293,15 @@ The CLI sends every listed subcommand that Rust has not ported to its `Api` meth
 functions and fails on any other that names a Store or an adapter. Each moves behind its `Api` method in its own
 card; then `main.rs` builds the Engine once and does nothing else.
 
+The lead's desk runs behind the Lead adapter's `Api` methods (`crates/squad-adapters/src/lead.rs`): `lead`,
+`lead --stop`, `wait` (one line: `inbox:`, `worker <key>:`, `rearm:` after `SQUAD_REARM_SEC`, default 25 minutes,
+`asleep:` when idle, or `replaced:` with exit 6 when a newer wait owns `listen.pid`), `report` (a topic file, or
+`--batch <id>` with the Decided-for-you lines on stdin), `unread` and `unarchive`. A `tell` to a free channel opens
+a thread and, from the owner, starts its answering session (`Lead::free_tell`); a `tell` to a sleeping lead resumes
+it in the background (`Lead::rouse`). `wait` does not run the gap pass, and the free-channel `tell` does not parse
+mentions or a leading slash command; `crates/squad-cli/tests/lead_desk_rest.rs` compares each with the Python output
+in `tests/contract/lead-desk-*.json`.
+
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
 `tell`, `propose`, `commands --json` and the board calls (ai-core `docs/squad-cockpit-compat.md` section 2). Those are
 the first methods the daemon socket serves.

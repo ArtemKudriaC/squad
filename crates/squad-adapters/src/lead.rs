@@ -5,14 +5,16 @@ use crate::{
     STATE_DIR,
 };
 use squad_core::api::*;
-use squad_core::cmds::Ops;
+use squad_core::cmds::{Exit, Ops};
 use squad_core::config::Machine;
 use squad_core::fence;
-use squad_core::json::{dumps, Value};
+use squad_core::json::{dumps, parse, py_str, Value};
 use squad_core::queue::{whole, Host};
 use squad_core::status::{lead_repos, project_cap};
 use squad_core::{iso, slug, Clock, Engine, Store};
 use std::fs;
+use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -374,11 +376,634 @@ fn transcript_id(sid: &str) -> Option<String> {
     found.pop().map(|(_, stem)| stem)
 }
 
+const WAKE: &str = "You are squad-{p}, woken from sleep: you slept with no work and an event arrived; this session holds your earlier conversation. Run `bin/squad inbox {p}` and `bin/squad status {p}`, act on what is new, then wait with a Monitor on `bin/squad wait {p}`.";
+const ANSWER: &str = "You are squad-{p}, answering thread {t} of #{p} for one turn. SQUAD.md and memory.md in .claude/squad/{p}/ come with it. Read the thread with `bin/squad thread {p} {t}`, answer in it with `bin/squad post {p} {t} \"<reply>\"`, read it once more and answer anything new, then end your turn.";
+const REARM_SEC: f64 = 25.0 * 60.0;
+const REPLACED: u8 = 6;
+
+fn exit(e: Exit) -> ApiError {
+    ApiError::Refused(e.0)
+}
+
+fn rearm(p: &str) -> String {
+    format!("rearm: nothing new for 25 minutes; arm the Monitor on bin/squad wait {p} again")
+}
+
+fn session_id(s: &str) -> bool {
+    (1..=80).contains(&s.chars().count())
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+fn alive_in(listed: &Option<Vec<Value>>, sid: &str) -> Option<bool> {
+    let listed = listed.as_ref()?;
+    let a = listed.iter().find(|x| {
+        ["id", "sessionId"]
+            .iter()
+            .any(|k| x.get(k).and_then(Value::as_str) == Some(sid))
+    });
+    // ponytail: a live process whose login expired counts as alive here; Python's session() reads its transcript too.
+    Some(
+        a.and_then(|a| a.get("pid"))
+            .and_then(Value::as_f64)
+            .is_some_and(|pid| crate::pid_alive(pid as i64)),
+    )
+}
+
+fn projects(state: &Path) -> Vec<String> {
+    let mut out: Vec<String> = fs::read_dir(state)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
+
+fn secs(name: &str, default: f64) -> f64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .unwrap_or(default)
+}
+
+fn left_running(workers: &Path, since: f64) -> Option<Value> {
+    let mut files: Vec<PathBuf> = fs::read_dir(workers)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|f| f.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    files.into_iter().find_map(|f| {
+        if board::mtime(&f) < since {
+            return None;
+        }
+        let w = parse(&fs::read_to_string(&f).ok()?).ok()?;
+        let s = w.get("status").filter(|s| **s != Value::Null)?;
+        (!matches!(s.as_str(), Some("running" | "queued"))).then_some(w)
+    })
+}
+
+fn started_by_tick(root: &Path, p: &str) -> String {
+    let bin = std::env::var_os("SQUAD_BIN")
+        .filter(|b| !b.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    let Some(bin) = bin else {
+        return String::new();
+    };
+    let forge =
+        std::env::var("SQUAD_FORGE_COMMAND").unwrap_or_else(|_| "bin/corrections adapter".into());
+    let out = Command::new(bin)
+        .args(["tick", p])
+        .current_dir(root)
+        .env("SQUAD_ROOT", root)
+        .env("SQUAD_FORGE_COMMAND", forge)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    out.lines()
+        .filter(|l| l.starts_with("started"))
+        .map(|l| format!("{l}; "))
+        .collect()
+}
+
+fn archived_on_a_day(p: &str, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(&format!("{p}-")) else {
+        return false;
+    };
+    let b = rest.as_bytes();
+    let digits = |r: std::ops::Range<usize>| b[r].iter().all(u8::is_ascii_digit);
+    (b.len() == 10 || b.len() == 17 && b[10] == b'-' && digits(11..17))
+        && digits(0..4)
+        && b[4] == b'-'
+        && digits(5..7)
+        && b[7] == b'-'
+        && digits(8..10)
+}
+
+fn random_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    let _ = fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b));
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn uuid4() -> String {
+    let mut h: Vec<u8> = random_hex(16).into_bytes();
+    h[12] = b'4';
+    h[16] = b"89ab"[usize::from(h[16]) % 4];
+    let s = String::from_utf8(h).unwrap_or_default();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &s[..8],
+        &s[8..12],
+        &s[12..16],
+        &s[16..20],
+        &s[20..]
+    )
+}
+
+impl Lead {
+    fn refreshed_status(&self, p: &str) -> std::io::Result<Value> {
+        let forge = AdapterForge {
+            root: self.ops.root.clone(),
+            command: None,
+            timeout: FORGE_TIMEOUT,
+        };
+        let lead = board::lead_with_asleep(&self.engine, p, &self.ops.root);
+        self.engine.status(p, &forge, lead)
+    }
+
+    fn lead_stop(&self, sid: &str) -> String {
+        if !session_id(sid) {
+            return "this session leads no project".into();
+        }
+        for p in projects(self.state()) {
+            let m = self.dir(&p).join("lead-session");
+            if fs::read_to_string(&m).is_ok_and(|t| t.trim() == sid) {
+                let _ = fs::remove_file(&m);
+                let pidf = self.dir(&p).join("watch.pid");
+                if let Some(pid) = fs::read_to_string(&pidf)
+                    .ok()
+                    .and_then(|t| t.trim().parse::<i64>().ok())
+                {
+                    term(pid);
+                }
+                let _ = fs::remove_file(&pidf);
+                let n = self
+                    .engine
+                    .workers(&p)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|w| w.get("status").and_then(Value::as_str) == Some("running"))
+                    .count();
+                return format!("this session no longer leads {p}; the watcher stopped; {n} running worker(s) finish their cards");
+            }
+        }
+        "this session leads no project".into()
+    }
+
+    fn sleep_lead(&self, p: &str) -> String {
+        let sid = self.engine.lead_ref(p).0;
+        let flag = self.dir(p).join("lead.asleep");
+        let _ = fs::write(&flag, format!("{sid}\n"));
+        if self.ops.stop_session(&sid).is_err() {
+            let _ = fs::remove_file(&flag);
+            return rearm(p);
+        }
+        format!("asleep: nothing to do; the lead {sid} stopped and the next task wakes it")
+    }
+
+    pub fn free_tell(&self, p: &str, said: &str) -> Result<Value, Exit> {
+        let said = said.trim();
+        if said.is_empty() {
+            return Err(Exit("usage: bin/squad tell <project> <text>".into()));
+        }
+        if said.starts_with('/') {
+            // ponytail: Python's post runs a slash command sent to a free channel; here it goes through bin/squad post.
+            return Err(Exit(format!(
+                "squad: a command in #{p} goes through bin/squad post {p} - {said}"
+            )));
+        }
+        // ponytail: @mentions and the owner's file paths are not parsed as Python's post does; the thread's session reads them.
+        let owner = !self.ops.agent();
+        let who = if owner {
+            "owner".to_string()
+        } else {
+            self.ops.actor()
+        };
+        let (t, n) = self.engine.open_thread(p, said, &who, &random_hex(2))?;
+        if owner {
+            self.answer(p, &t, n, said)?;
+        }
+        let message = if owner {
+            format!("a thread session answers it in thread {t}")
+        } else {
+            format!("posted in thread {t}; no session started: only the owner's message starts one")
+        };
+        Ok(obj(vec![
+            ("project", Value::str(p)),
+            ("thread", Value::str(&t)),
+            ("listening", Value::Bool(owner)),
+            ("message", Value::Str(message)),
+        ]))
+    }
+
+    fn answer(&self, p: &str, t: &str, n: i64, said: &str) -> std::io::Result<String> {
+        let d = self.dir(p).join("threads");
+        fs::create_dir_all(&d)?;
+        let _lock = self.engine.store.lock(&format!("{p}/threads/{t}"))?;
+        let sid = uuid4();
+        fs::write(d.join(format!("{t}.session")), format!("{sid}\n"))?;
+        let row = obj(vec![
+            ("ts", Value::str(&iso(self.engine.clock.now()))),
+            ("session_id", Value::str(&sid)),
+            ("source", Value::str("squad-thread")),
+            (
+                "thread",
+                Value::Str(self.ops.shown(&self.engine.journal(p, t))),
+            ),
+            ("n", Value::int(n)),
+            ("prompt", Value::str(said)),
+        ]);
+        self.ops
+            .root_append(&format!("runs/.turns/{sid}.jsonl"), &row)?;
+        let prompt = ANSWER.replace("{p}", p).replace("{t}", t);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "\"$@\" </dev/null >/dev/null 2>>\"$SQUAD_THREAD_ERR\" & echo $!",
+            "sh",
+            &claude(),
+        ])
+        .args([
+            "-p",
+            "--session-id",
+            &sid,
+            "--permission-mode",
+            "auto",
+            &prompt,
+        ])
+        .current_dir(&self.ops.root)
+        .env("SQUAD_PROJECT", p)
+        .env("SQUAD_ROLE", "thread")
+        .env("SQUAD_THREAD", t)
+        .env("SQUAD_THREAD_ERR", d.join(format!("{t}.err")))
+        .stdin(Stdio::null())
+        .process_group(0);
+        for k in [
+            "SQUAD_KEY",
+            "CLAUDE_JOB_DIR",
+            "CLAUDECODE",
+            "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_ENTRYPOINT",
+        ] {
+            cmd.env_remove(k);
+        }
+        let out = cmd.output()?;
+        let pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() || pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Ok(format!(
+                "no session started: {}",
+                if err.is_empty() { pid } else { err }
+            ));
+        }
+        fs::write(d.join(format!("{t}.pid")), format!("{pid}\n"))?;
+        Ok(format!("thread session {}", &sid[..8]))
+    }
+
+    pub fn rouse(&self, p: &str) -> String {
+        let d = self.dir(p);
+        let flag = d.join("lead.asleep");
+        if !flag.is_file() {
+            return String::new();
+        }
+        let Ok(_lock) = self.engine.store.lock(&format!("{p}/wake")) else {
+            return String::new();
+        };
+        if !flag.is_file() {
+            return String::new();
+        }
+        let sid = self.engine.lead_ref(p).0;
+        match alive_in(&board::agents(&self.ops.root), &sid) {
+            None => {
+                return format!(
+                    "{p}: the lead sleeps and claude agents gave nothing readable; it was not woken"
+                )
+            }
+            Some(true) => {
+                let _ = fs::remove_file(&flag);
+                return format!("{p}: the lead {sid} is awake");
+            }
+            Some(false) => {}
+        }
+        // ponytail: dead workers are not marked interrupted as Python's revive_one does; the watch's lease reap requeues them.
+        let Some(full) = transcript_id(&sid) else {
+            return format!("{p}: the lead {sid} is gone and has no transcript to continue; bin/squad start {p} starts a new one");
+        };
+        let new = match self.resume_in_background(p, &full) {
+            Ok(new) => new,
+            Err(e) => return format!("{p}: the lead sleeps and could not be woken: {e}"),
+        };
+        let _ = fs::remove_file(d.join("lead-session"));
+        let row = obj(vec![
+            ("ts", Value::str(&iso(self.engine.clock.now()))),
+            ("from", Value::str(&full)),
+            ("to", Value::str(&new)),
+        ]);
+        let _ = self
+            .engine
+            .store
+            .append(&format!("{p}/lead-history.jsonl"), &mut |_| {
+                format!("{}\n", dumps(&row, None)).into_bytes()
+            });
+        let watcher = self
+            .ops
+            .watcher(p)
+            .map_or(String::new(), |w| format!("; watcher {w}"));
+        let _ = fs::remove_file(&flag);
+        format!("{p}: the lead continues its conversation in the background as {new} (claude attach {new}){watcher}")
+    }
+
+    fn resume_in_background(&self, p: &str, full: &str) -> Result<String, String> {
+        let d = self.dir(p);
+        let starting = d.join("lead.starting");
+        let _ = fs::write(&starting, "");
+        let pick = self.model_json(p);
+        let flags: Vec<String> = ["model", "effort"]
+            .iter()
+            .filter_map(|k| {
+                pick.get(k)
+                    .filter(|v| v.truthy())
+                    .map(|v| [format!("--{k}"), py_str(v)])
+            })
+            .flatten()
+            .collect();
+        let out = Command::new(claude())
+            .args(["--bg", "--resume", full])
+            .args(&flags)
+            .args([
+                "--name",
+                &format!("squad-{p}"),
+                "--permission-mode",
+                "auto",
+                &fill(WAKE, p),
+            ])
+            .current_dir(&self.ops.root)
+            .env_remove("SQUAD_ROLE")
+            .env_remove("SQUAD_KEY")
+            .env("SQUAD_PROJECT", p)
+            .stdin(Stdio::null())
+            .output();
+        let _ = fs::remove_file(&starting);
+        let out = out.map_err(|e| format!("squad: claude --bg failed: {e}"))?;
+        let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
+        let stdout = said(&out.stdout);
+        if !out.status.success() {
+            let err = said(&out.stderr);
+            return Err(format!(
+                "squad: claude --bg failed: {}",
+                if err.is_empty() { &stdout } else { &err }
+            ));
+        }
+        let new = stdout
+            .split("claude attach ")
+            .nth(1)
+            .and_then(|r| r.split_whitespace().next())
+            .ok_or(format!(
+                "squad: no session id in the claude --bg output: {stdout}"
+            ))?
+            .to_string();
+        fs::write(d.join("lead.id"), format!("{new}\n")).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(d.join("lead.stopping"));
+        Ok(new)
+    }
+}
+
 fn usage<T>(cmd: &str) -> Result<T, ApiError> {
     refused(format!("usage: bin/squad {cmd} <project> ..."))
 }
 
 impl Api for Lead {
+    fn lead(&self, req: LeadRequest) -> Answer {
+        let sid = req.session.as_str();
+        if req.stop {
+            return text(self.lead_stop(sid));
+        }
+        let p = req.project.unwrap_or_default();
+        let p = p.as_str();
+        if p == "stop" || !slug(p, 61) {
+            return refused(
+                "usage: bin/squad lead <project> [--repos a,b] --session <id> | lead --stop --session <id>",
+            );
+        }
+        if !session_id(sid) {
+            return refused("squad: lead needs --session <id>");
+        }
+        let marker = |q: &str| self.read(q, "lead-session").trim().to_string();
+        if let Some(q) = projects(self.state())
+            .into_iter()
+            .find(|q| q != p && marker(q) == sid)
+        {
+            return refused(format!(
+                "squad: this session already leads {q}; /squad stop first"
+            ));
+        }
+        self.ensure_project(p, &req.repos)?;
+        let listed = board::agents(&self.ops.root);
+        let bg = self.read(p, "lead.id").trim().to_string();
+        for (x, kind) in [(marker(p), "interactive"), (bg, "background")] {
+            if !x.is_empty() && x != sid && alive_in(&listed, &x) != Some(false) {
+                let fix = if kind == "interactive" {
+                    "/squad stop there first".to_string()
+                } else {
+                    format!("bin/squad stop {p} first")
+                };
+                return refused(format!(
+                    "squad: {p} already has a live lead, session {x} ({kind}); {fix}"
+                ));
+            }
+        }
+        fs::write(self.dir(p).join("lead-session"), format!("{sid}\n"))
+            .map_err(|e| ApiError::Refused(format!("squad: {p}: lead: {e}")))?;
+        let watcher = self
+            .ops
+            .watcher(p)
+            .map_or("; the watcher runs".into(), |w| format!("; watcher {w}"));
+        let st = self
+            .refreshed_status(p)
+            .map_err(|e| ApiError::Refused(format!("squad: {p}: status: {e}")))?;
+        text(format!(
+            "this session is the lead of {p}{watcher}\n{}",
+            board::status_text(&st)
+        ))
+    }
+
+    fn wait(&self, req: WaitRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return usage("wait");
+        }
+        let d = self.dir(p);
+        let pidf = d.join("listen.pid");
+        let me = std::process::id().to_string();
+        fs::create_dir_all(&d)
+            .and_then(|_| fs::write(&pidf, format!("{me}\n")))
+            .map_err(|e| ApiError::Refused(format!("squad: {p}: wait: {e}")))?;
+        let mine = || fs::read_to_string(&pidf).is_ok_and(|t| t.trim() == me);
+        let since = self.engine.clock.now();
+        let end = since + secs("SQUAD_REARM_SEC", REARM_SEC);
+        let (line, exit) = loop {
+            if self.engine.clock.now() >= end {
+                let line = if self.engine.idle(p).unwrap_or(false) {
+                    self.sleep_lead(p)
+                } else {
+                    rearm(p)
+                };
+                break (line, 0);
+            }
+            if !mine() {
+                break (
+                    format!(
+                        "replaced: another bin/squad wait {p} listens now; do not arm this Monitor again"
+                    ),
+                    REPLACED,
+                );
+            }
+            let new = self.engine.unread(p).unwrap_or_default();
+            if !new.is_empty() {
+                break (
+                    format!("inbox: {} new task(s); run bin/squad inbox {p}", new.len()),
+                    0,
+                );
+            }
+            if let Some(w) = left_running(&d.join("workers"), since) {
+                let field = |k: &str| py_str(w.get(k).unwrap_or(&Value::Null));
+                break (
+                    format!(
+                        "worker {}: {}; {}run bin/squad status {p}",
+                        field("key"),
+                        field("status"),
+                        started_by_tick(&self.ops.root, p)
+                    ),
+                    0,
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f64(
+                secs("SQUAD_WAIT_SEC", 2.0).max(0.0),
+            ));
+        };
+        if mine() {
+            let _ = fs::remove_file(&pidf);
+            let _ = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(d.join("listen.last"))
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+        Ok(Reply {
+            text: line,
+            json: None,
+            exit,
+        })
+    }
+
+    fn report(&self, req: ReportRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return usage("report");
+        }
+        let done = match &req.batch {
+            Some(bid) => {
+                let decided: Vec<String> = req
+                    .lines
+                    .iter()
+                    .map(|l| l.trim().trim_start_matches(['-', '*']).trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let rows = std::cell::OnceCell::new();
+                let step = |k: &str| {
+                    let st = rows.get_or_init(|| self.refreshed_status(p).unwrap_or(Value::Null));
+                    match st.get("workers") {
+                        Some(Value::Arr(ws)) => ws
+                            .iter()
+                            .find(|w| w.get("key").and_then(Value::as_str) == Some(k))
+                            .and_then(|w| w.get("step").cloned())
+                            .unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    }
+                };
+                self.engine
+                    .batch_report(p, bid, &decided, &step, &self.ops)
+                    .map_err(exit)
+            }
+            None => {
+                let topic = match req.label.as_str() {
+                    "" => "прогон",
+                    t => t,
+                };
+                self.engine.report(p, topic).map_err(io)
+            }
+        };
+        let (body, file) = done?;
+        let mut st = self
+            .refreshed_status(p)
+            .map_err(|e| ApiError::Refused(format!("squad: {p}: report: {e}")))?;
+        st.set("last_report", Value::Str(self.ops.shown(&file)));
+        self.engine
+            .store
+            .write(&format!("{p}/state.json"), dumps(&st, Some(1)).as_bytes())
+            .map_err(|e| ApiError::Refused(format!("squad: {p}: report: {e}")))?;
+        text(body.strip_suffix('\n').unwrap_or(&body).to_string())
+    }
+
+    fn unread(&self, req: UnreadRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return usage("unread");
+        }
+        if req.thread.is_empty() {
+            return refused("usage: bin/squad unread <project> <thread> ...");
+        }
+        let message = Some(req.message.as_str()).filter(|m| !m.is_empty());
+        json(
+            self.engine
+                .mark_unread(p, &req.thread, message, &self.ops.actor())
+                .map_err(exit)?,
+        )
+    }
+
+    fn unarchive(&self, req: UnarchiveRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return refused(
+                "usage: bin/squad rename <project> <name> | archive <project> | unarchive <project>",
+            );
+        }
+        if self.ops.actor() != "owner" {
+            return refused(
+                "squad: unarchiving a channel is the owner's: run it from their terminal or Cockpit",
+            );
+        }
+        if self.has(p, "SQUAD.md") {
+            return refused(format!("squad: #{p} exists"));
+        }
+        let archive = self.state().join(".archive");
+        let Some(last) = projects(&archive)
+            .into_iter()
+            .rfind(|n| archived_on_a_day(p, n))
+        else {
+            return refused(format!("squad: #{p} is not archived"));
+        };
+        let here = self.dir(p);
+        let moved = (|| -> std::io::Result<()> {
+            if here.exists() {
+                let now = self.engine.clock.now();
+                let stamp = self.engine.clock.stamp(now).replace('T', "");
+                fs::rename(&here, archive.join(format!("{p}-late-{stamp}")))?;
+            }
+            fs::rename(archive.join(&last), &here)
+        })();
+        moved.map_err(|e| ApiError::Refused(format!("squad: {p}: unarchive: {e}")))?;
+        self.commit(
+            &[format!("{STATE_DIR}/{p}")],
+            &format!("squad: unarchive {p}"),
+        );
+        json(obj(vec![
+            ("project", Value::str(p)),
+            (
+                "restored",
+                Value::Str(self.ops.shown(&format!(".archive/{last}"))),
+            ),
+        ]))
+    }
+
     fn start(&self, req: StartRequest) -> Answer {
         let p = req.project.as_str();
         if !slug(p, 61) {
