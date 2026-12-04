@@ -1,21 +1,20 @@
+use squad_adapters::board;
 use squad_adapters::doctor::{self, Row};
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    home, lease_hook_output, load_machine, machine_file, AdapterForge, CommandLaunch, FileStore,
-    SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
+    home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
+    FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::json::{dumps, Value};
 use squad_core::queue::{Host, Load, TICK_SEC};
-use squad_core::status::status_text;
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
@@ -30,7 +29,7 @@ fn main() -> ExitCode {
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status <project> [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
+                "usage: squad lease <project> <key> | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
             );
             ExitCode::from(2)
         }
@@ -160,10 +159,10 @@ fn tick(a: &[String]) -> ExitCode {
 }
 
 fn status(a: &[String]) -> ExitCode {
-    let json = a.get(2).map(String::as_str) == Some("--json");
-    if a.len() < 2 || !slug(&a[1], 61) || a.len() > 3 || a.len() == 3 && !json {
-        eprintln!("usage: squad status <project> [--json]");
-        return ExitCode::from(2);
+    let all = a.len() == 1 || a[1].starts_with('-');
+    if !all && !slug(&a[1], 61) {
+        eprintln!("usage: bin/squad status <project> ...");
+        return ExitCode::from(1);
     }
     let Some(root) = state_root() else {
         eprintln!(
@@ -171,23 +170,55 @@ fn status(a: &[String]) -> ExitCode {
         );
         return ExitCode::from(1);
     };
+    let state = root.join(STATE_DIR);
     let engine = Engine {
-        store: FileStore::new(root.join(STATE_DIR)),
+        store: FileStore::new(&state),
         clock: SystemClock,
     };
+    let flag = |f: &str| a.iter().any(|x| x == f);
+    if all {
+        return match board::leads(&engine, &root, &state) {
+            Ok(ls) if flag("--json") => {
+                println!("{}", dumps(&ls, Some(2)));
+                ExitCode::SUCCESS
+            }
+            Ok(ls) => {
+                println!("{}", board::leads_text(&engine, &ls));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("squad: status: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let forge = AdapterForge {
         root,
         command: None,
         timeout: FORGE_TIMEOUT,
     };
     let p = &a[1];
-    match engine.status(p, &forge) {
-        Ok(v) if json => println!("{}", dumps(&v, Some(2))),
-        Ok(v) => print!("{}", status_text(&v)),
+    let lead = board::lead_with_asleep(&engine, p, &forge.root);
+    let st = match engine.status(p, &forge, lead) {
+        Ok(st) => st,
         Err(e) => {
             eprintln!("squad: {p}: status: {e}");
             return ExitCode::from(1);
         }
+    };
+    if flag("--idle") {
+        let running = match st.get("workers") {
+            Some(Value::Arr(ws)) => ws
+                .iter()
+                .any(|w| w.get("status").and_then(Value::as_str) == Some("running")),
+            _ => false,
+        };
+        return ExitCode::from(u8::from(running));
+    }
+    if flag("--json") {
+        println!("{}", dumps(&st, Some(2)));
+    } else {
+        println!("{}", board::status_text(&st));
     }
     ExitCode::SUCCESS
 }
@@ -468,10 +499,7 @@ fn doctor(json: bool) -> ExitCode {
                 return ExitCode::from(1);
             }
         };
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
-        rows.extend(doctor::jobs(&host, &m, &ctl, now));
+        rows.extend(doctor::jobs(&host, &m, &ctl, wall_now()));
     }
     if json {
         let rows = rows.iter().map(Row::json).collect();
