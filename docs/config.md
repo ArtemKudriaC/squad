@@ -33,6 +33,7 @@ spec:
   worker:
     command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # default none: no card starts
     resume: [--resume, "{session}"]                                          # default
+  rust: false                       # true when this project runs on the Rust squad; default false
   secrets:
     GITLAB_TOKEN: env:GITLAB_TOKEN  # a reference only: env:NAME or keychain:NAME
 ```
@@ -108,7 +109,15 @@ jobs.yaml has the same form as that file, without `metadata` and `checkout`.
 Setup keeps a chosen job's entry as machine.yaml has it, so an edit stays: `command: [env, DRAIN_SKIP_REPOS=agent-cockpit,
 bin/drain]` on the agent-box, or `[timeout, 90m, bin/nightly-suites]` for a time limit. It keeps every schedule that is
 not a listed job and `spec.path`, removes the listed jobs not chosen, each with a line on stderr (`squad setup: removed schedule drain: it is not in the jobs answer`), and adds the new ones. Setup never removes a
-project that a schedule runs in: the answer is refused with
+project that a schedule runs in, unless that schedule is a listed job the answer keeps: then setup moves it to the
+job's project, and drops it with a line on stderr when its command is not there
+(`squad setup: dropped schedule auto-push: it moves to project new, and /h/new/bin/auto-push does not exist there`).
+Setup refuses a newly picked job whose relative command does not exist in its project, when that project is a git
+checkout: `squad: jobs: job drain runs bin/drain in project squad, and /h/squad/bin/drain does not exist`. In a
+project folder that is not a git checkout, interactive setup keeps the job and prints one warning line on stderr
+(`squad setup: warning: job drain runs bin/drain in project plain, and /h/plain/bin/drain does not exist; /h/plain is
+not a git checkout`); an answers file stays silent. Any other
+schedule keeps its project, and an answer that drops that project is refused with
 `squad: projects: schedule backup runs in project blog; keep that project or remove the schedule from machine.yaml`.
 On a terminal setup asks again; with `--answers` it exits 1 and leaves machine.yaml as it was. Setup writes the file
 only when its text changes, so a second run with the same answers changes nothing. Comments are not kept.
@@ -226,6 +235,9 @@ Precedence, first wins:
 - `workers.max` (the project cap): squad.yaml, `state` `<p>/model.json`, default 3.
 - `machine.workers.max` (the machine cap): machine.yaml, `state` `config.json`, default 6.
 - `machine.load.max`: env `SQUAD_LOAD_MAX`, machine.yaml, default 2 x the CPU count.
+
+`squad run <project> <key>...` starts the cards with squad.yaml's `spec.worker.command`; without it each card is
+refused with `refused <key>: bin/drain did not start (no worker command; set spec.worker.command in <p>/squad.yaml)`.
 
 The queue reads the same three values on each pass. The machine cap counts the workers of every project, so it wins
 over the sum of the project caps: two projects with cap 3 on a machine with cap 4 run 4 workers, not 6.

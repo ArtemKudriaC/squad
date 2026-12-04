@@ -50,7 +50,7 @@ fn defaults_show_their_source() {
     assert_eq!(
         out(&o),
         format!(
-            "name: \"\" (default)\nlead: \"\" (default)\nmerge.low: auto (default)\nmerge.medium: owner (default)\nmerge.high: owner (default)\ntest.command: [] (default)\ncardsDir: cards (default)\nrepos: [] (default)\nworker.command: [] (default)\nworker.resume: [\"--resume\", \"{{session}}\"] (default)\nworkers.max: 3 (default)\nmachine.workers.max: 6 (default)\n{load}\n"
+            "name: \"\" (default)\nlead: \"\" (default)\nmerge.low: auto (default)\nmerge.medium: owner (default)\nmerge.high: owner (default)\ntest.command: [] (default)\ncardsDir: cards (default)\nrepos: [] (default)\nworker.command: [] (default)\nworker.resume: [\"--resume\", \"{{session}}\"] (default)\nrust: false (default)\nworkers.max: 3 (default)\nmachine.workers.max: 6 (default)\n{load}\n"
         )
     );
 }

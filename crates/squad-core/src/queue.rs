@@ -175,7 +175,10 @@ pub fn scope(touches: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn overlap<'a>(a: &'a [(String, String)], b: &'a [(String, String)]) -> Option<(&'a str, &'a str)> {
+pub(crate) fn overlap<'a>(
+    a: &'a [(String, String)],
+    b: &'a [(String, String)],
+) -> Option<(&'a str, &'a str)> {
     a.iter().find_map(|(x, px)| {
         b.iter()
             .find(|(_, py)| px.starts_with(py.as_str()) || py.starts_with(px.as_str()))
@@ -282,7 +285,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .collect()
     }
 
-    pub fn run(&self, p: &str, key: &str, host: &Host) -> io::Result<Step> {
+    pub fn enqueue(&self, p: &str, key: &str, host: &Host) -> io::Result<Step> {
         let merged = self.merged_before_lock(p, Some(key), host);
         let _run = self.store.lock(&format!("{p}/run"))?;
         let _slots = self.store.lock("slots")?;
@@ -569,7 +572,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(())
     }
 
-    fn ended_early(&self, w: &Value, host: &Host) -> bool {
+    pub(crate) fn ended_early(&self, w: &Value, host: &Host) -> bool {
         let task = text(w, "task_id");
         if text(w, "session").is_empty() {
             return false;

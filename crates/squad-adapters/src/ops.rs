@@ -1,0 +1,726 @@
+use crate::board::{listening, mtime};
+use crate::{home, pid_alive, wall_now, FileStore};
+use squad_core::cmds::{fix_closed, green_row, red_row, Ops, ASK};
+use squad_core::fence::{self, Want};
+use squad_core::iso;
+use squad_core::json::{dumps, parse, py_str, Value};
+use std::collections::hash_map::RandomState;
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::hash::BuildHasher;
+use std::io::{self, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const AGENT_ENV: [&str; 3] = [
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+];
+const ASK_DENY: [&str; 7] = [
+    "Bash",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Agent",
+    "Task",
+];
+const GLOB: [char; 4] = ['*', '?', '[', '{'];
+
+pub struct SystemOps {
+    pub root: PathBuf,
+    pub state: PathBuf,
+}
+
+fn var(k: &str) -> String {
+    env::var(k).unwrap_or_default()
+}
+
+fn session_id(s: &str) -> bool {
+    (1..=80).contains(&s.chars().count())
+        && s.chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+fn read_json(f: &Path) -> Value {
+    match fs::read_to_string(f).map(|t| parse(&t)) {
+        Ok(Ok(v @ Value::Obj(_))) => v,
+        _ => Value::Obj(Vec::new()),
+    }
+}
+
+fn git(d: &Path, args: &[&str]) -> Option<Output> {
+    Command::new("git")
+        .arg("-C")
+        .arg(d)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+}
+
+fn out_text(o: &Option<Output>) -> String {
+    o.as_ref()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn ok(o: &Option<Output>) -> bool {
+    o.as_ref().is_some_and(|o| o.status.success())
+}
+
+fn hex12(salt: &str) -> String {
+    format!(
+        "{:012x}",
+        RandomState::new().hash_one((salt, wall_now().to_bits())) & 0xffff_ffff_ffff
+    )
+}
+
+fn session_record(state: &Path, sid: &str) -> Option<(String, &'static str)> {
+    let job = Path::new(&var("CLAUDE_JOB_DIR"))
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !session_id(sid) && job.is_empty() {
+        return None;
+    }
+    let mine = |s: &str| s == job || !sid.is_empty() && sid.starts_with(s);
+    let mut dirs: Vec<PathBuf> = fs::read_dir(state)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    dirs.sort();
+    for d in dirs {
+        let p = d.file_name()?.to_string_lossy().into_owned();
+        for name in ["lead.id", "lead.stopping", "lead-session"] {
+            let s = fs::read_to_string(d.join(name)).unwrap_or_default();
+            let s = s.trim();
+            if !s.is_empty() && (sid == s || name != "lead-session" && mine(s)) {
+                return Some((p, "lead"));
+            }
+        }
+        let c = read_json(&d.join("coordinator.json"));
+        let session = c.get("session").and_then(Value::as_str).unwrap_or("");
+        if !session.is_empty() && !c.get("ended").is_some_and(Value::truthy) && mine(session) {
+            return Some((p, "coordinator"));
+        }
+    }
+    None
+}
+
+impl SystemOps {
+    fn repo_dir(&self, repo: &str) -> PathBuf {
+        let pf = self.root.join("repos").join(repo).join("PATH");
+        let first = fs::read_to_string(pf).unwrap_or_default();
+        let rel = first.split('\n').next().unwrap_or("").trim().to_string();
+        let rel = if rel.is_empty() {
+            repo.to_string()
+        } else {
+            rel
+        };
+        self.root.parent().unwrap_or(&self.root).join(rel)
+    }
+
+    fn health_rows(&self, repo: &str) -> Vec<Value> {
+        let f = self
+            .root
+            .join("runs/.main-health")
+            .join(format!("{repo}.jsonl"));
+        let text = String::from_utf8_lossy(&fs::read(f).unwrap_or_default()).into_owned();
+        text.lines().filter_map(|l| parse(l).ok()).collect()
+    }
+
+    fn current_sha(&self, repo: &str) -> Option<String> {
+        let d = self.repo_dir(repo);
+        if !d.is_dir() {
+            return None;
+        }
+        let head = out_text(&git(
+            &d,
+            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        ));
+        let branch = if head.is_empty() {
+            ["origin/main", "origin/master"]
+                .into_iter()
+                .find(|r| ok(&git(&d, &["rev-parse", "-q", "--verify", r])))
+                .unwrap_or("origin/main")
+                .to_string()
+        } else {
+            head
+        };
+        let sha = out_text(&git(
+            &d,
+            &[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("{branch}^{{commit}}"),
+            ],
+        ));
+        (!sha.is_empty()).then_some(sha)
+    }
+
+    fn spawn_quiet(&self, mut cmd: Command, log: &Path) -> io::Result<u32> {
+        fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
+        let out = OpenOptions::new().append(true).create(true).open(log)?;
+        let err = out.try_clone()?;
+        let mut child = cmd
+            .current_dir(&self.root)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .process_group(0)
+            .spawn()?;
+        let pid = child.id();
+        std::thread::spawn(move || child.wait());
+        Ok(pid)
+    }
+
+    fn adapter(
+        &self,
+        runner: &str,
+        role: &str,
+        op: &str,
+        args: Vec<(String, Value)>,
+    ) -> Option<Value> {
+        if runner.is_empty() {
+            return None;
+        }
+        let mut ask = vec![
+            ("contract".to_string(), Value::str("squad.adapter/v1")),
+            ("role".to_string(), Value::str(role)),
+            ("op".to_string(), Value::str(op)),
+        ];
+        ask.extend(args);
+        let mut child = Command::new(self.root.join(runner))
+            .arg("adapter")
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        child
+            .stdin
+            .take()?
+            .write_all(dumps(&Value::Obj(ask), None).as_bytes())
+            .ok()?;
+        let out = child.wait_with_output().ok()?;
+        out.status
+            .success()
+            .then(|| parse(&String::from_utf8_lossy(&out.stdout)).ok())
+            .flatten()
+    }
+}
+
+impl Ops for SystemOps {
+    fn actor(&self) -> String {
+        if !self.agent() {
+            return "owner".into();
+        }
+        if !var("SQUAD_KEY").is_empty() {
+            return format!("worker-{}", var("SQUAD_KEY"));
+        }
+        let sid = var("CLAUDE_CODE_SESSION_ID");
+        if !var("CLAUDE_JOB_DIR").is_empty() {
+            // ponytail: no wait for a lead that is still starting (Python's session_record waits up to 15 s).
+            if let Some((p, role)) = session_record(&self.state, &sid) {
+                return format!("{role}-{p}");
+            }
+        } else if !var("SQUAD_PROJECT").is_empty() {
+            let role = if var("SQUAD_ROLE") == "coordinator" {
+                "coordinator"
+            } else {
+                "lead"
+            };
+            return format!("{role}-{}", var("SQUAD_PROJECT"));
+        }
+        if session_id(&sid) {
+            format!("desktop-{}", sid.chars().take(8).collect::<String>())
+        } else {
+            "desktop".into()
+        }
+    }
+
+    fn agent(&self) -> bool {
+        if AGENT_ENV.iter().any(|k| !var(k).is_empty()) {
+            return true;
+        }
+        let mut pid = std::process::id().to_string();
+        for _ in 0..64 {
+            let Ok(o) = Command::new("/bin/ps")
+                .args(["-o", "ppid=", "-o", "comm=", "-p", &pid])
+                .output()
+            else {
+                return true;
+            };
+            let line = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let Some((ppid, comm)) = line.split_once(char::is_whitespace) else {
+                return true;
+            };
+            if !ppid.bytes().all(|c| c.is_ascii_digit()) || ppid.is_empty() {
+                return true;
+            }
+            let comm = comm.trim();
+            let base = comm.rsplit('/').next().unwrap_or(comm);
+            if base == "claude" || comm.starts_with("claude ") || comm.contains("/claude/versions/")
+            {
+                return true;
+            }
+            if ppid.parse::<i64>().unwrap_or(0) <= 1 {
+                return false;
+            }
+            pid = ppid.to_string();
+        }
+        true
+    }
+
+    fn pid(&self) -> u32 {
+        var("SQUAD_PID")
+            .trim()
+            .parse()
+            .unwrap_or_else(|_| std::process::id())
+    }
+
+    fn alive(&self, pid: i64) -> bool {
+        pid_alive(pid)
+    }
+
+    fn main_red(&self, repo: &str) -> Option<Value> {
+        let rows = self.health_rows(repo);
+        if rows.is_empty() {
+            return None;
+        }
+        let closed = |r: &Value| {
+            let (p, card) = (
+                py_str(r.get("project").unwrap_or(&Value::Null)),
+                py_str(r.get("card").unwrap_or(&Value::Null)),
+            );
+            let named = r.get("project").is_some_and(Value::truthy)
+                && r.get("card").is_some_and(Value::truthy);
+            let w = read_json(
+                &self
+                    .state
+                    .join(p)
+                    .join("workers")
+                    .join(format!("{card}.json")),
+            );
+            named && fix_closed(w.get("status").and_then(Value::as_str).unwrap_or(""))
+        };
+        red_row(&rows, self.current_sha(repo).as_deref(), closed)
+    }
+
+    fn drift(
+        &self,
+        repo: &str,
+        base: &str,
+        touches: &[(String, String)],
+    ) -> Result<Option<String>, String> {
+        let d = self.repo_dir(repo);
+        let remote = out_text(&git(&d, &["ls-remote", "--symref", "origin", "HEAD"]));
+        let named = remote.lines().find_map(|l| {
+            let rest = l.strip_prefix("ref: refs/heads/")?;
+            let (br, tail) = rest.split_once(char::is_whitespace)?;
+            (tail.trim_start() == "HEAD" || tail.trim_start().starts_with("HEAD"))
+                .then(|| br.to_string())
+        });
+        let br = named.unwrap_or_else(|| {
+            let head = out_text(&git(
+                &d,
+                &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+            ));
+            match head.strip_prefix("origin/").unwrap_or(&head) {
+                "" => "main".to_string(),
+                b => b.to_string(),
+            }
+        });
+        git(&d, &["fetch", "-q", "origin", &br]);
+        if !ok(&git(&d, &["cat-file", "-e", &format!("{base}^{{commit}}")])) {
+            return Err(format!("base: {base} is not a commit in {repo}; name one from git -C ../{repo} log origin/{br}"));
+        }
+        let paths: Vec<String> = touches
+            .iter()
+            .map(|(g, _)| {
+                if g.contains(GLOB) {
+                    format!(":(glob){g}")
+                } else {
+                    g.clone()
+                }
+            })
+            .collect();
+        let range = format!("{base}..origin/{br}");
+        let mut args = vec!["diff", "--shortstat", range.as_str(), "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let stat = git(&d, &args);
+        if !ok(&stat) {
+            let err = stat
+                .as_ref()
+                .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+                .unwrap_or_default();
+            let err: String = err.chars().take(200).collect();
+            return Err(format!(
+                "base: no origin/{br} in {repo} to compare {base} with ({err})"
+            ));
+        }
+        let changed = out_text(&stat);
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        let head = out_text(&git(&d, &["rev-parse", &format!("origin/{br}")]));
+        let short = |s: &str| s.chars().take(12).collect::<String>();
+        let (b, h) = (short(base), short(&head));
+        Ok(Some(format!(
+            "drift: origin/{br} changed its paths since base {b}: {changed}; read git -C ../{repo} diff {b}..{h}, \
+             fix the card, set base: to {h} and run it again"
+        )))
+    }
+
+    fn transcript(&self, session: &str) -> bool {
+        let Some(projects) = home().map(|h| h.join(".claude/projects")) else {
+            return false;
+        };
+        let dirs = fs::read_dir(projects).into_iter().flatten().flatten();
+        dirs.flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
+            .any(|f| {
+                let name = f.file_name().to_string_lossy().into_owned();
+                name.starts_with(session) && name.ends_with(".jsonl")
+            })
+    }
+
+    fn watcher(&self, p: &str) -> Option<u32> {
+        let pidf = self.state.join(p).join("watch.pid");
+        let had = fs::read_to_string(&pidf)
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok());
+        if had.is_some_and(pid_alive) {
+            return None;
+        }
+        let exe = env::current_exe().ok()?;
+        let mut child = Command::new(exe)
+            .args(["watch", p, "--loop"])
+            .current_dir(&self.root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .ok()?;
+        let pid = child.id();
+        std::thread::spawn(move || child.wait());
+        fs::write(pidf, format!("{pid}\n")).ok()?;
+        Some(pid)
+    }
+
+    fn listening(&self, p: &str) -> bool {
+        listening(&self.state, p)
+    }
+
+    fn root_file(&self, rel: &str) -> Option<(Vec<u8>, f64)> {
+        let f = self.root.join(rel);
+        f.is_file()
+            .then(|| fs::read(&f).ok().map(|b| (b, mtime(&f))))
+            .flatten()
+    }
+
+    fn root_append(&self, rel: &str, row: &Value) -> io::Result<()> {
+        let f = self.root.join(rel);
+        fs::create_dir_all(f.parent().unwrap_or(&self.root))?;
+        let mut out = OpenOptions::new().append(true).create(true).open(f)?;
+        out.write_all(format!("{}\n", dumps(row, None)).as_bytes())
+    }
+
+    fn main_health(&self, p: &str, repos: &[String]) {
+        let pidf = self.state.join(p).join("main-health.pid");
+        let had = fs::read_to_string(&pidf)
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok());
+        if had.is_some_and(pid_alive) {
+            return;
+        }
+        let prog = match var("SQUAD_MAIN_HEALTH") {
+            s if s.is_empty() => self.root.join("bin/main-health"),
+            s => PathBuf::from(s),
+        };
+        let mut cmd = Command::new(prog);
+        cmd.arg("--root")
+            .arg(&self.root)
+            .args(["--project", p])
+            .args(repos);
+        let log = self.state.join(p).join("logs/main-health.log");
+        if let Ok(pid) = self.spawn_quiet(cmd, &log) {
+            let _ = fs::write(pidf, format!("{pid}\n"));
+        }
+    }
+
+    fn progress(&self, w: &Value) -> u64 {
+        let size = |f: &Path| {
+            fs::metadata(f)
+                .ok()
+                .filter(|m| m.is_file())
+                .map_or(0, |m| m.len())
+        };
+        let session = w
+            .get("session")
+            .map(py_str)
+            .unwrap_or_else(|| "None".into());
+        let projects = home()
+            .map(|h| h.join(".claude/projects"))
+            .unwrap_or_default();
+        let mine: u64 = fs::read_dir(projects)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|d| size(&d.path().join(format!("{session}.jsonl"))))
+            .sum();
+        let log = w.get("log").and_then(Value::as_str).unwrap_or("");
+        mine + if log.is_empty() {
+            0
+        } else {
+            size(&self.root.join(log))
+        }
+    }
+
+    fn ask(&self, p: &str, key: &str, w: &Value, runner: &str) -> String {
+        let rel = self.shown(&format!("{p}/logs/{key}-ask.log"));
+        let field = |k: &str| w.get(k).cloned().unwrap_or(Value::Null);
+        let claude = match var("SQUAD_CLAUDE") {
+            s if s.is_empty() => "claude".to_string(),
+            s => s,
+        };
+        let args = vec![
+            ("worker_role".to_string(), Value::str("ask")),
+            ("root".to_string(), Value::str(&self.root.to_string_lossy())),
+            ("project".to_string(), Value::str(p)),
+            ("key".to_string(), Value::str(key)),
+            ("repo".to_string(), field("repo")),
+            (
+                "deny".to_string(),
+                Value::Arr(ASK_DENY.iter().map(|d| Value::str(d)).collect()),
+            ),
+            ("claude".to_string(), Value::Str(claude)),
+            ("session".to_string(), field("session")),
+            ("prompt".to_string(), Value::str(ASK)),
+            ("sim_udid".to_string(), field("sim_udid")),
+        ];
+        // ponytail: an adapter that fails asks nothing, where Python's watcher pass stops on the error.
+        let Some(prep) = self.adapter(runner, "AgentRunner", "prepare-worker", args) else {
+            return rel;
+        };
+        let argv: Vec<String> = match prep.get("argv") {
+            Some(Value::Arr(a)) => a.iter().map(py_str).collect(),
+            _ => return rel,
+        };
+        let Some((prog, rest)) = argv.split_first() else {
+            return rel;
+        };
+        let mut cmd = Command::new(prog);
+        cmd.args(rest);
+        let diff = prep.get("env").cloned().unwrap_or(Value::Null);
+        if let Some(Value::Obj(set)) = diff.get("set") {
+            for (k, v) in set {
+                cmd.env(k, py_str(v));
+            }
+        }
+        if let Some(Value::Arr(unset)) = diff.get("unset") {
+            for k in unset {
+                cmd.env_remove(py_str(k));
+            }
+        }
+        let log = self.root.join(&rel);
+        let opened = fs::create_dir_all(log.parent().unwrap_or(&self.root))
+            .and_then(|_| fs::File::create(&log))
+            .and_then(|out| Ok((out, fs::File::create(log.with_extension("err"))?)));
+        if let Ok((out, err)) = opened {
+            if let Ok(mut child) = cmd
+                .current_dir(&self.root)
+                .stdin(Stdio::null())
+                .stdout(out)
+                .stderr(err)
+                .process_group(0)
+                .spawn()
+            {
+                std::thread::spawn(move || child.wait());
+            }
+        }
+        rel
+    }
+
+    fn ship_held(&self, p: &str, runner: &str) -> Vec<String> {
+        if runner.is_empty() {
+            return Vec::new();
+        }
+        let store = FileStore::new(&self.state);
+        let mut names: Vec<String> = fs::read_dir(self.state.join(p).join("workers"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
+        names.sort();
+        let mut out = Vec::new();
+        for name in names {
+            let wf = format!("{p}/workers/{name}");
+            let w = fence::read(&store, &wf);
+            let s = |k: &str| w.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let truthy = |k: &str| w.get(k).is_some_and(Value::truthy);
+            if s("status") != "waits_owner"
+                || !truthy("waits_main")
+                || truthy("mr_url")
+                || !truthy("task_id")
+            {
+                continue;
+            }
+            let (repo, task) = (s("repo"), s("task_id"));
+            if !green_row(&self.health_rows(&repo), self.current_sha(&repo).as_deref()) {
+                continue;
+            }
+            let key = match s("key") {
+                k if k.is_empty() => name.trim_end_matches(".json").to_string(),
+                k => k,
+            };
+            let dispatch = hex12(&key);
+            let attempt = w.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
+            let mut next = w.clone();
+            next.set("dispatch", Value::str(&dispatch));
+            next.set("attempt", Value::int(attempt));
+            next.set(
+                "retry_of",
+                w.get("dispatch").cloned().unwrap_or(Value::Null),
+            );
+            let was = w.get("dispatch").cloned().unwrap_or(Value::Null);
+            let expect = [
+                ("dispatch", Want::Is(was)),
+                ("status", Want::Is(Value::str("waits_owner"))),
+            ];
+            if fence::put(&store, &wf, next, &expect).is_err() {
+                continue;
+            }
+            let r = Command::new(self.root.join(runner))
+                .arg("--then-ship")
+                .arg(&self.root)
+                .args([repo.as_str(), task.as_str(), "--"])
+                .current_dir(&self.root)
+                .stdin(Stdio::null())
+                .envs([
+                    ("SQUAD_PROJECT", p.to_string()),
+                    ("SQUAD_KEY", key.clone()),
+                    ("SQUAD_DISPATCH", dispatch.clone()),
+                    ("SQUAD_ATTEMPT", attempt.to_string()),
+                ])
+                .output();
+            let shipped = read_json(&self.root.join("runs").join(&task).join("SHIPPED.json"));
+            let mut cur = fence::read(&store, &wf);
+            if let Value::Obj(m) = &mut cur {
+                m.retain(|(k, _)| k != "waits_main" && k != "rework");
+            }
+            let mine = [("dispatch", Want::Is(Value::str(&dispatch)))];
+            let url = shipped.get("mr_url").filter(|u| u.truthy()).map(py_str);
+            let line = if let Some(url) = url {
+                let merged = shipped
+                    .get("merge")
+                    .map(py_str)
+                    .unwrap_or_default()
+                    .starts_with("merged");
+                cur.set(
+                    "status",
+                    Value::str(if merged { "done" } else { "waits_owner" }),
+                );
+                cur.set("mr_url", Value::str(&url));
+                cur.set(
+                    "risk",
+                    shipped
+                        .get("risk")
+                        .and_then(|r| r.get("level"))
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+                cur.set(
+                    "proof",
+                    shipped.get("proof").cloned().unwrap_or(Value::Null),
+                );
+                cur.set(
+                    "reason",
+                    Value::Str(format!("main is green again: {task} shipped as {url}")),
+                );
+                format!("{key}: main is green again, shipped {task} ({url})")
+            } else {
+                let why = match &r {
+                    Ok(o) => {
+                        let so = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                        let said = if so.is_empty() {
+                            String::from_utf8_lossy(&o.stderr).trim().to_string()
+                        } else {
+                            so
+                        };
+                        let tail: String = said
+                            .chars()
+                            .rev()
+                            .take(300)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .collect();
+                        if tail.is_empty() {
+                            format!("exit {}", o.status.code().unwrap_or(-1))
+                        } else {
+                            tail
+                        }
+                    }
+                    Err(e) => e.to_string(),
+                };
+                cur.set("status", Value::str("stopped"));
+                cur.set("finished", Value::str(&iso(wall_now())));
+                cur.set(
+                    "reason",
+                    Value::Str(format!(
+                        "main is green again, but {task} did not ship: {why}"
+                    )),
+                );
+                format!("{key}: main is green again, but {task} did not ship")
+            };
+            if fence::put(&store, &wf, cur, &mine).is_ok() {
+                out.push(line);
+            }
+        }
+        out
+    }
+
+    fn shown(&self, state_path: &str) -> String {
+        let rel = self.state.strip_prefix(&self.root).unwrap_or(&self.state);
+        rel.join(state_path).to_string_lossy().into_owned()
+    }
+
+    fn not_listening(&self, p: &str) -> String {
+        format!(
+            "the lead is not listening: open its session (claude attach squad-{p}, or the /squad session); the task \
+             waits in inbox/"
+        )
+    }
+
+    fn stop_session(&self, session: &str) -> Result<(), String> {
+        let claude = match var("SQUAD_CLAUDE") {
+            s if s.is_empty() => "claude".to_string(),
+            s => s,
+        };
+        let r = Command::new(claude)
+            .args(["stop", session])
+            .current_dir(&self.root)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("claude stop: {e}"))?;
+        if r.status.success() {
+            return Ok(());
+        }
+        let err = String::from_utf8_lossy(&r.stderr).trim().to_string();
+        let said = if err.is_empty() {
+            String::from_utf8_lossy(&r.stdout).trim().to_string()
+        } else {
+            err
+        };
+        Err(format!("claude stop: {said}"))
+    }
+}

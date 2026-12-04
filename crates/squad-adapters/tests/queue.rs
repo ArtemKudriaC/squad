@@ -234,12 +234,12 @@ fn run_on_a_card_that_cannot_start_writes_one_queue_entry() {
     w.cap(1);
     w.running("p", "busy", "");
     w.card("p", "k", "priority: 2");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(Engine::enqueue(&w.engine(T0), "p", "k", &w.host()).unwrap());
     assert_eq!(
         (e.kind.as_str(), e.text.as_str()),
         ("slots", "1 workers run")
     );
-    waiting(w.engine(T0 + 30.0).run("p", "k", &w.host()).unwrap());
+    waiting(w.engine(T0 + 30.0).enqueue("p", "k", &w.host()).unwrap());
     let raw = fs::read_to_string(w.dir.join("p/queue.json")).unwrap();
     assert_eq!(
         raw,
@@ -256,7 +256,7 @@ fn run_starts_a_card_that_can_start_and_leaves_no_entry() {
     let w = World::new("start-now");
     w.card("p", "k", "");
     assert_eq!(
-        w.engine(T0).run("p", "k", &w.host()).unwrap(),
+        w.engine(T0).enqueue("p", "k", &w.host()).unwrap(),
         Step::Started("k".into())
     );
     assert_eq!(w.started(), vec!["p/k"]);
@@ -270,7 +270,7 @@ fn the_project_cap_holds_until_a_slot_is_free() {
     w.cap(1);
     w.running("p", "busy", "");
     w.card("p", "k", "");
-    waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     let e = w.engine(T0 + 60.0);
     assert_eq!(
         blockers(&e.tick("p", &w.host()).unwrap()),
@@ -290,7 +290,7 @@ fn the_machine_cap_counts_every_project() {
     fs::write(w.dir.join("config.json"), r#"{"max_workers": 1}"#).unwrap();
     w.running("other", "busy", "");
     w.card("p", "k", "");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "machine");
     assert_eq!(e.text, "the machine runs 1 of 1 workers");
     fs::write(w.dir.join("config.json"), r#"{"max_workers": 2}"#).unwrap();
@@ -303,7 +303,7 @@ fn the_load_limit_is_twice_the_cpu_count_unless_set() {
     let mut w = World::new("load");
     w.card("p", "k", "");
     w.load = FakeLoad(Some(8.0), 4);
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "load");
     assert_eq!(e.text, "the 1-minute load average 8.00 is not below 8");
     w.load = FakeLoad(Some(7.9), 4);
@@ -331,14 +331,14 @@ fn a_running_card_that_shares_a_touches_path_holds_it() {
     .unwrap();
     w.card("p", "k", "touches: crates/core/src/lib.rs");
     w.card("p", "free", "touches: tests/a.rs");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "touches");
     assert_eq!(
         e.text,
         "touches: crates/core/src/lib.rs overlaps crates/** of busy in r"
     );
     assert_eq!(
-        w.engine(T0).run("p", "free", &w.host()).unwrap(),
+        w.engine(T0).enqueue("p", "free", &w.host()).unwrap(),
         Step::Started("free".into())
     );
 }
@@ -351,7 +351,7 @@ fn every_after_card_must_merge_first() {
     w.worker("p", "a", r#"{"status": "done"}"#);
     w.worker("p", "b", r#"{"status": "running", "repo": "r", "pid": 1}"#);
     w.card("p", "k", "after: a, b");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "after");
     assert_eq!(e.text, "after b, which has not merged (running)");
     w.worker("p", "b", r#"{"status": "done"}"#);
@@ -368,7 +368,7 @@ fn the_blocker_is_updated_every_tick() {
     w.running("p", "busy", "");
     w.card("p", "k", "");
     assert_eq!(
-        waiting(w.engine(T0).run("p", "k", &w.host()).unwrap()).kind,
+        waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap()).kind,
         "slots"
     );
     w.worker("p", "busy", r#"{"status": "done"}"#);
@@ -389,9 +389,9 @@ fn higher_priority_first_then_older() {
     w.card("p", "old", "");
     w.card("p", "new", "");
     w.card("p", "top", "priority: 5");
-    w.engine(T0).run("p", "old", &w.host()).unwrap();
-    w.engine(T0 + 1.0).run("p", "new", &w.host()).unwrap();
-    w.engine(T0 + 2.0).run("p", "top", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "old", &w.host()).unwrap();
+    w.engine(T0 + 1.0).enqueue("p", "new", &w.host()).unwrap();
+    w.engine(T0 + 2.0).enqueue("p", "top", &w.host()).unwrap();
     w.worker("p", "busy", r#"{"status": "done"}"#);
     let steps = w.engine(T0 + 3.0).tick("p", &w.host()).unwrap();
     assert_eq!(
@@ -420,7 +420,7 @@ fn a_card_blocked_on_touches_or_after_never_blocks_the_cards_behind_it() {
     w.card("p", "third", "");
     w.load = FakeLoad(Some(100.0), 1);
     for k in ["first", "second", "third"] {
-        w.engine(T0).run("p", k, &w.host()).unwrap();
+        w.engine(T0).enqueue("p", k, &w.host()).unwrap();
     }
     w.load = FakeLoad(Some(0.1), 1);
     let steps = w.engine(T0).tick("p", &w.host()).unwrap();
@@ -442,7 +442,7 @@ fn one_tick_starts_no_more_cards_than_free_slots() {
     w.load = FakeLoad(Some(100.0), 1);
     for k in ["a", "b", "c", "d"] {
         w.card("p", k, "");
-        w.engine(T0).run("p", k, &w.host()).unwrap();
+        w.engine(T0).enqueue("p", k, &w.host()).unwrap();
     }
     w.load = FakeLoad(Some(0.1), 1);
     let steps = w.engine(T0).tick("p", &w.host()).unwrap();
@@ -465,7 +465,7 @@ fn two_ticks_at_once_never_pass_a_cap() {
     let keys = ["a", "b", "c", "d", "e"];
     for k in keys {
         w.card("p", k, "");
-        w.engine(T0).run("p", k, &w.host()).unwrap();
+        w.engine(T0).enqueue("p", k, &w.host()).unwrap();
     }
     w.load = FakeLoad(Some(0.1), 1);
     w.launch.pause_ms = 50;
@@ -494,7 +494,7 @@ fn a_cancelled_or_needs_owner_after_card_is_a_dead_end_at_once() {
         w.card("p", "a", "");
         w.worker("p", "a", &format!(r#"{{"status": "{status}"}}"#));
         w.card("p", "k", "after: a");
-        let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+        let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
         assert_eq!(e.kind, "waits_owner");
         assert_eq!(e.text, format!("after a is {status}"));
         w.engine(T0 + 60.0).tick("p", &w.host()).unwrap();
@@ -521,9 +521,11 @@ fn a_dead_end_is_in_the_digest_and_so_is_a_card_waiting_over_two_hours() {
     w.card("p", "slow", "");
     w.card("p", "fresh", "");
     w.load = FakeLoad(Some(100.0), 1);
-    w.engine(T0).run("p", "dead", &w.host()).unwrap();
-    w.engine(T0).run("p", "slow", &w.host()).unwrap();
-    w.engine(T0 + 7000.0).run("p", "fresh", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "dead", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "slow", &w.host()).unwrap();
+    w.engine(T0 + 7000.0)
+        .enqueue("p", "fresh", &w.host())
+        .unwrap();
     let keys: Vec<String> = w
         .engine(T0 + 7201.0)
         .digest("p")
@@ -563,7 +565,7 @@ fn a_merged_merge_request_counts_as_done_whatever_the_record_says() {
     .says("u/c", &[None, Some("merged")]);
     w.card("p", "k", "after: a b c");
     assert_eq!(
-        w.engine(T0).run("p", "k", &w.host()).unwrap(),
+        w.engine(T0).enqueue("p", "k", &w.host()).unwrap(),
         Step::Started("k".into())
     );
 }
@@ -579,7 +581,7 @@ fn a_forge_that_cannot_be_read_is_asked_again_before_the_card_counts_unmerged() 
     );
     w.forge = FakeForge::default().says("u/a", &[None, None, None, Some("merged")]);
     w.card("p", "k", "after: a");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.text, "after a, which has not merged (waits_owner)");
     assert_eq!(*w.forge.reads.lock().unwrap(), 3);
 }
@@ -590,8 +592,8 @@ fn an_owner_cancel_or_block_removes_the_card_from_the_queue() {
     w.card("p", "x", "");
     w.card("p", "y", "");
     w.load = FakeLoad(Some(100.0), 1);
-    w.engine(T0).run("p", "x", &w.host()).unwrap();
-    w.engine(T0).run("p", "y", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "x", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "y", &w.host()).unwrap();
     let rec = w.file("p/workers/x.json");
     let Value::Obj(mut m) = rec else { panic!() };
     m.retain(|(k, _)| k != "status");
@@ -613,7 +615,7 @@ fn an_owner_cancel_or_block_removes_the_card_from_the_queue() {
     assert!(w.engine(T0).queue("p").is_empty());
     w.load = FakeLoad(Some(0.1), 1);
     assert_eq!(
-        w.engine(T0 + 900.0).run("p", "y", &w.host()).unwrap(),
+        w.engine(T0 + 900.0).enqueue("p", "y", &w.host()).unwrap(),
         Step::Started("y".into())
     );
 }
@@ -628,7 +630,7 @@ fn the_owner_runs_a_card_that_went_to_them_again() {
         r#"{"status": "needs_owner", "attempt": 2, "dispatch": "abc"}"#,
     );
     assert_eq!(
-        w.engine(T0).run("p", "k", &w.host()).unwrap(),
+        w.engine(T0).enqueue("p", "k", &w.host()).unwrap(),
         Step::Started("k".into())
     );
     let rec = w.file("p/workers/k.json");
@@ -642,7 +644,7 @@ fn a_worker_that_does_not_start_keeps_its_entry_and_frees_the_slot() {
     let mut w = World::new("no-start");
     w.launch.fail = Some("no command".into());
     w.card("p", "k", "");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "start");
     assert_eq!(e.text, "the worker did not start: no command");
     assert_eq!(w.status("p", "k"), "queued");
@@ -655,7 +657,7 @@ fn run_refuses_what_python_refuses() {
     w.card("p", "fin", "");
     w.worker("p", "fin", r#"{"status": "done"}"#);
     let e = w.engine(T0);
-    let refused = |k: &str| match e.run("p", k, &w.host()).unwrap() {
+    let refused = |k: &str| match e.enqueue("p", k, &w.host()).unwrap() {
         Step::Refused(_, why) => why,
         other => panic!("{other:?}"),
     };
@@ -744,7 +746,7 @@ fn the_forge_is_read_before_the_locks_are_taken() {
     .says("u/a", &[Some("open"), Some("merged")]);
     w.card("p", "k", "after: a");
     assert_eq!(
-        waiting(w.engine(T0).run("p", "k", &w.host()).unwrap()).kind,
+        waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap()).kind,
         "after"
     );
     let steps = w.engine(T0).tick("p", &w.host()).unwrap();
@@ -760,7 +762,7 @@ fn a_dead_end_starts_once_its_after_card_is_done() {
     w.worker("p", "a", r#"{"status": "needs_owner"}"#);
     w.card("p", "k", "after: a");
     assert_eq!(
-        waiting(w.engine(T0).run("p", "k", &w.host()).unwrap()).kind,
+        waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap()).kind,
         "waits_owner"
     );
     w.worker("p", "a", r#"{"status": "done"}"#);
@@ -775,7 +777,7 @@ fn a_workers_dir_that_cannot_be_read_fails_the_tick_and_starts_nothing() {
     w.running("other", "busy", "");
     w.card("p", "k", "");
     w.load = FakeLoad(Some(100.0), 1);
-    w.engine(T0).run("p", "k", &w.host()).unwrap();
+    w.engine(T0).enqueue("p", "k", &w.host()).unwrap();
     w.load = FakeLoad(Some(0.1), 1);
     let dir = w.dir.join("other/workers");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
@@ -808,7 +810,7 @@ fn the_project_cap_comes_from_squad_yaml_over_model_json() {
     squad_yaml(&w, "p", 1);
     w.running("p", "busy", "");
     w.card("p", "k", "");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(
         (e.kind.as_str(), e.text.as_str()),
         ("slots", "1 workers run")
@@ -824,7 +826,7 @@ fn the_machine_cap_from_machine_yaml_wins_over_the_sum_of_project_caps() {
         squad_yaml(&w, p, 3);
         for k in ["a", "b", "c"] {
             w.card(p, k, "");
-            waiting_or_started(w.engine(T0).run(p, k, &w.host()).unwrap());
+            waiting_or_started(w.engine(T0).enqueue(p, k, &w.host()).unwrap());
         }
     }
     assert_eq!(w.started(), vec!["p/a", "p/b", "p/c", "q/a"]);
@@ -833,7 +835,7 @@ fn the_machine_cap_from_machine_yaml_wins_over_the_sum_of_project_caps() {
         blockers(&steps),
         vec![pair("b", "machine"), pair("c", "machine")]
     );
-    let e = waiting(w.engine(T0 + 60.0).run("q", "b", &w.host()).unwrap());
+    let e = waiting(w.engine(T0 + 60.0).enqueue("q", "b", &w.host()).unwrap());
     assert_eq!(e.text, "the machine runs 4 of 4 workers");
 }
 
@@ -850,7 +852,7 @@ fn the_load_limit_comes_from_machine_yaml_and_env_wins() {
     w.card("p", "k", "");
     w.load = FakeLoad(Some(5.5), 4);
     w.machine = machine_yaml("  load:\n    max: 5.5\n");
-    let e = waiting(w.engine(T0).run("p", "k", &w.host()).unwrap());
+    let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.text, "the 1-minute load average 5.50 is not below 5.5");
     w.load_max = Some(6.0);
     assert_eq!(

@@ -31,6 +31,9 @@ pub trait Clock {
     fn sleep(&self, secs: f64) {
         std::thread::sleep(std::time::Duration::from_secs_f64(secs.max(0.0)));
     }
+    fn stamp(&self, t: f64) -> String {
+        iso(t).replace(['-', ':', 'Z'], "")
+    }
 }
 
 pub const LEASE_SEC: f64 = 300.0;
@@ -203,6 +206,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         project("repos", argv(&cfg.repos));
         project("worker.command", argv(&cfg.worker_command));
         project("worker.resume", argv(&cfg.worker_resume));
+        project("rust", Value::Bool(cfg.rust));
         for (name, r) in &cfg.secrets {
             project(&format!("secrets.{name}"), Value::str(r));
         }
@@ -260,4 +264,22 @@ pub fn setting(set: &[Setting], key: &str) -> f64 {
         .find(|s| s.key == key)
         .and_then(|s| s.value.as_f64())
         .unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixed;
+
+    impl Clock for Fixed {
+        fn now(&self) -> f64 {
+            0.0
+        }
+    }
+
+    #[test]
+    fn stamp_defaults_to_the_utc_inbox_name_form() {
+        assert_eq!(Clock::stamp(&Fixed, 1_764_806_405.0), "20251204T000005");
+    }
 }

@@ -69,7 +69,7 @@ pub fn status_text(st: &Value) -> String {
     format!("{head}\n{body}")
 }
 
-fn mtime(f: &Path) -> f64 {
+pub fn mtime(f: &Path) -> f64 {
     fs::metadata(f)
         .and_then(|m| m.modified())
         .ok()
@@ -77,7 +77,7 @@ fn mtime(f: &Path) -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-fn listening(state: &Path, p: &str) -> bool {
+pub fn listening(state: &Path, p: &str) -> bool {
     let d = state.join(p);
     if d.join("lead.asleep").is_file() {
         return false;

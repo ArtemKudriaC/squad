@@ -1,0 +1,1721 @@
+use crate::fence::{self, FenceError, Want, FINAL};
+use crate::journal::{first_line, iso_epoch, jsonl, obj, or_empty};
+use crate::json::{dumps, parse, py_float, py_str, Value};
+use crate::queue::{overlap, scope, text, whole, Host, MACHINE_CAP, RESTART_MAX};
+use crate::status::{lead_repos, project_cap, queue_id};
+use crate::{iso, slug, Clock, Engine, Store, LEASE_SEC};
+use std::collections::hash_map::RandomState;
+use std::collections::HashMap;
+use std::hash::BuildHasher;
+use std::io;
+
+pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel"];
+pub const STALL_SEC: f64 = 15.0 * 60.0;
+const SLEEP_MIN_SEC: f64 = 60.0;
+const MAX_FAILURES: f64 = 3.0;
+const OPEN_DONE: [&str; 3] = ["done", "cancelled", "stopped"];
+const REWORK_PASS: [&str; 2] = ["all-met", "all-met-with-unverified"];
+pub const ASK: &str =
+    "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
+                       waiting for, and what would unblock you? Run no tool.";
+
+pub trait Ops {
+    fn actor(&self) -> String;
+    fn agent(&self) -> bool;
+    fn pid(&self) -> u32;
+    fn alive(&self, pid: i64) -> bool;
+    fn main_red(&self, repo: &str) -> Option<Value>;
+    fn drift(
+        &self,
+        repo: &str,
+        base: &str,
+        touches: &[(String, String)],
+    ) -> Result<Option<String>, String>;
+    fn transcript(&self, session: &str) -> bool;
+    fn watcher(&self, p: &str) -> Option<u32>;
+    fn listening(&self, p: &str) -> bool;
+    fn root_file(&self, rel: &str) -> Option<(Vec<u8>, f64)>;
+    fn root_append(&self, rel: &str, row: &Value) -> io::Result<()>;
+    fn main_health(&self, p: &str, repos: &[String]);
+    fn progress(&self, w: &Value) -> u64;
+    fn ask(&self, p: &str, key: &str, w: &Value, runner: &str) -> String;
+    fn ship_held(&self, p: &str, runner: &str) -> Vec<String>;
+    fn stop_session(&self, session: &str) -> Result<(), String>;
+    fn shown(&self, state_path: &str) -> String;
+    fn not_listening(&self, p: &str) -> String;
+}
+
+#[derive(Debug)]
+pub struct Exit(pub String);
+
+impl From<io::Error> for Exit {
+    fn from(e: io::Error) -> Self {
+        Exit(format!("squad: {e}"))
+    }
+}
+
+fn pid_of(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Num(t) => t.parse::<f64>().ok().map(|f| f as i64),
+        Value::Str(s) => s.trim().parse().ok(),
+        Value::Bool(b) => Some(i64::from(*b)),
+        _ => None,
+    }
+}
+
+fn attempt_of(w: &Value) -> [(&'static str, Want); 2] {
+    let f = |k| Want::Is(w.get(k).cloned().unwrap_or(Value::Null));
+    [("dispatch", f("dispatch")), ("attempt", f("attempt"))]
+}
+
+fn without(v: &Value, drop: &[&str]) -> Value {
+    match v {
+        Value::Obj(m) => Value::Obj(
+            m.iter()
+                .filter(|(k, _)| !drop.contains(&k.as_str()))
+                .cloned()
+                .collect(),
+        ),
+        _ => obj(),
+    }
+}
+
+fn only(v: &Value, keep: &[&str]) -> Value {
+    match v {
+        Value::Obj(m) => Value::Obj(
+            m.iter()
+                .filter(|(k, _)| keep.contains(&k.as_str()))
+                .cloned()
+                .collect(),
+        ),
+        _ => obj(),
+    }
+}
+
+fn spent(w: &Value) -> bool {
+    w.get("failures")
+        .filter(|v| v.truthy())
+        .and_then(Value::as_f64)
+        .is_some_and(|n| n >= MAX_FAILURES)
+}
+
+fn null_or(s: &str) -> Value {
+    if s.is_empty() {
+        Value::Null
+    } else {
+        Value::str(s)
+    }
+}
+
+fn truthy(v: &Value, k: &str) -> bool {
+    v.get(k).is_some_and(Value::truthy)
+}
+
+fn line_of<'a>(out: &'a [String], key: &str) -> Option<&'a String> {
+    out.iter().find(|x| {
+        ["started ", "waiting ", "refused "].iter().any(|v| {
+            x.strip_prefix(v)
+                .and_then(|r| r.strip_prefix(key))
+                .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
+    })
+}
+
+fn after_keys(after: &str) -> Vec<&str> {
+    after
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .collect()
+}
+
+pub fn red_row(
+    rows: &[Value],
+    sha: Option<&str>,
+    closed: impl Fn(&Value) -> bool,
+) -> Option<Value> {
+    let last = rows
+        .last()
+        .filter(|r| sha.is_none_or(|s| r.get("sha").and_then(Value::as_str) == Some(s)))?;
+    if !truthy(last, "red") || closed(last) {
+        return None;
+    }
+    Some(last.clone())
+}
+
+pub fn green_row(rows: &[Value], sha: Option<&str>) -> bool {
+    rows.last()
+        .filter(|r| sha.is_none_or(|s| r.get("sha").and_then(Value::as_str) == Some(s)))
+        .is_some_and(|r| r.get("red") == Some(&Value::Bool(false)))
+}
+
+pub fn fix_closed(status: &str) -> bool {
+    OPEN_DONE.contains(&status)
+}
+
+impl<S: Store, C: Clock> Engine<S, C> {
+    fn save(&self, path: &str, data: &Value) -> io::Result<()> {
+        self.store.write(path, dumps(data, Some(1)).as_bytes())
+    }
+
+    fn put(&self, p: &str, key: &str, data: Value, expect: &[(&str, Want)]) -> io::Result<bool> {
+        match fence::put(
+            &self.store,
+            &format!("{p}/workers/{key}.json"),
+            data,
+            expect,
+        ) {
+            Ok(_) => Ok(true),
+            Err(FenceError::Io(e)) => Err(e),
+            Err(FenceError::Refused(why)) => {
+                eprintln!("squad: {p}/{key}: transition refused: {why}");
+                Ok(false)
+            }
+        }
+    }
+
+    fn open_batch(&self, p: &str) -> io::Result<Option<Value>> {
+        Ok(self
+            .batches(p)?
+            .into_iter()
+            .rev()
+            .find(|b| !truthy(b, "finished")))
+    }
+
+    fn new_batch(&self, p: &str) -> io::Result<Value> {
+        let top = self
+            .batches(p)?
+            .iter()
+            .filter_map(|b| b.get("id").and_then(Value::as_f64))
+            .fold(0.0, f64::max) as i64;
+        Ok(Value::Obj(vec![
+            ("id".into(), Value::int(top + 1)),
+            ("started".into(), Value::str(&iso(self.clock.now()))),
+            ("keys".into(), Value::Arr(Vec::new())),
+            ("finished".into(), Value::Null),
+            ("report".into(), Value::Null),
+        ]))
+    }
+
+    fn save_batch(&self, p: &str, b: &Value) -> io::Result<()> {
+        let id = py_str(b.get("id").unwrap_or(&Value::Null));
+        self.save(&format!("{p}/batches/{id}.json"), b)
+    }
+
+    fn join_batch(b: &mut Value, keys: &[String]) {
+        let mut have = match b.get("keys") {
+            Some(Value::Arr(a)) => a.clone(),
+            _ => Vec::new(),
+        };
+        for k in keys {
+            if !have.iter().any(|x| x.as_str() == Some(k)) {
+                have.push(Value::str(k));
+            }
+        }
+        b.set("keys", Value::Arr(have));
+    }
+
+    fn batch_keys(b: &Value) -> Vec<String> {
+        match b.get("keys") {
+            Some(Value::Arr(a)) => a.iter().map(py_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn end_batch(&self, p: &str, b: &mut Value) -> io::Result<Vec<String>> {
+        let ws: Vec<Value> = Self::batch_keys(b)
+            .iter()
+            .map(|k| self.record(p, k))
+            .collect();
+        let busy = ws.iter().any(|w| {
+            let s = text(w, "status");
+            s == "running"
+                || s == "queued" && text(w, "hold") != "after"
+                || s == "waits_owner" && truthy(w, "waits_main")
+        });
+        if truthy(b, "finished") || busy {
+            return Ok(Vec::new());
+        }
+        let now = self.clock.now();
+        b.set("finished", Value::str(&iso(now)));
+        self.save_batch(p, b)?;
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for w in &ws {
+            let s = py_str(w.get("status").unwrap_or(&Value::Null));
+            match counts.iter_mut().find(|(have, _)| *have == s) {
+                Some(slot) => slot.1 += 1,
+                None => counts.push((s, 1)),
+            }
+        }
+        counts.sort();
+        let parts: Vec<String> = counts.iter().map(|(s, n)| format!("{n} {s}")).collect();
+        let summary = format!("{} cards: {}", ws.len(), parts.join(", "));
+        let id = py_str(b.get("id").unwrap_or(&Value::Null));
+        let note = format!(
+            "squad: batch {id} finished ({summary}). Run bin/squad report {p} --batch {id}, add your \
+             Decided-for-you lines on stdin, and show the owner its text.\n"
+        );
+        let name = format!("{p}/inbox/{}-batch-{id}.md", self.clock.stamp(now));
+        self.store.write(&name, note.as_bytes())?;
+        Ok(vec![format!(
+            "batch {id} finished; the lead has a wake in inbox/"
+        )])
+    }
+
+    pub fn run(
+        &self,
+        p: &str,
+        keys: &[String],
+        host: &Host,
+        ops: &dyn Ops,
+    ) -> io::Result<Vec<String>> {
+        let run = self.store.lock(&format!("{p}/run"))?;
+        let mut out = self.start_cards(p, keys, host, ops)?;
+        for k in keys {
+            if let Some(line) = line_of(&out, k).cloned() {
+                if self.carded(p, k) {
+                    self.journal_event(p, k, "run", &ops.actor(), Value::Str(line), vec![])?;
+                }
+            }
+        }
+        let all = out.join("\n");
+        let joined: Vec<String> = keys
+            .iter()
+            .filter(|k| {
+                matches!(text(&self.record(p, k), "status"), "running" | "queued")
+                    || all.contains(&format!("refused {k}: bin/drain did not start"))
+            })
+            .cloned()
+            .collect();
+        let mut open = false;
+        if !joined.is_empty() {
+            let mut b = match self.open_batch(p)? {
+                Some(b) => b,
+                None => self.new_batch(p)?,
+            };
+            Self::join_batch(&mut b, &joined);
+            self.save_batch(p, &b)?;
+            out.extend(self.end_batch(p, &mut b)?);
+            open = !truthy(&b, "finished");
+        }
+        drop(run);
+        if open {
+            if let Some(w) = ops.watcher(p) {
+                out.push(format!("watcher {w}"));
+            }
+        }
+        Ok(out)
+    }
+
+    fn holder(&self, p: &str, key: &str, ops: &dyn Ops) -> io::Result<Option<Value>> {
+        let f = format!("{p}/locks/{key}");
+        if !self.exists(&f) {
+            return Ok(None);
+        }
+        let h = fence::read(&self.store, &f);
+        if truthy(&h, "pid") && !pid_of(h.get("pid")).is_some_and(|n| ops.alive(n)) {
+            self.store.take(&f)?;
+            return Ok(None);
+        }
+        Ok(Some(h))
+    }
+
+    fn running_records(&self) -> io::Result<Vec<(String, Value)>> {
+        let mut out = Vec::new();
+        for q in self.store.list("")? {
+            for f in self.store.list(&format!("{q}/workers"))? {
+                if let Some(k) = f.strip_suffix(".json") {
+                    let w = self.record(&q, k);
+                    if text(&w, "status") == "running" {
+                        out.push((q.clone(), w));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn start_cards(
+        &self,
+        p: &str,
+        keys: &[String],
+        host: &Host,
+        ops: &dyn Ops,
+    ) -> io::Result<Vec<String>> {
+        let _slots = self.store.lock("slots")?;
+        let allowed = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
+        let cap = project_cap(self, p);
+        let mcap = whole(
+            fence::read(&self.store, "config.json").get("max_workers"),
+            MACHINE_CAP,
+        );
+        let mut busy = self
+            .workers(p)?
+            .iter()
+            .filter(|w| text(w, "status") == "running")
+            .count() as i64;
+        type Claim = (String, String, String, Vec<(String, String)>);
+        let mut claimed: Vec<Claim> = self
+            .running_records()?
+            .into_iter()
+            .map(|(q, w)| {
+                let k = text(&w, "key").to_string();
+                let touches = self
+                    .card(&q, &k)
+                    .and_then(|c| c.get("touches").map(String::from));
+                (
+                    q,
+                    text(&w, "repo").to_string(),
+                    k,
+                    scope(&touches.unwrap_or_default()),
+                )
+            })
+            .collect();
+        let mut out = Vec::new();
+        for key in keys {
+            let rel = ops.shown(&format!("{p}/cards/{key}.md"));
+            let card_text = slug(key, 200)
+                .then(|| self.store.read(&format!("{p}/cards/{key}.md")).ok())
+                .flatten()
+                .map(|b| String::from_utf8_lossy(&b).into_owned());
+            let repo = card_text.as_deref().and_then(|t| {
+                t.split('\n').find_map(|l| {
+                    let v = l.strip_prefix("repo:")?.trim_start_matches([' ', '\t']);
+                    let word: String = v.chars().take_while(|c| !c.is_whitespace()).collect();
+                    (!word.is_empty()).then_some(word)
+                })
+            });
+            let meta = self.card(p, key);
+            let m = |k: &str| {
+                meta.as_ref()
+                    .and_then(|c| c.get(k))
+                    .unwrap_or("")
+                    .to_string()
+            };
+            let mut restarts = fence::read(&self.store, &format!("{p}/restarts.json"));
+            let old = self.record(p, key);
+            let status = text(&old, "status").to_string();
+            let unstarted =
+                status == "failed" && text(&old, "reason").starts_with("bin/drain did not start");
+            let field = |k: &str| old.get(k).cloned().unwrap_or(Value::Null);
+            let from_queue = status == "queued" || unstarted;
+            let prior = field(if from_queue { "prior_status" } else { "status" });
+            let prior_why = field(if from_queue { "prior_reason" } else { "reason" });
+            let mut as_prior = old.clone();
+            as_prior.set("status", prior.clone());
+            let cut = prior.as_str() == Some("interrupted")
+                || prior.as_str() == Some("failed") && self.ended_early(&as_prior, host);
+            let n = restarts.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
+            let reasons = match restarts.get("_why").and_then(|w| w.get(key)) {
+                Some(Value::Arr(a)) => a.clone(),
+                _ => Vec::new(),
+            };
+            let (again, over) = (cut && n < RESTART_MAX, cut && n >= RESTART_MAX);
+            let mine = scope(&m("touches"));
+            let hit = claimed.iter().find_map(|(q, r, k, s)| {
+                (Some(r) == repo.as_ref() && (q.as_str(), k.as_str()) != (p, key.as_str()))
+                    .then(|| {
+                        overlap(&mine, s).map(|(x, y)| (k.clone(), x.to_string(), y.to_string()))
+                    })
+                    .flatten()
+            });
+            let (after, base) = (m("after"), m("base"));
+            let refuse =
+                |out: &mut Vec<String>, why: String| out.push(format!("refused {key}: {why}"));
+            let Some(repo) = repo else {
+                refuse(&mut out, format!("no {rel} with a repo: line"));
+                continue;
+            };
+            if !allowed.contains(&repo) {
+                let names = if allowed.is_empty() {
+                    "none".to_string()
+                } else {
+                    allowed.join(", ")
+                };
+                refuse(
+                    &mut out,
+                    format!("{repo} is not in SQUAD.md repos: ({names})"),
+                );
+                continue;
+            }
+            if m("title").is_empty() {
+                let why = format!(
+                    "no title: line in {rel}; add one sentence in the owner's language that says what the card does"
+                );
+                refuse(&mut out, why);
+                continue;
+            }
+            if text(&self.record(p, key), "status") == "running" {
+                refuse(&mut out, format!("a worker runs it; bin/squad status {p}"));
+                continue;
+            }
+            if let Some(h) = self.holder(p, key, ops)? {
+                let who = if truthy(&h, "rework") {
+                    "a rework round holds"
+                } else {
+                    "a worker still holds"
+                };
+                refuse(
+                    &mut out,
+                    format!("{who} its lock (locks/{key}); run it again once the round ends"),
+                );
+                continue;
+            }
+            if FINAL.contains(&status.as_str()) {
+                refuse(
+                    &mut out,
+                    format!("it is {status}, a final state; a new card asks for more work"),
+                );
+                continue;
+            }
+            let now = self.clock.now();
+            if over && ops.agent() {
+                let why = format!(
+                    "stopped {} times before its result; it goes to the owner",
+                    n + 1
+                );
+                let was: Vec<String> = reasons
+                    .iter()
+                    .chain(old.get("reason"))
+                    .filter(|r| r.truthy())
+                    .map(py_str)
+                    .collect();
+                let mut data = old.clone();
+                data.set("status", Value::str("needs_owner"));
+                data.set("hold", Value::Null);
+                data.set("finished", Value::str(&iso(now)));
+                data.set(
+                    "reason",
+                    Value::Str(format!("{why} (was: {})", was.join("; "))),
+                );
+                self.put(p, key, data, &attempt_of(&old))?;
+                refuse(
+                    &mut out,
+                    format!("{why}, whose bin/squad run {p} {key} starts it again"),
+                );
+                continue;
+            }
+            if (status == "needs_owner" || spent(&old) && !again) && ops.agent() {
+                if status != "needs_owner" {
+                    let was = py_str(old.get("reason").unwrap_or(&Value::Null));
+                    let mut data = old.clone();
+                    data.set("status", Value::str("needs_owner"));
+                    data.set("hold", Value::Null);
+                    data.set("finished", Value::str(&iso(now)));
+                    let why =
+                        format!("3 failed attempts in a row; it goes to the owner (was: {was})");
+                    data.set("reason", Value::Str(why));
+                    self.put(p, key, data, &attempt_of(&old))?;
+                }
+                let why = format!(
+                    "3 failed attempts in a row; it goes to the owner, whose bin/squad run {p} {key} starts it again"
+                );
+                refuse(&mut out, why);
+                continue;
+            }
+            if after_keys(&after).contains(&key.as_str()) {
+                refuse(&mut out, "its after: names the card itself".into());
+                continue;
+            }
+            let waits: Vec<&str> = after_keys(&after)
+                .into_iter()
+                .filter(|k| !k.is_empty() && !self.merged(p, k, host))
+                .collect();
+            let red = if !waits.is_empty() || key.starts_with(&format!("fix-main-{repo}-")) {
+                None
+            } else {
+                ops.main_red(&repo)
+            };
+            let drift = if waits.is_empty() && red.is_none() && hit.is_none() && !base.is_empty() {
+                Some(ops.drift(&repo, &base, &mine))
+            } else {
+                None
+            };
+            let until = text(&old, "until").to_string();
+            let held: Option<(&str, String)> = if let Some(k) = waits.first() {
+                let st = match text(&self.record(p, k), "status") {
+                    "" => "no worker yet".to_string(),
+                    s => s.to_string(),
+                };
+                Some((
+                    "after",
+                    format!("after {k}, which has not merged ({st}); run it again once it merges"),
+                ))
+            } else if let Some(red) = red {
+                let sha7: String = py_str(red.get("sha").unwrap_or(&Value::Null))
+                    .chars()
+                    .take(7)
+                    .collect();
+                let fix = match red.get("card").filter(|c| c.truthy()) {
+                    Some(c) => py_str(c),
+                    None => format!("fix-main-{repo}-{sha7}"),
+                };
+                Some(("main", format!("main red at {sha7}; {fix} first")))
+            } else if let Some((k, x, y)) = hit {
+                let why = format!("touches: {x} overlaps {y} of {k} in {repo}; run it again when {k} leaves running");
+                Some(("touches", why))
+            } else if let Some(Err(why)) = drift {
+                refuse(&mut out, why);
+                continue;
+            } else if let Some(Ok(Some(why))) = drift {
+                Some(("drift", why))
+            } else if text(&old, "hold") == "limit" && status == "queued" && iso_epoch(&until) > now
+            {
+                Some((
+                    "limit",
+                    format!("the usage limit holds it until {until}; the watcher starts it then"),
+                ))
+            } else if busy >= cap {
+                Some((
+                    "slots",
+                    format!("{cap} workers run; run it again when one finishes"),
+                ))
+            } else if claimed.len() as i64 >= mcap {
+                let why = format!(
+                    "the machine runs {} of {mcap} workers; run it again when one finishes",
+                    claimed.len()
+                );
+                Some(("machine", why))
+            } else {
+                None
+            };
+            let card_path = host.launch.card(p, key);
+            if let Some((hold, why)) = held {
+                out.push(format!("waiting {key}: {why}"));
+                let mut keep = if again {
+                    old.clone()
+                } else {
+                    only(&old, &["dispatch", "attempt", "failures", "retry_of"])
+                };
+                if !again && (spent(&old) || status == "needs_owner") {
+                    keep.set("failures", Value::int(0));
+                }
+                let mut data = without(&keep, &["finished"]);
+                for (k, v) in [
+                    ("key", Value::str(key)),
+                    ("repo", Value::str(&repo)),
+                    ("card", Value::str(&card_path)),
+                    ("status", Value::str("queued")),
+                    ("prior_status", prior.clone()),
+                    ("prior_reason", prior_why.clone()),
+                    ("hold", Value::str(hold)),
+                    ("reason", Value::str(&why)),
+                ] {
+                    data.set(k, v);
+                }
+                if hold == "limit" {
+                    data.set("until", field("until"));
+                }
+                data.set(
+                    "title",
+                    null_or(&first_line(card_text.as_deref().unwrap_or(""), 100)),
+                );
+                let queued_at = if status == "queued" {
+                    field("queued_at")
+                } else {
+                    Value::str(&iso(now))
+                };
+                data.set("queued_at", queued_at);
+                self.put(p, key, data, &[])?;
+                continue;
+            }
+            let session = text(&old, "session").to_string();
+            let resume = again && !session.is_empty() && ops.transcript(&session);
+            self.store.take(&format!("{p}/leases/{key}.json"))?;
+            let old = self.record(p, key);
+            let dispatch = format!(
+                "{:012x}",
+                RandomState::new().hash_one((p, key, now.to_bits(), ops.pid())) & 0xffff_ffff_ffff
+            );
+            let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
+            let mut data = without(&old, &["hold", "reason", "finished", "sim", "sim_udid"]);
+            for (k, v) in [
+                ("key", Value::str(key)),
+                ("repo", Value::str(&repo)),
+                ("card", Value::str(&card_path)),
+                ("status", Value::str("running")),
+                ("pid", Value::Null),
+                ("reserved", Value::str(&iso(now))),
+                ("dispatch", Value::str(&dispatch)),
+                ("attempt", Value::int(attempt)),
+                (
+                    "retry_of",
+                    old.get("dispatch").cloned().unwrap_or(Value::Null),
+                ),
+                ("prior_status", prior.clone()),
+                ("prior_reason", prior_why.clone()),
+            ] {
+                data.set(k, v);
+            }
+            if !again && (spent(&old) || text(&old, "status") == "needs_owner") {
+                data.set("failures", Value::int(0));
+            }
+            if !self.put(p, key, data, &attempt_of(&old))? {
+                refuse(
+                    &mut out,
+                    format!("its record moved on since it was read (bin/squad status {p})"),
+                );
+                continue;
+            }
+            if !again {
+                restarts = without(&restarts, &[key]);
+                if let Some(w) = restarts.get("_why").cloned() {
+                    restarts.set("_why", without(&w, &[key]));
+                }
+                self.save(&format!("{p}/restarts.json"), &restarts)?;
+            }
+            // ponytail: no simulator clone per worker (Python's sim_slot); an iOS worker uses the shared simulator.
+            let cfg = self.config(p).unwrap_or_default();
+            let mut argv = cfg.worker_command.clone();
+            if resume {
+                argv.extend(
+                    cfg.worker_resume
+                        .iter()
+                        .map(|a| a.replace("{session}", &session)),
+                );
+            }
+            let mut env = vec![
+                ("SQUAD_PROJECT".to_string(), p.to_string()),
+                ("SQUAD_DISPATCH".to_string(), dispatch.clone()),
+                ("SQUAD_ATTEMPT".to_string(), attempt.to_string()),
+            ];
+            let model = fence::read(&self.store, &format!("{p}/model.json"));
+            for k in ["model", "effort", "runner"] {
+                if let Some(v) = model
+                    .get(k)
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                {
+                    env.push((format!("SQUAD_{}", k.to_uppercase()), v.to_string()));
+                }
+            }
+            let mine_only = [("dispatch", Want::Is(Value::str(&dispatch)))];
+            let started = if argv.is_empty() {
+                Err(format!(
+                    "no worker command; set spec.worker.command in {p}/squad.yaml"
+                ))
+            } else {
+                host.launch.start(p, key, &argv, &env)
+            };
+            let pid = match started {
+                Ok(pid) => pid,
+                Err(e) => {
+                    let mut back = self.record(p, key);
+                    back.set("status", Value::str("failed"));
+                    back.set(
+                        "reason",
+                        Value::Str(format!("bin/drain did not start: {e}")),
+                    );
+                    back.set("finished", Value::str(&iso(now)));
+                    self.put(p, key, back, &mine_only)?;
+                    refuse(&mut out, format!("bin/drain did not start ({e})"));
+                    continue;
+                }
+            };
+            if again {
+                let mut why = restarts
+                    .get("_why")
+                    .cloned()
+                    .filter(|w| matches!(w, Value::Obj(_)))
+                    .unwrap_or_else(obj);
+                let mut list = reasons.clone();
+                list.push(match text(&old, "reason") {
+                    "" => Value::str("no reason kept"),
+                    r => Value::str(r),
+                });
+                why.set(key, Value::Arr(list));
+                restarts.set(key, Value::int(n + 1));
+                restarts.set("_why", why);
+                self.save(&format!("{p}/restarts.json"), &restarts)?;
+            }
+            let mut cur = self.record(p, key);
+            if cur.get("pid").is_none_or(|v| *v == Value::Null) {
+                cur.set("pid", Value::int(i64::from(pid)));
+                self.put(p, key, cur, &mine_only)?;
+            }
+            busy += 1;
+            claimed.push((p.to_string(), repo.clone(), key.clone(), mine));
+            let cont = if resume {
+                format!(", continuing session {session}")
+            } else {
+                String::new()
+            };
+            out.push(format!("started {key} ({repo}){cont}"));
+        }
+        Ok(out)
+    }
+
+    fn stop_attempt(
+        &self,
+        p: &str,
+        w: &Value,
+        status: &str,
+        reason: &str,
+        host: &Host,
+    ) -> io::Result<bool> {
+        let key = text(w, "key").to_string();
+        if text(w, "status") == "running" {
+            let mut cur = self.record(p, &key);
+            cur.set("status", Value::str("stopping"));
+            let [d, a] = attempt_of(w);
+            if !self.put(
+                p,
+                &key,
+                cur,
+                &[d, a, ("status", Want::Is(Value::str("running")))],
+            )? {
+                return Ok(false);
+            }
+        }
+        if let Some(pid) = pid_of(w.get("pid")) {
+            host.launch.kill(pid);
+        }
+        let lock = format!("{p}/locks/{key}");
+        let held = fence::read(&self.store, &lock)
+            .get("dispatch")
+            .cloned()
+            .unwrap_or(Value::Null);
+        if held == Value::Null || Some(&held) == w.get("dispatch") {
+            self.store.take(&lock)?;
+        }
+        let mut end = w.clone();
+        if let Value::Obj(m) = self.record(p, &key) {
+            for (k, v) in m {
+                end.set(&k, v);
+            }
+        }
+        end.set("status", Value::str(status));
+        end.set("reason", Value::str(reason));
+        end.set("finished", Value::str(&iso(self.clock.now())));
+        self.put(p, &key, end, &attempt_of(w))
+    }
+
+    fn back_to_queue(
+        &self,
+        p: &str,
+        w: &Value,
+        hold: &str,
+        reason: &str,
+        ops: &dyn Ops,
+    ) -> io::Result<()> {
+        let key = text(w, "key").to_string();
+        let mut data = without(w, &["finished"]);
+        for (k, v) in [
+            ("status", Value::str("queued")),
+            ("hold", Value::str(hold)),
+            ("reason", Value::str(reason)),
+            ("prior_status", Value::str("interrupted")),
+            ("pid", Value::Null),
+            ("queued_at", Value::str(&iso(self.clock.now()))),
+        ] {
+            data.set(k, v);
+        }
+        if !self.put(p, &key, data, &attempt_of(w))? {
+            return Ok(());
+        }
+        {
+            let _run = self.store.lock(&format!("{p}/run"))?;
+            let mut b = match self.open_batch(p)? {
+                Some(b) => b,
+                None => self.new_batch(p)?,
+            };
+            Self::join_batch(&mut b, std::slice::from_ref(&key));
+            self.save_batch(p, &b)?;
+        }
+        ops.watcher(p);
+        Ok(())
+    }
+
+    pub fn end(
+        &self,
+        p: &str,
+        key: &str,
+        what: &str,
+        reason: &str,
+        host: &Host,
+        ops: &dyn Ops,
+    ) -> Result<Value, Exit> {
+        let who = ops.actor();
+        let boss = [
+            "owner".to_string(),
+            format!("lead-{p}"),
+            format!("coordinator-{p}"),
+        ];
+        if !OUTCOMES.contains(&what) {
+            return Err(Exit(format!(
+                "squad: the outcome is one of {}",
+                OUTCOMES.join(", ")
+            )));
+        }
+        if matches!(what, "fail" | "block") && reason.is_empty() {
+            return Err(Exit(format!("squad: {what} needs its reason")));
+        }
+        if what == "cancel" && !boss.contains(&who) {
+            return Err(Exit(format!(
+                "squad: card {key} is cancelled by the lead of {p} or the owner, not {who}"
+            )));
+        }
+        let worker = who == format!("worker-{key}");
+        if !boss.contains(&who) && !worker {
+            return Err(Exit(format!(
+                "squad: card {key} is ended by worker-{key}, the lead of {p} or the owner, not {who}"
+            )));
+        }
+        let w = if slug(key, 81) {
+            self.record(p, key)
+        } else {
+            obj()
+        };
+        if !w.truthy() {
+            return Err(Exit(format!("squad: card {key} of {p} has no worker")));
+        }
+        let status = text(&w, "status").to_string();
+        if what == "cancel" && FINAL.contains(&status.as_str()) {
+            return Err(Exit(format!("squad: card {key} is {status} already")));
+        }
+        if what == "cancel" && !queue_id(p, &w).is_empty() && truthy(&w, "mr_url") {
+            return Err(Exit(format!(
+                "squad: {key}'s merge request {} waits on the owner: reject it (/reject <why>), which closes it, \
+                 instead of cancelling the card",
+                py_str(w.get("mr_url").unwrap_or(&Value::Null))
+            )));
+        }
+        let mentions = if what == "block" {
+            Value::Arr(vec![Value::str("owner")])
+        } else {
+            Value::Null
+        };
+        let data = vec![("outcome", Value::str(what)), ("mentions", mentions)];
+        let n = self.journal_event(p, key, "outcome", &who, null_or(reason), data)?;
+        let mut message = format!("{key}: {what}");
+        if status == "running" && !worker && matches!(what, "fail" | "release") {
+            let why = if reason.is_empty() {
+                format!("released by {who}")
+            } else {
+                reason.to_string()
+            };
+            let to = if what == "fail" {
+                "failed"
+            } else {
+                "interrupted"
+            };
+            self.stop_attempt(p, &w, to, &why, host)?;
+            message += "; its worker was stopped";
+            if what == "release" {
+                let tail = if reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {reason}")
+                };
+                self.back_to_queue(
+                    p,
+                    &self.record(p, key),
+                    "release",
+                    &format!("released by {who}{tail}"),
+                    ops,
+                )?;
+                message += "; the card is back in the queue";
+            }
+        } else if what == "cancel" {
+            let why = if reason.is_empty() {
+                format!("cancelled by {who}")
+            } else {
+                reason.to_string()
+            };
+            if status == "running" {
+                self.stop_attempt(p, &w, "cancelled", &why, host)?;
+                message += "; its worker was stopped";
+            } else {
+                let mut data = w.clone();
+                data.set("status", Value::str("cancelled"));
+                data.set("hold", Value::Null);
+                data.set("reason", Value::Str(why));
+                data.set("finished", Value::str(&iso(self.clock.now())));
+                self.put(p, key, data, &attempt_of(&w))?;
+            }
+            message += "; the card is cancelled and stays out of the queue";
+        } else if worker {
+            message += "; end your session now: ";
+            message += match what {
+                "complete" => "squad takes the result from your run",
+                "fail" => "the card goes to the owner",
+                "release" => "squad puts the card back in the queue",
+                _ => "the owner answers in the card's thread",
+            };
+        }
+        Ok(Value::Obj(vec![
+            ("project".into(), Value::str(p)),
+            ("card".into(), Value::str(key)),
+            ("outcome".into(), Value::str(what)),
+            ("event".into(), Value::int(n)),
+            ("message".into(), Value::Str(message)),
+        ]))
+    }
+
+    fn unread(&self, p: &str) -> io::Result<Vec<String>> {
+        let seen = self.text_of(&format!("{p}/inbox/.read"));
+        let seen: Vec<&str> = seen.split_whitespace().collect();
+        Ok(self
+            .store
+            .list(&format!("{p}/inbox"))?
+            .into_iter()
+            .filter(|f| f.ends_with(".md") && !seen.contains(&f.as_str()))
+            .collect())
+    }
+
+    pub fn inbox(&self, p: &str) -> io::Result<String> {
+        let new = self.unread(p)?;
+        if new.is_empty() {
+            return Ok("inbox: nothing new".into());
+        }
+        let names: String = new.iter().map(|f| format!("{f}\n")).collect();
+        self.store.append(&format!("{p}/inbox/.read"), &mut |_| {
+            names.clone().into_bytes()
+        })?;
+        Ok(new
+            .iter()
+            .map(|f| {
+                format!(
+                    "## {f}\n\n{}",
+                    self.text_of(&format!("{p}/inbox/{f}")).trim()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    pub fn tell(&self, p: &str, said: &str, ops: &dyn Ops) -> Result<Value, Exit> {
+        let said = said.trim();
+        if said.is_empty() {
+            return Err(Exit("usage: bin/squad tell <project> <text>".into()));
+        }
+        if !self.exists(&format!("{p}/SQUAD.md")) {
+            return Err(Exit(format!(
+                "squad: no project {p}: start it with /squad {p} or bin/squad start {p}"
+            )));
+        }
+        if lead_repos(&self.text_of(&format!("{p}/SQUAD.md"))).is_empty() {
+            // ponytail: a free channel (no repos:) opens a thread in Python's squad; this one refuses it.
+            return Err(Exit(format!(
+                "squad: {p} is a free channel with no lead to read inbox/; post in it with bin/squad post {p} - <text>"
+            )));
+        }
+        let on = ops.listening(p);
+        let now = self.clock.now();
+        let name = format!("{}-{}.md", self.clock.stamp(now), ops.pid());
+        self.store
+            .write(&format!("{p}/inbox/{name}"), format!("{said}\n").as_bytes())?;
+        let rel = ops.shown(&format!("{p}/inbox/{name}"));
+        // ponytail: an agent's tell never counts as the owner's words; Python also reads the owner's turn in its transcript.
+        if !ops.agent() {
+            let row = Value::Obj(vec![
+                ("ts".into(), Value::str(&iso(now))),
+                ("session_id".into(), Value::Str(format!("squad-tell-{p}"))),
+                ("source".into(), Value::str("squad-tell")),
+                ("inbox".into(), Value::str(&rel)),
+                ("prompt".into(), Value::str(said)),
+            ]);
+            ops.root_append(&format!("runs/.turns/squad-tell-{p}.jsonl"), &row)?;
+        }
+        // ponytail: a sleeping lead is not woken here (Python's rouse); the task waits in inbox/ for its next start.
+        let message = if on {
+            "the lead got it".to_string()
+        } else {
+            ops.not_listening(p)
+        };
+        Ok(Value::Obj(vec![
+            ("project".into(), Value::str(p)),
+            ("inbox".into(), Value::str(&rel)),
+            ("listening".into(), Value::Bool(on)),
+            ("message".into(), Value::Str(message)),
+        ]))
+    }
+
+    pub fn once(
+        &self,
+        cmd: &str,
+        rid: Option<&str>,
+        args: &[String],
+        apply: impl FnOnce() -> Result<Value, Exit>,
+    ) -> Result<Value, Exit> {
+        let Some(rid) = rid else {
+            return apply();
+        };
+        let ok = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+        let lead = rid.starts_with(|c: char| c.is_ascii_alphanumeric());
+        if rid.len() > 128 || !lead || !rid.chars().all(ok) {
+            return Err(Exit(
+                "squad: --request-id is 1 to 128 of A-Z a-z 0-9 . _ -, starting with a letter or digit".into(),
+            ));
+        }
+        let f = format!("requests/{cmd}-{rid}.json");
+        let _lock = self.store.lock(&f)?;
+        let done = fence::read(&self.store, &f);
+        if done.truthy() {
+            let had: Vec<String> = match done.get("args") {
+                Some(Value::Arr(a)) => a.iter().map(py_str).collect(),
+                _ => Vec::new(),
+            };
+            if had != args {
+                return Err(Exit(format!(
+                    "squad: request id {rid} was used for other arguments: {}",
+                    had.join(" ")
+                )));
+            }
+            return Ok(done.get("answer").cloned().unwrap_or(Value::Null));
+        }
+        let answer = apply()?;
+        let row = Value::Obj(vec![
+            (
+                "args".into(),
+                Value::Arr(args.iter().map(|a| Value::str(a)).collect()),
+            ),
+            ("answer".into(), answer.clone()),
+        ]);
+        self.store.write(&f, dumps(&row, None).as_bytes())?;
+        Ok(answer)
+    }
+
+    fn lease_end(&self, p: &str, w: &Value) -> String {
+        let lease = fence::read(&self.store, &format!("{p}/leases/{}.json", text(w, "key")));
+        let since = match text(w, "started") {
+            "" => text(w, "reserved"),
+            s => s,
+        };
+        if truthy(&lease, "until") && iso_epoch(text(&lease, "at")) >= iso_epoch(since) {
+            text(&lease, "until").to_string()
+        } else {
+            String::new()
+        }
+    }
+
+    fn leases_due(&self, p: &str, now: f64, host: &Host, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for w in self.workers(p)? {
+            let until = if text(&w, "status") == "running" {
+                self.lease_end(p, &w)
+            } else {
+                String::new()
+            };
+            if until.is_empty() || iso_epoch(&until) > now {
+                continue;
+            }
+            let key = text(&w, "key").to_string();
+            let lf = format!("{p}/leases/{key}.json");
+            let lease = fence::read(&self.store, &lf);
+            let step = match text(&lease, "step") {
+                "" => text(&lease, "at").to_string(),
+                s => s.to_string(),
+            };
+            let fresh = now - iso_epoch(&step) < crate::queue::HEARTBEAT_MAX_SEC;
+            if fresh && host.launch.working(&w, iso_epoch(text(&lease, "at"))) {
+                if fence::read(&self.store, &lf).get("at") == lease.get("at") {
+                    let renewed = Value::Obj(vec![
+                        ("until".into(), Value::str(&iso(now + LEASE_SEC))),
+                        ("at".into(), Value::str(&iso(now))),
+                        ("by".into(), Value::str("heartbeat")),
+                        ("step".into(), Value::Str(step)),
+                    ]);
+                    self.save(&lf, &renewed)?;
+                }
+                continue;
+            }
+            let why = format!("lease lost: no step since its lease ran out at {until}");
+            self.stop_attempt(p, &w, "interrupted", &why, host)?;
+            self.back_to_queue(
+                p,
+                &self.record(p, &key),
+                "lease",
+                &format!("{why}; back in the queue"),
+                ops,
+            )?;
+            self.store.take(&lf)?;
+            let lost = Value::Str(format!("{why}; the card is back in the queue"));
+            self.journal_event(p, &key, "lease_lost", "squad", lost, vec![])?;
+            let release = vec![("outcome", Value::str("release"))];
+            self.journal_event(p, &key, "outcome", "squad", Value::Str(why), release)?;
+            out.push(format!("{key}: lease lost, back in the queue"));
+        }
+        Ok(out)
+    }
+
+    fn outcome_of(&self, p: &str, w: &Value) -> String {
+        let since = iso_epoch(match text(w, "started") {
+            "" => text(w, "reserved"),
+            s => s,
+        });
+        let key = text(w, "key");
+        let last = if slug(key, 81) {
+            self.events(p, key)
+                .into_iter()
+                .rfind(|e| text(e, "type") == "outcome" && iso_epoch(text(e, "ts")) >= since)
+        } else {
+            None
+        };
+        match last {
+            Some(e) => py_str(e.get("outcome").unwrap_or(&Value::Null)),
+            None => match text(w, "status") {
+                "done" | "waits_owner" => "complete",
+                "failed" | "stalled" => "fail",
+                "cancelled" => "cancel",
+                _ => "",
+            }
+            .to_string(),
+        }
+    }
+
+    fn released(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for w in self.workers(p)? {
+            if text(&w, "status") == "failed" && self.outcome_of(p, &w) == "release" {
+                let was = py_str(w.get("reason").unwrap_or(&Value::Null));
+                let why = format!("released by its worker; back in the queue (was: {was})");
+                self.back_to_queue(p, &w, "release", &why, ops)?;
+                out.push(format!("{}: released, back in the queue", text(&w, "key")));
+            }
+        }
+        Ok(out)
+    }
+
+    fn rework_rounds(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for w in self.workers(p)? {
+            let mut r = or_empty(w.get("rework"));
+            if !truthy(&r, "started")
+                || truthy(&r, "ended")
+                || pid_of(r.get("pid")).is_some_and(|n| ops.alive(n))
+            {
+                continue;
+            }
+            let task = py_str(r.get("task_id").unwrap_or(&Value::Null));
+            let got = match ops.root_file(&format!("runs/{task}/verdict.json")) {
+                Some((b, at)) if at >= iso_epoch(text(&r, "started")) => {
+                    match parse(&String::from_utf8_lossy(&b)) {
+                        Ok(v @ Value::Obj(_)) => v,
+                        _ => obj(),
+                    }
+                }
+                _ => obj(),
+            };
+            let why = match got.get("criteria") {
+                Some(Value::Arr(cs)) => cs.iter().find(|c| text(c, "status") == "UNMET").map(|c| {
+                    let because = match text(c, "why") {
+                        "" => "unmet",
+                        s => s,
+                    };
+                    format!(
+                        "{}: {because}",
+                        py_str(c.get("name").unwrap_or(&Value::Null))
+                    )
+                }),
+                _ => None,
+            };
+            let verdict = match got.get("overall").filter(|v| v.truthy()) {
+                Some(v) => py_str(v),
+                None => "none".into(),
+            };
+            let why: String = why.unwrap_or_default().chars().take(300).collect();
+            r.set("ended", Value::str(&iso(self.clock.now())));
+            r.set("verdict", Value::str(&verdict));
+            r.set("why", null_or(&why));
+            let key = text(&w, "key").to_string();
+            let mut data = w.clone();
+            data.set("rework", r.clone());
+            self.put(p, &key, data, &attempt_of(&w))?;
+            let said = if verdict == "none" {
+                "rework round ended with no new verdict: the code did not change".to_string()
+            } else {
+                let tail = if why.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {why}")
+                };
+                let wait = if REWORK_PASS.contains(&verdict.as_str()) {
+                    ""
+                } else {
+                    "; the merge request still lacks it, so it waits without Approve"
+                };
+                format!("rework round {verdict}{tail}{wait}")
+            };
+            if self.carded(p, &key) {
+                let log = text(&r, "log").to_string();
+                let words = ops
+                    .root_file(&log)
+                    .filter(|_| !log.is_empty())
+                    .map(|(b, _)| {
+                        String::from_utf8_lossy(&b)
+                            .trim()
+                            .chars()
+                            .take(4000)
+                            .collect::<String>()
+                    })
+                    .unwrap_or_default();
+                if !words.is_empty() {
+                    self.journal_event(
+                        p,
+                        &key,
+                        "message",
+                        &format!("worker-{key}"),
+                        Value::Str(words),
+                        vec![],
+                    )?;
+                }
+                let data = vec![
+                    ("status", w.get("status").cloned().unwrap_or(Value::Null)),
+                    ("rework", Value::str(&verdict)),
+                ];
+                self.journal_event(p, &key, "state", "squad", Value::Str(said.clone()), data)?;
+            }
+            out.push(format!("{key}: {said}"));
+        }
+        Ok(out)
+    }
+
+    fn answered(&self, p: &str, w: &Value, ops: &dyn Ops) -> io::Result<()> {
+        let k = text(w, "key").to_string();
+        if !self.carded(p, &k) {
+            return Ok(());
+        }
+        let Some((b, at)) = ops.root_file(&ops.shown(&format!("{p}/logs/{k}-ask.log"))) else {
+            return Ok(());
+        };
+        let said = String::from_utf8_lossy(&b).trim().to_string();
+        if said.is_empty() {
+            return Ok(());
+        }
+        let mut fresh = false;
+        self.locked(&format!("{p}/journal-sync.json"), |seen| {
+            let at = Value::Num(py_float(at));
+            if seen.get(&format!("{k}:ask")) != Some(&at) {
+                seen.set(&format!("{k}:ask"), at);
+                fresh = true;
+            }
+            Ok(())
+        })?;
+        if fresh {
+            let said: String = said.chars().take(2000).collect();
+            self.journal_event(
+                p,
+                &k,
+                "message",
+                &format!("worker-{k}"),
+                Value::Str(said),
+                vec![],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn advance(&self, p: &str, host: &Host, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let _run = self.store.lock(&format!("{p}/run"))?;
+        let fix: Vec<String> = self
+            .store
+            .list(&format!("{p}/cards"))?
+            .iter()
+            .filter_map(|f| f.strip_suffix(".md"))
+            .filter(|k| k.starts_with("fix-main-"))
+            .filter(|k| matches!(text(&self.record(p, k), "status"), "" | "queued"))
+            .map(String::from)
+            .collect();
+        let mut b = match self.open_batch(p)? {
+            Some(b) => b,
+            None if !fix.is_empty() => self.new_batch(p)?,
+            None => return Ok(Vec::new()),
+        };
+        Self::join_batch(&mut b, &fix);
+        if !fix.is_empty() {
+            self.save_batch(p, &b)?;
+        }
+        let mut queued = fix.clone();
+        for k in Self::batch_keys(&b) {
+            let w = self.record(p, &k);
+            if !fix.contains(&k) && text(&w, "status") == "queued" && text(&w, "hold") != "after" {
+                queued.push(k);
+            }
+        }
+        let mut out: Vec<String> = if queued.is_empty() {
+            Vec::new()
+        } else {
+            self.start_cards(p, &queued, host, ops)?
+                .into_iter()
+                .filter(|x| x.starts_with("started"))
+                .collect()
+        };
+        out.extend(self.end_batch(p, &mut b)?);
+        Ok(out)
+    }
+
+    fn schedules_due(&self, p: &str, now: f64) -> io::Result<Vec<String>> {
+        let f = format!("{p}/schedules.json");
+        if !self.exists(&f) {
+            return Ok(Vec::new());
+        }
+        let mut fire = Vec::new();
+        self.locked(&f, |s| {
+            let mut keep = Vec::new();
+            if let Some(Value::Arr(items)) = s.get("items") {
+                for e in items {
+                    let next = iso_epoch(text(e, "next"));
+                    if next > now {
+                        keep.push(e.clone());
+                        continue;
+                    }
+                    fire.push(e.clone());
+                    if let Some(every) = e
+                        .get("every")
+                        .filter(|v| v.truthy())
+                        .and_then(Value::as_f64)
+                    {
+                        let mut nxt = next;
+                        while nxt <= now && every > 0.0 {
+                            nxt += every;
+                        }
+                        let mut e = e.clone();
+                        e.set("next", Value::str(&iso(nxt)));
+                        keep.push(e);
+                    }
+                }
+            }
+            s.set("items", Value::Arr(keep));
+            Ok(())
+        })?;
+        let mut out = Vec::new();
+        for e in fire {
+            // ponytail: a due schedule's message lands in its thread (else a new one) and wakes no session (Python's route).
+            let id = py_str(e.get("id").unwrap_or(&Value::Null));
+            let mut t = text(&e, "thread").to_string();
+            if t.is_empty() || !self.exists(&self.journal(p, &t)) {
+                let salt = RandomState::new().hash_one((p, &id)) & 0xffff;
+                t = format!(
+                    "t-{}-{salt:04x}",
+                    self.clock.stamp(now).replacen('T', "-", 1)
+                );
+            }
+            let remind = truthy(&e, "remind");
+            let said = if remind {
+                format!("reminder: {}", text(&e, "text"))
+            } else {
+                text(&e, "text").to_string()
+            };
+            let who = if remind { "squad" } else { text(&e, "actor") };
+            let mentions = Value::Arr(e.get("actor").into_iter().cloned().collect());
+            let data = vec![("mentions", mentions), ("schedule", Value::str(&id))];
+            self.journal_event(p, &t, "message", who, Value::Str(said), data)?;
+            out.push(format!("schedule {id}: sent"));
+        }
+        Ok(out)
+    }
+
+    fn coordinator_done(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let cf = format!("{p}/coordinator.json");
+        let c = fence::read(&self.store, &cf);
+        if !truthy(&c, "session") || truthy(&c, "ended") {
+            return Ok(Vec::new());
+        }
+        let since = iso_epoch(text(&c, "started"));
+        let mine: Vec<Value> = self
+            .batches(p)?
+            .into_iter()
+            .filter(|b| iso_epoch(text(b, "started")) >= since)
+            .collect();
+        if mine.is_empty() || !mine.iter().all(|b| truthy(b, "finished")) {
+            return Ok(Vec::new());
+        }
+        let mut decided: HashMap<String, Value> = HashMap::new();
+        for d in jsonl(&self.store.read("decisions.jsonl").unwrap_or_default()) {
+            decided.insert(py_str(d.get("id").unwrap_or(&Value::Null)), d);
+        }
+        for k in mine.iter().flat_map(Self::batch_keys) {
+            let w = self.record(p, &k);
+            let qid = queue_id(p, &w);
+            let st = text(&w, "status");
+            if matches!(st, "queued" | "running") {
+                return Ok(Vec::new());
+            }
+            let verb = decided.get(&qid).map(|d| text(d, "verb")).unwrap_or("");
+            if !matches!(st, "done" | "stopped")
+                && !qid.is_empty()
+                && !matches!(verb, "approve" | "reject")
+            {
+                return Ok(Vec::new());
+            }
+        }
+        let session = text(&c, "session").to_string();
+        let stopped = ops.stop_session(&session);
+        let mut ended = c.clone();
+        ended.set("ended", Value::str(&iso(self.clock.now())));
+        self.save(&cf, &ended)?;
+        if !text(&c, "thread").is_empty() {
+            let said = Value::str("every card has a decision; the one-off coordinator ended");
+            self.journal_event(
+                p,
+                text(&c, "thread"),
+                "ended",
+                &format!("coordinator-{p}"),
+                said,
+                vec![],
+            )?;
+        }
+        let tail = match stopped {
+            Ok(()) => String::new(),
+            Err(e) => format!(" ({e})"),
+        };
+        Ok(vec![format!("coordinator {session} ended{tail}")])
+    }
+
+    fn forge_end(
+        &self,
+        p: &str,
+        w: &mut Value,
+        state: &str,
+        now: f64,
+        host: &Host,
+    ) -> io::Result<Option<String>> {
+        let k = text(w, "key").to_string();
+        if state == "closed" {
+            self.stop_attempt(
+                p,
+                w,
+                "stopped",
+                "rejected by the owner: closed in the forge",
+                host,
+            )?;
+            return Ok(Some(format!(
+                "{k}: closed in the forge, rejected by the owner"
+            )));
+        }
+        let mine = attempt_of(w);
+        w.set("status", Value::str("done"));
+        w.set(
+            "reason",
+            Value::str("approved by the owner: merged in the forge"),
+        );
+        w.set("finished", Value::str(&iso(now)));
+        if !self.put(p, &k, w.clone(), &mine)? {
+            return Ok(None);
+        }
+        let id = queue_id(p, w);
+        let last = jsonl(&self.store.read("decisions.jsonl").unwrap_or_default())
+            .into_iter()
+            .rfind(|d| d.get("id").and_then(Value::as_str) == Some(&id));
+        if !last.is_some_and(|d| text(&d, "verb") == "approve" && text(&d, "status") == "applied") {
+            let row = Value::Obj(vec![
+                ("ts".into(), Value::str(&iso(now))),
+                ("id".into(), Value::str(&id)),
+                ("verb".into(), Value::str("approve")),
+                ("feedback".into(), Value::str("")),
+                ("kind".into(), Value::str("merge")),
+                ("project".into(), Value::str(p)),
+                ("status".into(), Value::str("applied")),
+                (
+                    "message".into(),
+                    Value::str("merged by the owner in the forge"),
+                ),
+            ]);
+            let line = format!("{}\n", dumps(&row, None));
+            self.store
+                .append("decisions.jsonl", &mut |_| line.clone().into_bytes())?;
+        }
+        Ok(Some(format!(
+            "{k}: merged in the forge, approved by the owner"
+        )))
+    }
+
+    fn quiet(
+        &self,
+        p: &str,
+        w: &Value,
+        seen: &mut Value,
+        now: f64,
+        host: &Host,
+        ops: &dyn Ops,
+    ) -> io::Result<Option<String>> {
+        let k = text(w, "key").to_string();
+        let size = ops.progress(w) as i64;
+        let s = or_empty(seen.get(&k));
+        let stalls = s.get("stalls").and_then(Value::as_f64).unwrap_or(0.0) as i64;
+        let at = s.get("at").and_then(Value::as_f64).unwrap_or(now);
+        let entry = |stalls: i64| {
+            Value::Obj(vec![
+                ("size".into(), Value::int(size)),
+                ("at".into(), Value::Num(py_float(now))),
+                ("stalls".into(), Value::int(stalls)),
+            ])
+        };
+        if s.get("size").and_then(Value::as_f64) != Some(size as f64) {
+            seen.set(&k, entry(stalls));
+            return Ok(None);
+        }
+        if now - at < STALL_SEC {
+            return Ok(None);
+        }
+        let stalls = stalls + 1;
+        seen.set(&k, entry(stalls));
+        if stalls == 1 {
+            let runner = self.config(p).unwrap_or_default().worker_command;
+            let log = ops.ask(p, &k, w, runner.first().map_or("", String::as_str));
+            if self.carded(p, &k) {
+                let to = vec![(
+                    "mentions",
+                    Value::Arr(vec![Value::Str(format!("worker-{k}"))]),
+                )];
+                self.journal_event(p, &k, "message", "watcher", Value::str(ASK), to)?;
+            }
+            return Ok(Some(format!(
+                "{k}: quiet 15 minutes, asked what blocks it ({log})"
+            )));
+        }
+        let log = ops.shown(&format!("{p}/logs/{k}-ask.log"));
+        let why = format!(
+            "no progress for {} minutes; its answer to what blocks it: {log}",
+            stalls * 15
+        );
+        self.stop_attempt(p, w, "stalled", &why, host)?;
+        *seen = without(seen, &[&k]);
+        Ok(Some(format!("{k}: stopped, stalled")))
+    }
+
+    pub fn watch(
+        &self,
+        p: &str,
+        host: &Host,
+        ops: &dyn Ops,
+        lead: Value,
+    ) -> io::Result<Vec<String>> {
+        let now = self.clock.now();
+        let wf = format!("{p}/watch.json");
+        let mut seen = fence::read(&self.store, &wf);
+        self.slept(p, &mut seen, now)?;
+        let mut out = self.leases_due(p, now, host, ops)?;
+        out.extend(self.released(p, ops)?);
+        // ponytail: the owner's words in news/<key>.rework.md wait; Python's watcher starts a rework round from them.
+        out.extend(self.rework_rounds(p, ops)?);
+        for mut w in self.workers(p)? {
+            let k = text(&w, "key").to_string();
+            self.answered(p, &w, ops)?;
+            if text(&w, "status") == "waits_owner" && truthy(&w, "mr_url") {
+                let state = host.forge.mr_state(text(&w, "repo"), text(&w, "mr_url"));
+                if let Some(s @ ("merged" | "closed")) = state.as_deref() {
+                    match self.forge_end(p, &mut w, s, now, host)? {
+                        Some(line) => out.push(line),
+                        None => continue,
+                    }
+                }
+            }
+            if text(&w, "status") != "running" {
+                seen = without(&seen, &[&k]);
+                continue;
+            }
+            if !pid_of(w.get("pid")).is_some_and(|n| ops.alive(n)) {
+                self.stop_attempt(
+                    p,
+                    &w,
+                    "failed",
+                    "the worker process ended without writing its result",
+                    host,
+                )?;
+                out.push(format!("{k}: died"));
+                continue;
+            }
+            out.extend(self.quiet(p, &w, &mut seen, now, host, ops)?);
+        }
+        let mono = self.clock.mono().unwrap_or(0.0);
+        let pass = vec![
+            ("wall".into(), Value::Num(py_float(now))),
+            ("mono".into(), Value::Num(py_float(mono))),
+        ];
+        seen.set("_pass", Value::Obj(pass));
+        self.save(&wf, &seen)?;
+        let mut repos: Vec<String> = self
+            .workers(p)?
+            .iter()
+            .filter(|w| {
+                let live =
+                    matches!(text(w, "status"), "running" | "queued") || truthy(w, "waits_main");
+                !text(w, "repo").is_empty() && live
+            })
+            .map(|w| text(w, "repo").to_string())
+            .collect();
+        repos.sort();
+        repos.dedup();
+        if !repos.is_empty() {
+            ops.main_health(p, &repos);
+        }
+        let runner = self.config(p).unwrap_or_default().worker_command;
+        out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
+        out.extend(self.advance(p, host, ops)?);
+        out.extend(self.schedules_due(p, now)?);
+        out.extend(self.coordinator_done(p, ops)?);
+        // ponytail: a sleeping lead is not woken when a worker finishes (Python's rouse); its next start reads the news.
+        self.status(p, host.forge, lead)?;
+        Ok(out)
+    }
+
+    fn slept(&self, p: &str, seen: &mut Value, now: f64) -> io::Result<()> {
+        let last = seen.get("_pass").cloned().unwrap_or(Value::Null);
+        *seen = without(seen, &["_pass"]);
+        let num = |k| {
+            last.get(k)
+                .filter(|v| matches!(v, Value::Num(_)))
+                .and_then(Value::as_f64)
+        };
+        let (Some(wall), Some(was), Some(mono)) = (num("wall"), num("mono"), self.clock.mono())
+        else {
+            return Ok(());
+        };
+        let gap = if mono >= was {
+            (now - wall) - (mono - was)
+        } else {
+            0.0
+        };
+        if gap < SLEEP_MIN_SEC {
+            return Ok(());
+        }
+        for w in self.workers(p)? {
+            let lf = format!("{p}/leases/{}.json", text(&w, "key"));
+            let mut lease = fence::read(&self.store, &lf);
+            if text(&w, "status") == "running" && truthy(&lease, "until") {
+                lease.set(
+                    "until",
+                    Value::str(&iso(iso_epoch(text(&lease, "until")) + gap)),
+                );
+                self.save(&lf, &lease)?;
+            }
+        }
+        if let Value::Obj(m) = seen {
+            for (_, v) in m.iter_mut() {
+                if let Some(at) = v
+                    .get("at")
+                    .filter(|a| matches!(a, Value::Num(_)))
+                    .and_then(Value::as_f64)
+                {
+                    v.set("at", Value::Num(py_float(at + gap)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn watch_more(&self, p: &str) -> io::Result<bool> {
+        let marker = !self.text_of(&format!("{p}/lead-session")).trim().is_empty();
+        let busy = self.workers(p)?.iter().any(|w| {
+            let s = text(w, "status");
+            s == "running" || s == "waits_owner" && (truthy(w, "mr_url") || truthy(w, "waits_main"))
+        });
+        let c = fence::read(&self.store, &format!("{p}/coordinator.json"));
+        let live = truthy(&c, "session") && !truthy(&c, "ended");
+        let sched = truthy(
+            &fence::read(&self.store, &format!("{p}/schedules.json")),
+            "items",
+        );
+        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched)
+    }
+
+    pub fn next_schedule(&self, p: &str) -> f64 {
+        match fence::read(&self.store, &format!("{p}/schedules.json")).get("items") {
+            Some(Value::Arr(a)) => a
+                .iter()
+                .map(|e| iso_epoch(text(e, "next")))
+                .fold(f64::INFINITY, f64::min),
+            _ => f64::INFINITY,
+        }
+    }
+}

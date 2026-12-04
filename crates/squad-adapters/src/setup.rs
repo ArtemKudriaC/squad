@@ -109,6 +109,20 @@ impl Paths<'_> {
         }
     }
 
+    fn missing(&self, command: &[String], project: &Project) -> Option<PathBuf> {
+        let dir = self.dir(&project.path);
+        let prog = command
+            .iter()
+            .find(|w| w.contains('/') && !w.contains('='))?;
+        let relative = !prog.starts_with('/') && !prog.starts_with("~/");
+        let path = dir.join(prog);
+        (relative && !path.exists()).then_some(path)
+    }
+
+    fn checkout(&self, project: &Project) -> bool {
+        self.dir(&project.path).join(".git").exists()
+    }
+
     fn jobs(&self, p: &Project) -> Result<Option<Jobs>, String> {
         let file = self.dir(&p.path).join(STATE_DIR).join("jobs.yaml");
         let text = match std::fs::read_to_string(&file) {
@@ -202,12 +216,6 @@ pub fn choose(
             });
         }
         let chosen = |n: &str| out.iter().any(|p| p.name == n);
-        if let Some(s) = existing.schedules.iter().find(|s| !s.project.is_empty() && !chosen(&s.project)) {
-            return Err(format!(
-                "schedule {} runs in project {}; keep that project or remove the schedule from machine.yaml",
-                s.name, s.project
-            ));
-        }
         let (mut jobs, mut picks, mut files): (Vec<Schedule>, Vec<String>, bool) =
             (Vec::new(), Vec::new(), false);
         for p in &out {
@@ -227,6 +235,15 @@ pub fn choose(
             let first = out.first().map_or("", |p| p.name.as_str());
             picks = built_in.pick.clone();
             jobs = bound(built_in.clone(), first);
+        }
+        let stranded = existing.schedules.iter().find(|s| {
+            !s.project.is_empty() && !chosen(&s.project) && !jobs.iter().any(|j| j.name == s.name)
+        });
+        if let Some(s) = stranded {
+            return Err(format!(
+                "schedule {} runs in project {}; keep that project or remove the schedule from machine.yaml",
+                s.name, s.project
+            ));
         }
         Ok((out, jobs, picks, files))
     })?;
@@ -250,6 +267,17 @@ pub fn choose(
         true => "none".to_string(),
         false => chosen.join(" "),
     };
+    let lacking = |picked: &[&str]| -> Vec<(&Schedule, &Project, PathBuf)> {
+        catalog
+            .iter()
+            .filter(|j| picked.contains(&j.name.as_str()))
+            .filter(|j| !existing.schedules.iter().any(|s| s.name == j.name))
+            .filter_map(|j| {
+                let p = projects.iter().find(|p| p.name == j.project)?;
+                Some((j, p, paths.missing(&j.command, p)?))
+            })
+            .collect()
+    };
     let jobs = answers.ask("jobs", &jobs_default, |t| {
         let picked = words(t);
         if let Some(bad) = picked.iter().find(|w| !listed(w)) {
@@ -263,23 +291,63 @@ pub fn choose(
         if !picked.is_empty() && projects.is_empty() {
             return Err("a job runs in a project; name one under projects".into());
         }
+        let absent = lacking(&picked);
+        if let Some((j, _, path)) = absent.iter().find(|(_, p, _)| paths.checkout(p)) {
+            return Err(format!(
+                "job {} runs {} in project {}, and {} does not exist",
+                j.name,
+                j.command.join(" "),
+                j.project,
+                path.display()
+            ));
+        }
         Ok(picked.into_iter().map(String::from).collect::<Vec<_>>())
     })?;
+    let mut removed: Vec<String> = lacking(&jobs.iter().map(String::as_str).collect::<Vec<_>>())
+        .into_iter()
+        .filter(|_| asking)
+        .map(|(j, p, path)| {
+            format!(
+                "squad setup: warning: job {} runs {} in project {}, and {} does not exist; {} is not a git checkout",
+                j.name,
+                j.command.join(" "),
+                j.project,
+                path.display(),
+                paths.dir(&p.path).display()
+            )
+        })
+        .collect();
     let apply = answers.ask("apply", "no", |t| match t {
         "yes" | "y" => Ok(true),
         "no" | "n" => Ok(false),
         _ => Err(format!("{t} is not yes or no")),
     })?;
-    let (mut schedules, mut removed) = (Vec::new(), Vec::new());
+    let mut schedules = Vec::new();
+    let kept = |n: &str| projects.iter().find(|p| p.name == n);
     for s in &existing.schedules {
         match catalog.iter().find(|j| j.name == s.name) {
-            Some(j) if jobs.contains(&s.name) => schedules.push(Schedule {
-                project: match from_files || s.project.is_empty() {
+            Some(j) if jobs.contains(&s.name) => {
+                let moved = !s.project.is_empty() && kept(&s.project).is_none();
+                let project = match from_files || s.project.is_empty() || moved {
                     true => j.project.clone(),
                     false => s.project.clone(),
-                },
-                ..s.clone()
-            }),
+                };
+                let gone = kept(&project)
+                    .filter(|_| moved)
+                    .and_then(|p| paths.missing(&s.command, p));
+                if let Some(path) = gone {
+                    removed.push(format!(
+                        "squad setup: dropped schedule {}: it moves to project {project}, and {} does not exist there",
+                        s.name,
+                        path.display()
+                    ));
+                    continue;
+                }
+                schedules.push(Schedule {
+                    project,
+                    ..s.clone()
+                });
+            }
             Some(_) => removed.push(format!(
                 "squad setup: removed schedule {}: it is not in the jobs answer",
                 s.name
@@ -288,7 +356,7 @@ pub fn choose(
         }
     }
     for j in catalog.iter().filter(|j| jobs.contains(&j.name)) {
-        if !schedules.iter().any(|s| s.name == j.name) {
+        if !existing.schedules.iter().any(|s| s.name == j.name) {
             schedules.push(j.clone());
         }
     }
