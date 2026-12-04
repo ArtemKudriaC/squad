@@ -48,6 +48,27 @@ pub trait Ops {
     fn stop_session(&self, session: &str) -> Result<(), String>;
     fn shown(&self, state_path: &str) -> String;
     fn not_listening(&self, p: &str) -> String;
+    fn outside_size(&self, _path: &str) -> Option<u64> {
+        None
+    }
+    fn outside_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        Err(io::Error::new(io::ErrorKind::NotFound, path.to_string()))
+    }
+    fn hex4(&self) -> String {
+        format!("{:04x}", self.pid() & 0xffff)
+    }
+    fn request_add(&self, _task: &str, _said: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn secrets(&self, _body: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn local_files(&self, _said: &str) -> Vec<String> {
+        Vec::new()
+    }
+    fn head_ref(&self) -> String {
+        String::new()
+    }
 }
 
 #[derive(Debug)]

@@ -14,6 +14,7 @@ pub mod desk;
 pub mod doctor;
 pub mod lead;
 pub mod ops;
+pub mod secrets;
 pub mod services;
 pub mod setup;
 pub mod yaml;

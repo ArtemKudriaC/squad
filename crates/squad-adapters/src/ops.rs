@@ -745,4 +745,52 @@ impl Ops for SystemOps {
         };
         Err(format!("claude stop: {said}"))
     }
+
+    fn outside_size(&self, path: &str) -> Option<u64> {
+        fs::metadata(path)
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .map(|m| m.len())
+    }
+
+    fn outside_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        fs::read(path)
+    }
+
+    fn hex4(&self) -> String {
+        let mut b = [0u8; 2];
+        let read =
+            fs::File::open("/dev/urandom").and_then(|mut f| io::Read::read_exact(&mut f, &mut b));
+        if read.is_err() {
+            b = (RandomState::new().hash_one(self.pid()) as u16).to_be_bytes();
+        }
+        format!("{:02x}{:02x}", b[0], b[1])
+    }
+
+    fn secrets(&self, body: &str) -> Vec<String> {
+        crate::secrets::secret_kinds(body)
+            .into_iter()
+            .map(String::from)
+            .collect()
+    }
+
+    fn local_files(&self, said: &str) -> Vec<String> {
+        crate::secrets::local_files(said)
+    }
+
+    fn head_ref(&self) -> String {
+        ".claude/skills/squad-lead/SKILL.md section 3a".into()
+    }
+
+    fn request_add(&self, task: &str, said: &str) -> io::Result<()> {
+        let run = self.root.join("runs").join(task);
+        if task.contains('/') || task.starts_with('.') || !run.is_dir() {
+            return Ok(());
+        }
+        let req = run.join("REQUEST.md");
+        let had = fs::metadata(&req).map(|m| m.len()).unwrap_or(0);
+        let mut out = OpenOptions::new().append(true).create(true).open(req)?;
+        let gap = if had > 0 { "\n" } else { "" };
+        out.write_all(format!("{gap}{said}\n").as_bytes())
+    }
 }

@@ -1,0 +1,70 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "read",
+   "app",
+   "t1",
+   "3"
+  ],
+  "env": {
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/threads/t1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"t1\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"Как дела с экспортом?\"}\n{\"n\": 2, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"t1\", \"actor\": \"desktop-5e55e55e\", \"type\": \"message\", \"text\": \"Готово, @you посмотри\", \"mentions\": [\"owner\"]}\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/threads/t1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"t1\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"Как дела с экспортом?\"}\n{\"n\": 2, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"t1\", \"actor\": \"desktop-5e55e55e\", \"type\": \"message\", \"text\": \"Готово, @you посмотри\", \"mentions\": [\"owner\"]}\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "",
+ "stderr": "squad: thread t1 has no message 3 (1 to 2)\n",
+ "exit": "1\n"
+}
