@@ -680,6 +680,16 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
             };
             loop {
                 squad_adapters::reap_children();
+                let first = engine.config_or_default(&p).pass_command;
+                let timeout = env::var("SQUAD_PASS_TIMEOUT_SEC")
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .filter(|n| *n > 0.0)
+                    .and_then(|n| std::time::Duration::try_from_secs_f64(n).ok())
+                    .unwrap_or(squad_adapters::PASS_TIMEOUT);
+                if let Some(l) = squad_adapters::pass_command(&first, &root, &p, timeout) {
+                    println!("{l}");
+                }
                 let lead = board::lead_with_asleep(&engine, &p, &root);
                 let lines = match looping.then(tick_limits) {
                     Some(Ok((load_max, machine))) => {

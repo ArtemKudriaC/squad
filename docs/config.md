@@ -87,6 +87,16 @@ spec:
   repos: [ai-core]
 ```
 
+## spec.watch.passCommand: a project's own step at the start of each pass
+
+Under `spec.watch`, `passCommand: [bin/my-pass, "{root}", "{project}"]` names it; the default is none.
+The watcher runs `passCommand` once at the start of every pass: before the tick, the lead check and the due schedules.
+It is an argv list; `{root}` and `{project}` are filled in, and it runs in the root. Its stdout and stderr go to the
+watch log, the watcher's own stdout. A schedule the command marks done is not sent again in that pass. A command that
+exits non-zero logs `pass command: exit <n>`; one that runs past `SQUAD_PASS_TIMEOUT_SEC` (default 120) is killed and
+logs `pass command: timed out after <n> s`. The pass goes on in both cases. With no `passCommand` the pass is as before.
+A project keeps a step here that the engine does not have yet, such as waking a schedule's session or a sleeping lead.
+
 ## spec.pipeline: the commands squad runs for a card
 
 `spec.pipeline` in squad.yaml names the commands squad runs for a card and the run folder it reads back. With no
