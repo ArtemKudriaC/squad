@@ -68,14 +68,6 @@ const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
 const DIED: &str = "the worker process ended without writing its result";
 pub(crate) const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
-pub(crate) const LEFT_THE_QUEUE: [&str; 6] = [
-    "running",
-    "stopping",
-    "done",
-    "cancelled",
-    "waits_owner",
-    "needs_owner",
-];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -646,7 +638,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let rec = self.record(p, &e.key);
             let status = text(&rec, "status");
             let card = self.card(p, &e.key);
-            let gone = if LEFT_THE_QUEUE.contains(&status) && owner_run != Some(&e.key) {
+            let gone = if !matches!(status, "" | "queued") && owner_run != Some(&e.key) {
                 Some(format!("it is {status}"))
             } else if card.is_none() {
                 Some(format!("no {p}/cards/{}.md", e.key))

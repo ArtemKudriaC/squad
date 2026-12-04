@@ -120,6 +120,22 @@ impl World {
         steps.iter().map(Step::to_string).collect()
     }
 
+    fn run(&self, now: f64, load_max: Option<f64>) -> Vec<String> {
+        let (launch, forge) = (self.launch(), self.forge());
+        let host = Host {
+            load: &Idle,
+            forge: &forge,
+            launch: &launch,
+            load_max,
+            machine: &Machine::default(),
+        };
+        vec![self
+            .engine(now)
+            .enqueue("p", "k", &host)
+            .unwrap()
+            .to_string()]
+    }
+
     fn record(&self) -> Value {
         parse(&fs::read_to_string(self.state.join("p/workers/k.json")).unwrap()).unwrap()
     }
@@ -466,7 +482,7 @@ fn a_failed_worker_continues_its_session_only_when_it_ended_before_its_result() 
         w.put(&format!(
             "{{\"key\": \"k\", \"repo\": \"r\", \"status\": \"failed\", \"session\": \"sess-9\", \"dispatch\": \"d0\", \"attempt\": 1, \"failures\": 1{task}}}"
         ));
-        assert_eq!(w.tick(T0, Some(1000.0)), ["started k"], "{name}");
+        assert_eq!(w.run(T0, Some(1000.0)), ["started k"], "{name}");
         let args = w.seen();
         assert_eq!(args.contains("--resume sess-9"), resumes, "{name}: {args}");
         assert!(gone(pid_of(&w.record())));
@@ -583,7 +599,7 @@ fn a_worker_that_did_not_start_keeps_the_prior_status_of_this_start() {
         r#"{"overall": "unmet"}"#,
     )
     .unwrap();
-    let out = w.tick(T0, Some(1000.0));
+    let out = w.run(T0, Some(1000.0));
     assert!(
         out[0].starts_with("waiting k: start: the worker did not start: bin/worker:"),
         "{out:?}"
