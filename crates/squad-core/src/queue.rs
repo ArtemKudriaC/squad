@@ -67,15 +67,7 @@ pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
 const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
 const DIED: &str = "the worker process ended without writing its result";
-const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
-pub(crate) const LEFT_THE_QUEUE: [&str; 6] = [
-    "running",
-    "stopping",
-    "done",
-    "cancelled",
-    "waits_owner",
-    "needs_owner",
-];
+pub(crate) const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -131,7 +123,15 @@ impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Step::Started(k) => write!(f, "started {k}"),
-            Step::Waiting(e) => write!(f, "waiting {}: {}: {}", e.key, e.kind, e.text),
+            Step::Waiting(e) => {
+                let named = e.text.starts_with(&format!("{}: ", e.kind));
+                let kind = if named {
+                    String::new()
+                } else {
+                    format!("{}: ", e.kind)
+                };
+                write!(f, "waiting {}: {kind}{}", e.key, e.text)
+            }
             Step::Dropped(k, why) => write!(f, "dropped {k}: {why}"),
             Step::Refused(k, why) => write!(f, "refused {k}: {why}"),
             Step::Note(line) => f.write_str(line),
@@ -231,7 +231,7 @@ pub(crate) fn start_order(q: &mut [Entry]) {
     });
 }
 
-fn after(card: &Card) -> impl Iterator<Item = &str> {
+pub(crate) fn after(card: &Card) -> impl Iterator<Item = &str> {
     card.get("after")
         .unwrap_or("")
         .split(|c: char| c.is_whitespace() || c == ',')
@@ -638,7 +638,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let rec = self.record(p, &e.key);
             let status = text(&rec, "status");
             let card = self.card(p, &e.key);
-            let gone = if LEFT_THE_QUEUE.contains(&status) && owner_run != Some(&e.key) {
+            let gone = if !matches!(status, "" | "queued") && owner_run != Some(&e.key) {
                 Some(format!("it is {status}"))
             } else if card.is_none() {
                 Some(format!("no {p}/cards/{}.md", e.key))
@@ -809,18 +809,22 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn merged(&self, p: &str, key: &str, host: &Host) -> bool {
+        self.merged_in(p, key, host.forge)
+    }
+
+    pub(crate) fn merged_in(&self, p: &str, key: &str, forge: &dyn Forge) -> bool {
         let w = self.record(p, key);
         if text(&w, "status") == "done" {
             return true;
         }
         let url = match (text(&w, "mr_url"), text(&w, "task_id")) {
             ("", "") => None,
-            ("", task) => host.forge.shipped_mr(task),
+            ("", task) => forge.shipped_mr(task),
             (u, _) => Some(u.to_string()),
         };
         let Some(url) = url else { return false };
         (0..FORGE_TRIES)
-            .find_map(|_| host.forge.mr_state(text(&w, "repo"), &url))
+            .find_map(|_| forge.mr_state(text(&w, "repo"), &url))
             .is_some_and(|s| s == "merged")
     }
 

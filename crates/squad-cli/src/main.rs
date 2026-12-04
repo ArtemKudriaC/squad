@@ -16,9 +16,11 @@ use squad_core::queue::{Host, Load, TICK_SEC};
 use squad_core::{slug, Engine, LEASE_SEC};
 use std::env;
 use std::fs;
-use std::io::{self, IsTerminal, Read};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
     let a: Vec<String> = env::args().skip(1).collect();
@@ -127,12 +129,8 @@ fn tick(a: &[String]) -> ExitCode {
         }
         Err(code) => return code,
     };
-    let load_max = match load_env() {
-        Ok(n) => n,
-        Err(code) => return code,
-    };
-    let machine = match machine() {
-        Ok(m) => m,
+    let (load_max, machine) = match tick_limits() {
+        Ok(l) => l,
         Err(code) => return code,
     };
     let Some(root) = state_root() else {
@@ -535,6 +533,15 @@ fn doctor(json: bool) -> ExitCode {
     }
 }
 
+fn tick_limits() -> Result<(Option<f64>, Machine), ExitCode> {
+    Ok((load_env()?, machine()?))
+}
+
+fn build_of(exe: &Path) -> Option<(u64, u64, u64, i64, i64)> {
+    let m = fs::metadata(exe).ok()?;
+    Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
 fn fail(e: Exit) -> ExitCode {
     eprintln!("{}", e.0);
     ExitCode::from(1)
@@ -623,22 +630,64 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
             Ok(t) => println!("{t}"),
             Err(e) => return io_fail(e),
         },
-        _ => loop {
-            let lead = board::lead_with_asleep(&engine, &p, &root);
-            match engine.watch(&p, &host, &ops, lead) {
-                Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
-                Err(e) => return io_fail(e),
+        _ => {
+            let looping = a.iter().any(|x| x == "--loop");
+            let exe = env::current_exe().ok();
+            let mut built = exe.as_deref().and_then(build_of);
+            let rebuilt = |built| {
+                let now = exe.as_deref().and_then(build_of);
+                now.is_some() && now != built
+            };
+            loop {
+                let lead = board::lead_with_asleep(&engine, &p, &root);
+                let lines = match looping.then(tick_limits) {
+                    Some(Ok((load_max, machine))) => {
+                        let host = Host {
+                            load_max,
+                            machine: &machine,
+                            ..host
+                        };
+                        engine.watch_pass(&p, &host, &ops, lead)
+                    }
+                    Some(Err(_)) => {
+                        println!("squad tick {p}: exit 1");
+                        engine.watch(&p, &host, &ops, lead)
+                    }
+                    None => engine.watch(&p, &host, &ops, lead),
+                };
+                match lines {
+                    Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+                    Err(e) => return io_fail(e),
+                }
+                let more = looping && engine.watch_more(&p).unwrap_or(false);
+                if !more {
+                    break;
+                }
+                let every = number("SQUAD_WATCH_SEC").ok().flatten().unwrap_or(300.0);
+                let until = (wall_now() + every).min(engine.next_schedule(&p));
+                while wall_now() < until && !rebuilt(built) {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                if let Some(exe) = exe.as_deref().filter(|_| rebuilt(built)) {
+                    let mut seen = build_of(exe);
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        let now = build_of(exe);
+                        if now == seen {
+                            break;
+                        }
+                        seen = now;
+                    }
+                    let _ = io::stdout().flush();
+                    let e = Command::new(exe).args(env::args_os().skip(1)).exec();
+                    eprintln!(
+                        "squad: {p}: watch: the new build at {} did not start: {e}",
+                        exe.display()
+                    );
+                    built = build_of(exe);
+                }
             }
-            let more = a.iter().any(|x| x == "--loop") && engine.watch_more(&p).unwrap_or(false);
-            if !more {
-                break;
-            }
-            let every = number("SQUAD_WATCH_SEC").ok().flatten().unwrap_or(300.0);
-            let until = (wall_now() + every).min(engine.next_schedule(&p));
-            while wall_now() < until {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-        },
+        }
     }
     ExitCode::SUCCESS
 }

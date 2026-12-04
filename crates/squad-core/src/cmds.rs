@@ -13,7 +13,7 @@ pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel
 pub const STALL_SEC: f64 = 15.0 * 60.0;
 const SLEEP_MIN_SEC: f64 = 60.0;
 const MAX_FAILURES: f64 = 3.0;
-const OPEN_DONE: [&str; 3] = ["done", "cancelled", "stopped"];
+const FIX_CLOSED: [&str; 5] = ["done", "cancelled", "stopped", "failed", "needs_owner"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -146,8 +146,26 @@ pub fn green_row(rows: &[Value], sha: Option<&str>) -> bool {
         .is_some_and(|r| r.get("red") == Some(&Value::Bool(false)))
 }
 
+pub fn upto_sha<'a>(rows: &'a [Value], sha: Option<&str>) -> &'a [Value] {
+    let Some(sha) = sha else { return rows };
+    let at = rows
+        .iter()
+        .rposition(|r| r.get("sha").and_then(Value::as_str) == Some(sha));
+    at.map_or(&rows[..0], |i| &rows[..=i])
+}
+
+pub fn unjudged(rows: &[Value], sha: Option<&str>) -> Option<Value> {
+    let sha = sha?;
+    (!rows.is_empty() && upto_sha(rows, Some(sha)).is_empty()).then(|| {
+        Value::Obj(vec![
+            ("sha".into(), Value::str(sha)),
+            ("unjudged".into(), Value::Bool(true)),
+        ])
+    })
+}
+
 pub fn fix_closed(status: &str) -> bool {
-    OPEN_DONE.contains(&status)
+    FIX_CLOSED.contains(&status)
 }
 
 impl<S: Store, C: Clock> Engine<S, C> {
@@ -543,11 +561,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     .chars()
                     .take(7)
                     .collect();
-                let fix = match red.get("card").filter(|c| c.truthy()) {
-                    Some(c) => py_str(c),
-                    None => format!("fix-main-{repo}-{sha7}"),
-                };
-                Some(("main", format!("main red at {sha7}; {fix} first")))
+                if truthy(&red, "unjudged") {
+                    Some((
+                        "main",
+                        format!("main {sha7} not judged yet; it starts after a green row for it"),
+                    ))
+                } else {
+                    let fix = match red.get("card").filter(|c| c.truthy()) {
+                        Some(c) => py_str(c),
+                        None => format!("fix-main-{repo}-{sha7}"),
+                    };
+                    Some(("main", format!("main red at {sha7}; {fix} first")))
+                }
             } else if let Some((k, x, y)) = hit {
                 let why = format!("touches: {x} overlaps {y} of {k} in {repo}; run it again when {k} leaves running");
                 Some(("touches", why))
@@ -1576,6 +1601,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(Some(format!("{k}: stopped, stalled")))
     }
 
+    pub fn watch_pass(
+        &self,
+        p: &str,
+        host: &Host,
+        ops: &dyn Ops,
+        lead: Value,
+    ) -> io::Result<Vec<String>> {
+        let mut out: Vec<String> = match self.tick(p, host) {
+            Ok(steps) => steps.iter().map(ToString::to_string).collect(),
+            Err(e) => vec![format!("squad tick {p}: {e}")],
+        };
+        out.extend(self.watch(p, host, ops, lead)?);
+        Ok(out)
+    }
+
     pub fn watch(
         &self,
         p: &str,
@@ -1709,7 +1749,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             &fence::read(&self.store, &format!("{p}/schedules.json")),
             "items",
         );
-        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched)
+        let queued = self
+            .queue(p)
+            .iter()
+            .any(|e| !["after", "waits_owner", "start"].contains(&e.kind.as_str()));
+        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched || queued)
     }
 
     pub fn next_schedule(&self, p: &str) -> f64 {

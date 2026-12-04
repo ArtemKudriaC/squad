@@ -1,6 +1,6 @@
 use crate::board::{listening, mtime};
 use crate::{home, pid_alive, wall_now, FileStore};
-use squad_core::cmds::{fix_closed, green_row, red_row, Ops, ASK};
+use squad_core::cmds::{fix_closed, green_row, red_row, unjudged, upto_sha, Ops, ASK};
 use squad_core::fence::{self, Want};
 use squad_core::iso;
 use squad_core::json::{dumps, parse, py_str, Value};
@@ -310,7 +310,9 @@ impl Ops for SystemOps {
             );
             named && fix_closed(w.get("status").and_then(Value::as_str).unwrap_or(""))
         };
-        red_row(&rows, self.current_sha(repo).as_deref(), closed)
+        let sha = self.current_sha(repo);
+        let sha = sha.as_deref();
+        red_row(upto_sha(&rows, sha), sha, closed).or_else(|| unjudged(&rows, sha))
     }
 
     fn drift(
@@ -575,7 +577,8 @@ impl Ops for SystemOps {
                 continue;
             }
             let (repo, task) = (s("repo"), s("task_id"));
-            if !green_row(&self.health_rows(&repo), self.current_sha(&repo).as_deref()) {
+            let (rows, sha) = (self.health_rows(&repo), self.current_sha(&repo));
+            if !green_row(upto_sha(&rows, sha.as_deref()), sha.as_deref()) {
                 continue;
             }
             let key = match s("key") {
