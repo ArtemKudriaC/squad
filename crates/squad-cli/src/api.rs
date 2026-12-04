@@ -1,0 +1,258 @@
+use squad_core::api::*;
+use squad_core::json::dumps;
+use std::process::ExitCode;
+
+pub const ROUTED: [&str; 25] = [
+    "queue",
+    "decide",
+    "propose",
+    "start",
+    "lead",
+    "stop",
+    "report",
+    "wait",
+    "context",
+    "commands",
+    "model",
+    "revive",
+    "rename",
+    "archive",
+    "unarchive",
+    "post",
+    "thread",
+    "read",
+    "unread",
+    "react",
+    "resolve",
+    "settle",
+    "snooze",
+    "schedule",
+    "channel",
+];
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn flag(&mut self, name: &str) -> bool {
+        let had = self.0.iter().any(|a| a == name);
+        self.0.retain(|a| a != name);
+        had
+    }
+
+    fn opt(&mut self, name: &str) -> Result<Option<String>, String> {
+        let Some(i) = self.0.iter().position(|a| a == name) else {
+            return Ok(None);
+        };
+        if i + 1 == self.0.len() {
+            return Err(format!("squad: {name} needs a value"));
+        }
+        self.0.remove(i);
+        Ok(Some(self.0.remove(i)))
+    }
+
+    fn opts(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        while let Some(v) = self.opt(name)? {
+            out.push(v);
+        }
+        Ok(out)
+    }
+
+    fn at(&self, i: usize) -> String {
+        self.0.get(i).cloned().unwrap_or_default()
+    }
+
+    fn rest(&self, from: usize) -> Vec<String> {
+        self.0.get(from..).unwrap_or_default().to_vec()
+    }
+
+    fn words(&self, from: usize) -> String {
+        self.rest(from).join(" ")
+    }
+}
+
+fn list(s: Option<String>) -> Vec<String> {
+    s.map(|s| {
+        s.split(',')
+            .filter(|r| !r.is_empty())
+            .map(String::from)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+pub fn call(e: &dyn Api, argv: &[String]) -> ExitCode {
+    let cmd = argv[0].clone();
+    match request(e, Args(argv.to_vec())) {
+        Ok(r) => print(&cmd, r),
+        Err(missing_value) => {
+            eprintln!("{missing_value}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> {
+    Ok(match a.at(0).as_str() {
+        "queue" => e.queue(QueueRequest {
+            json: a.flag("--json"),
+        }),
+        "decide" => {
+            let request_id = a.opt("--request-id")?;
+            e.decide(DecideRequest {
+                id: a.at(1),
+                verb: a.at(2),
+                feedback: a.words(3),
+                request_id,
+            })
+        }
+        "propose" => e.propose(ProposeRequest {
+            repo: a.at(1),
+            slug: a.at(2),
+            title: a.words(3),
+            text: None,
+        }),
+        "start" => {
+            let repos = list(a.opt("--repos")?);
+            e.start(StartRequest {
+                project: a.at(1),
+                repos,
+            })
+        }
+        "lead" => {
+            let (stop, session) = (a.flag("--stop"), a.opt("--session")?.unwrap_or_default());
+            let repos = list(a.opt("--repos")?);
+            e.lead(LeadRequest {
+                project: a.0.get(1).cloned(),
+                repos,
+                session,
+                stop,
+            })
+        }
+        "stop" => e.stop(StopRequest { project: a.at(1) }),
+        "report" => {
+            let batch = a.opt("--batch")?;
+            e.report(ReportRequest {
+                project: a.at(1),
+                label: a.words(2),
+                batch,
+                lines: Vec::new(),
+            })
+        }
+        "wait" => e.wait(WaitRequest { project: a.at(1) }),
+        "context" => e.context(ContextRequest {
+            json: a.flag("--json"),
+            project: a.at(1),
+        }),
+        "commands" => e.commands(CommandsRequest {
+            json: a.flag("--json"),
+        }),
+        "model" => {
+            let (effort, runner) = (a.opt("--effort")?, a.opt("--runner")?);
+            let workers = a.opt("--workers")?;
+            e.model(ModelRequest {
+                project: a.at(1),
+                model: a.0.get(2).cloned(),
+                effort,
+                runner,
+                workers,
+            })
+        }
+        "revive" => e.revive(ReviveRequest {
+            project: a.0.get(1).cloned(),
+        }),
+        "rename" => e.rename(RenameRequest {
+            project: a.at(1),
+            name: a.words(2),
+        }),
+        "archive" => e.archive(ArchiveRequest { project: a.at(1) }),
+        "unarchive" => e.unarchive(UnarchiveRequest { project: a.at(1) }),
+        "post" => {
+            let (attach, schema, data) =
+                (a.opts("--attach")?, a.opt("--schema")?, a.opt("--data")?);
+            e.post(PostRequest {
+                project: a.at(1),
+                thread: a.at(2),
+                text: a.words(3),
+                attach,
+                schema,
+                data,
+            })
+        }
+        "thread" => e.thread(ThreadRequest {
+            json: a.flag("--json"),
+            project: a.at(1),
+            thread: a.at(2),
+        }),
+        "read" => e.read(ReadRequest {
+            project: a.at(1),
+            thread: a.at(2),
+            message: a.0.get(3).cloned(),
+        }),
+        "unread" => e.unread(UnreadRequest {
+            project: a.at(1),
+            thread: a.at(2),
+            message: a.at(3),
+        }),
+        "react" => e.react(ReactRequest {
+            project: a.at(1),
+            thread: a.at(2),
+            message: a.at(3),
+            reaction: a.at(4),
+        }),
+        "resolve" => e.resolve(ResolveRequest {
+            project: a.at(1),
+            thread: a.at(2),
+        }),
+        "settle" => e.settle(SettleRequest {
+            project: a.at(1),
+            thread: a.at(2),
+        }),
+        "snooze" => e.snooze(SnoozeRequest {
+            project: a.at(1),
+            thread: a.at(2),
+            until: a.0.get(3).cloned(),
+        }),
+        "schedule" => e.schedule(ScheduleRequest {
+            project: a.at(1),
+            action: a.at(2),
+            args: a.rest(3),
+        }),
+        "channel" => e.channel(ChannelRequest {
+            project: a.at(1),
+            instruction: a.words(2),
+        }),
+        _ => {
+            let max_workers = a.opt("--max-workers")?;
+            e.config(ConfigRequest {
+                json: a.flag("--json"),
+                project: a.0.get(1).cloned(),
+                max_workers,
+            })
+        }
+    })
+}
+
+fn print(cmd: &str, r: Result<Reply, ApiError>) -> ExitCode {
+    match r {
+        Ok(reply) => {
+            match &reply.json {
+                Some(v) => println!("{}", dumps(v, None)),
+                None => println!("{}", reply.text),
+            }
+            ExitCode::from(reply.exit)
+        }
+        Err(ApiError::Unimplemented(name)) => {
+            eprintln!("squad: {name}: not in the Rust squad yet; the Python squad runs it");
+            ExitCode::from(2)
+        }
+        Err(ApiError::Usage(text)) => {
+            eprintln!("{text}");
+            ExitCode::from(2)
+        }
+        Err(ApiError::Failed(text)) => {
+            eprintln!("squad: {cmd}: {text}");
+            ExitCode::from(1)
+        }
+    }
+}
