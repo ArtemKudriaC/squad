@@ -1,0 +1,81 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "run",
+   "app",
+   "k1"
+  ],
+  "env": {
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/cards/k1.md": "---\ntitle: Card k1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: t1\n---\nk1\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/k1.json": "{\n \"key\": \"k1\",\n \"repo\": \"app\",\n \"status\": \"needs_owner\",\n \"dispatch\": \"d1\",\n \"attempt\": 3,\n \"failures\": 3\n}",
+  "ai-core/.claude/squad/app/workers/t1.json": "{\n \"key\": \"t1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"started\": \"2026-12-03T12:00:00Z\",\n \"keys\": [\n  \"k1\"\n ],\n \"finished\": \"2026-12-03T12:00:00Z\",\n \"report\": null\n}",
+  "ai-core/.claude/squad/app/cards/k1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"k1\", \"actor\": \"owner\", \"type\": \"run\", \"text\": \"waiting k1: after t1, which has not merged (waits_owner); run it again once it merges\"}\n",
+  "ai-core/.claude/squad/app/cards/k1.md": "---\ntitle: Card k1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: t1\n---\nk1\n",
+  "ai-core/.claude/squad/app/inbox/20261203T120000-batch-1.md": "squad: batch 1 finished (1 cards: 1 queued). Run bin/squad report app --batch 1, add your Decided-for-you lines on stdin, and show the owner its text.\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"owner\": {\n  \"k1\": 1\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/run.lock": "",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/k1.json": "{\n \"dispatch\": \"d1\",\n \"attempt\": 3,\n \"failures\": 0,\n \"key\": \"k1\",\n \"repo\": \"app\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/k1.md\",\n \"status\": \"queued\",\n \"prior_status\": \"needs_owner\",\n \"prior_reason\": null,\n \"hold\": \"after\",\n \"reason\": \"after t1, which has not merged (waits_owner); run it again once it merges\",\n \"title\": \"k1\",\n \"queued_at\": \"2026-12-03T12:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/k1.json.lock": "",
+  "ai-core/.claude/squad/app/workers/t1.json": "{\n \"key\": \"t1\",\n \"repo\": \"app\",\n \"status\": \"waits_owner\"\n}",
+  "ai-core/.claude/squad/slots.lock": "",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "waiting k1: after t1, which has not merged (waits_owner); run it again once it merges\nbatch 1 finished; the lead has a wake in inbox/\n",
+ "stderr": "",
+ "exit": "0\n"
+}

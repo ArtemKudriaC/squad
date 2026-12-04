@@ -1,0 +1,97 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "watch",
+   "app"
+  ],
+  "env": {
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/cards/s1.md": "---\ntitle: Card s1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s1/*\n---\ns1\n",
+  "ai-core/.claude/squad/app/cards/s2.md": "---\ntitle: Card s2\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s2/*\n---\ns2\n",
+  "ai-core/.claude/squad/app/cards/s3.md": "---\ntitle: Card s3\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s3/*\n---\ns3\n",
+  "ai-core/.claude/squad/app/cards/w1.md": "---\ntitle: Card w1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nw1\n",
+  "ai-core/.claude/squad/app/leases/w1.json": "{\n \"until\": \"2026-12-03T11:50:00Z\",\n \"at\": \"2026-12-03T11:45:00Z\"\n}",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s1.md\"\n}",
+  "ai-core/.claude/squad/app/workers/s2.json": "{\n \"key\": \"s2\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s2\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s2.md\"\n}",
+  "ai-core/.claude/squad/app/workers/s3.json": "{\n \"key\": \"s3\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s3\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s3.md\"\n}",
+  "ai-core/.claude/squad/app/workers/w1.json": "{\n \"key\": \"w1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 99999999,\n \"dispatch\": \"d-w1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/w1.md\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"started\": \"2026-12-03T12:00:00Z\",\n \"keys\": [\n  \"w1\"\n ],\n \"finished\": null,\n \"report\": null\n}",
+  "ai-core/.claude/squad/app/cards/s1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"s1\", \"actor\": \"worker-s1\", \"type\": \"state\", \"status\": \"running\"}\n",
+  "ai-core/.claude/squad/app/cards/s1.md": "---\ntitle: Card s1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s1/*\n---\ns1\n",
+  "ai-core/.claude/squad/app/cards/s2.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"s2\", \"actor\": \"worker-s2\", \"type\": \"state\", \"status\": \"running\"}\n",
+  "ai-core/.claude/squad/app/cards/s2.md": "---\ntitle: Card s2\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s2/*\n---\ns2\n",
+  "ai-core/.claude/squad/app/cards/s3.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"s3\", \"actor\": \"worker-s3\", \"type\": \"state\", \"status\": \"running\"}\n",
+  "ai-core/.claude/squad/app/cards/s3.md": "---\ntitle: Card s3\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\ntouches: s/s3/*\n---\ns3\n",
+  "ai-core/.claude/squad/app/cards/w1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"w1\", \"actor\": \"squad\", \"type\": \"lease_lost\", \"text\": \"lease lost: no step since its lease ran out at 2026-12-03T11:50:00Z; the card is back in the queue\"}\n{\"n\": 2, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"w1\", \"actor\": \"squad\", \"type\": \"outcome\", \"text\": \"lease lost: no step since its lease ran out at 2026-12-03T11:50:00Z\", \"outcome\": \"release\"}\n{\"n\": 3, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"w1\", \"actor\": \"worker-w1\", \"type\": \"state\", \"text\": \"3 workers run; run it again when one finishes\", \"status\": \"queued\"}\n",
+  "ai-core/.claude/squad/app/cards/w1.md": "---\ntitle: Card w1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nw1\n",
+  "ai-core/.claude/squad/app/journal-sync.json": "{\n \"s1\": {\n  \"status\": \"running\",\n  \"step\": null,\n  \"mr\": null\n },\n \"s2\": {\n  \"status\": \"running\",\n  \"step\": null,\n  \"mr\": null\n },\n \"s3\": {\n  \"status\": \"running\",\n  \"step\": null,\n  \"mr\": null\n },\n \"w1\": {\n  \"status\": \"queued\",\n  \"step\": null,\n  \"mr\": null\n }\n}",
+  "ai-core/.claude/squad/app/journal-sync.json.lock": "",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"worker-s1\": {\n  \"s1\": 1\n },\n \"worker-s2\": {\n  \"s2\": 1\n },\n \"worker-s3\": {\n  \"s3\": 1\n },\n \"worker-w1\": {\n  \"w1\": 3\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/run.lock": "",
+  "ai-core/.claude/squad/app/state.json": "{\n \"project\": \"app\",\n \"updated\": \"2026-12-03T12:00:00Z\",\n \"lead\": null,\n \"workers\": [\n  {\n   \"key\": \"s1\",\n   \"repo\": \"app\",\n   \"status\": \"running\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card s1\",\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": \"2026-12-03T12:00:00Z\",\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"s1\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"s2\",\n   \"repo\": \"app\",\n   \"status\": \"running\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card s2\",\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": \"2026-12-03T12:00:00Z\",\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"s2\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"s3\",\n   \"repo\": \"app\",\n   \"status\": \"running\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card s3\",\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": \"2026-12-03T12:00:00Z\",\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"s3\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"w1\",\n   \"repo\": \"app\",\n   \"status\": \"queued\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": \"3 workers run; run it again when one finishes\",\n   \"proof\": null,\n   \"title\": \"Card w1\",\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": 1,\n   \"queued_at\": \"2026-12-03T12:00:00Z\",\n   \"thread\": \"w1\",\n   \"outcome\": \"release\",\n   \"lease_until\": null\n  }\n ],\n \"waiting_on_owner\": 0,\n \"batch\": {\n  \"id\": 1,\n  \"started\": \"2026-12-03T12:00:00Z\",\n  \"keys\": [\n   \"w1\"\n  ],\n  \"finished\": null,\n  \"report\": null\n },\n \"batches\": [],\n \"channel\": {\n  \"kind\": \"project\",\n  \"repos\": [\n   \"app\"\n  ],\n  \"name\": null\n },\n \"threads\": [\n  {\n   \"id\": \"s3\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card s3\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-s3\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-s3\",\n    \"type\": \"state\",\n    \"text\": \"\"\n   }\n  },\n  {\n   \"id\": \"s2\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card s2\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-s2\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-s2\",\n    \"type\": \"state\",\n    \"text\": \"\"\n   }\n  },\n  {\n   \"id\": \"s1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card s1\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-s1\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-s1\",\n    \"type\": \"state\",\n    \"text\": \"\"\n   }\n  },\n  {\n   \"id\": \"w1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card w1\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 3,\n   \"unread\": 3,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-w1\": 3\n   },\n   \"last\": {\n    \"n\": 3,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-w1\",\n    \"type\": \"state\",\n    \"text\": \"3 workers run; run it again when one finishes\"\n   }\n  }\n ],\n \"coordinator\": null,\n \"typing\": [],\n \"schedules\": []\n}",
+  "ai-core/.claude/squad/app/watch.json": "{\n \"s1\": {\n  \"size\": 0,\n  \"at\": 1796299200.0,\n  \"stalls\": 0\n },\n \"s2\": {\n  \"size\": 0,\n  \"at\": 1796299200.0,\n  \"stalls\": 0\n },\n \"s3\": {\n  \"size\": 0,\n  \"at\": 1796299200.0,\n  \"stalls\": 0\n },\n \"_pass\": {\n  \"wall\": 1796299200.0,\n  \"mono\": 1000.0\n }\n}",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s1.md\"\n}",
+  "ai-core/.claude/squad/app/workers/s2.json": "{\n \"key\": \"s2\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s2\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s2.md\"\n}",
+  "ai-core/.claude/squad/app/workers/s3.json": "{\n \"key\": \"s3\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s3\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/s3.md\"\n}",
+  "ai-core/.claude/squad/app/workers/w1.json": "{\n \"key\": \"w1\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"pid\": null,\n \"dispatch\": \"d-w1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/w1.md\",\n \"failures\": 1,\n \"reason\": \"3 workers run; run it again when one finishes\",\n \"hold\": \"slots\",\n \"prior_status\": \"interrupted\",\n \"queued_at\": \"2026-12-03T12:00:00Z\",\n \"prior_reason\": null,\n \"title\": \"w1\"\n}",
+  "ai-core/.claude/squad/app/workers/w1.json.lock": "",
+  "ai-core/.claude/squad/slots.lock": "",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "w1: lease lost, back in the queue\n",
+ "stderr": "",
+ "exit": "0\n"
+}

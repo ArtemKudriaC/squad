@@ -24,6 +24,9 @@ pub trait Forge {
     fn run_has(&self, _task_id: &str, _file: &str) -> bool {
         false
     }
+    fn run_text(&self, _task_id: &str, _file: &str) -> String {
+        String::new()
+    }
 }
 
 pub trait Launch {
@@ -54,7 +57,7 @@ pub const FORGE_TRIES: usize = 3;
 pub const DIGEST_WAIT_SEC: f64 = 2.0 * 3600.0;
 pub const TICK_SEC: f64 = 60.0;
 pub(crate) const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
-pub(crate) const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
+pub const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
 pub const RESTART_MAX: i64 = 3;
 // ponytail: fixed; Python reads SQUAD_HEARTBEAT_MAX_SEC, and a heartbeat renews by LEASE_SEC, not SQUAD_LEASE_SEC.
 pub const HEARTBEAT_MAX_SEC: f64 = 3600.0;
@@ -180,7 +183,7 @@ fn overlap<'a>(a: &'a [(String, String)], b: &'a [(String, String)]) -> Option<(
     })
 }
 
-pub(crate) fn whole(v: Option<&Value>, (dflt, lo, hi): (i64, i64, i64)) -> i64 {
+pub fn whole(v: Option<&Value>, (dflt, lo, hi): (i64, i64, i64)) -> i64 {
     let n = match v {
         Some(Value::Num(t)) if t.bytes().all(|c| c.is_ascii_digit() || c == b'-') => t.parse().ok(),
         Some(Value::Str(s))

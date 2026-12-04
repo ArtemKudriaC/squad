@@ -1,6 +1,7 @@
 use crate::fence;
-use crate::json::{parse, Value};
-use crate::queue::{start_order, text, Forge, DIGEST_WAIT_SEC, LEFT_THE_QUEUE};
+use crate::journal::{chars, first_line, get_or_null, jsonl, obj, or_empty};
+use crate::json::{py_str, Value};
+use crate::queue::{text, whole, Forge, PROJECT_CAP};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::BTreeMap;
 use std::io;
@@ -14,13 +15,13 @@ pub const STEPS: [(&str, &str); 7] = [
     ("Verdict", "verdict.json"),
     ("Shipped", "SHIPPED.json"),
 ];
-const ACTIVE: [&str; 2] = ["running", "stopping"];
-const OWNER: [&str; 2] = ["waits_owner", "needs_owner"];
 const ON_OWNER: [&str; 3] = ["waits_owner", "stalled", "failed"];
-const PYTHON_FIELDS: [&str; 8] = [
-    "key", "repo", "status", "session", "task_id", "mr_url", "risk", "reason",
+const ENDED: [&str; 2] = ["waits_owner", "done"];
+const ROW_FIELDS: [&str; 9] = [
+    "key", "repo", "status", "session", "task_id", "mr_url", "risk", "reason", "proof",
 ];
-pub const EMPTY: &str = "no card runs, waits in the queue or waits for the owner";
+const TYPING_WINDOW_SEC: f64 = 120.0;
+const NO_REPORT: &str = "finished without a report";
 
 fn or_null(s: &str) -> Value {
     if s.is_empty() {
@@ -30,249 +31,64 @@ fn or_null(s: &str) -> Value {
     }
 }
 
-pub fn waited(secs: i64) -> String {
-    let m = secs / 60;
-    if m < 60 {
-        format!("{m}m")
+fn section(text: &str, name: &str) -> String {
+    let head = format!("## {name}\n");
+    let at = if text.starts_with(&head) {
+        Some(0)
     } else {
-        format!("{}h{:02}m", m / 60, m % 60)
-    }
-}
-
-impl<S: Store, C: Clock> Engine<S, C> {
-    pub fn status(&self, p: &str, forge: &dyn Forge) -> io::Result<Value> {
-        let now = self.clock.now();
-        let workers: Vec<(String, Value)> = self
-            .store
-            .list(&format!("{p}/workers"))?
-            .iter()
-            .filter_map(|f| f.strip_suffix(".json"))
-            .map(|k| (k.to_string(), self.record(p, k)))
-            .collect();
-        let seen = fence::read(&self.store, &format!("{p}/watch.json"));
-        let row = |key: &str, w: &Value, section: &str| {
-            let mut r = Value::Obj(Vec::new());
-            for k in PYTHON_FIELDS {
-                r.set(k, w.get(k).cloned().unwrap_or(Value::Null));
-            }
-            r.set("key", Value::str(key));
-            r.set("proof", w.get("proof").cloned().unwrap_or(Value::Null));
-            let title = self.card(p, key);
-            r.set(
-                "title",
-                or_null(title.as_ref().and_then(|c| c.get("title")).unwrap_or("")),
-            );
-            r.set("started", w.get("started").cloned().unwrap_or(Value::Null));
-            let at = seen
-                .get(key)
-                .and_then(|s| s.get("at"))
-                .and_then(Value::as_f64);
-            r.set(
-                "last_progress",
-                at.map_or(Value::Null, |t| Value::str(&iso(t))),
-            );
-            r.set("step", self.step(w, forge));
-            for k in ["finished", "queued_at"] {
-                r.set(k, w.get(k).cloned().unwrap_or(Value::Null));
-            }
-            r.set("lease_until", self.lease_until(p, key, w));
-            r.set("queue_id", or_null(&queue_id(p, key, w)));
-            r.set("batch", Value::Null);
-            r.set("thread", Value::str(&self.thread(p, key)));
-            r.set("outcome", or_null(&self.outcome(p, key, w)));
-            r.set("section", Value::str(section));
-            for k in ["position", "blocker", "waited_sec", "waited"] {
-                r.set(k, Value::Null);
-            }
-            r.set("over_2h", Value::Bool(false));
-            r
-        };
-        let of = |key: &str| {
-            workers
-                .iter()
-                .find(|(k, _)| k == key)
-                .map_or(Value::Obj(Vec::new()), |(_, w)| w.clone())
-        };
-        let mut running: Vec<&(String, Value)> = workers
-            .iter()
-            .filter(|(_, w)| ACTIVE.contains(&text(w, "status")))
-            .collect();
-        running.sort_by(|a, b| text(&a.1, "started").cmp(text(&b.1, "started")));
-        let mut rows: Vec<Value> = running.iter().map(|(k, w)| row(k, w, "running")).collect();
-
-        let mut q = self.queue(p);
-        q.retain(|e| {
-            !LEFT_THE_QUEUE.contains(&text(&of(&e.key), "status"))
-                && self.card(p, &e.key).is_some()
-                && !self.owner_blocked(p, &e.key, &e.queued_at)
-        });
-        start_order(&mut q);
-        let mut listed = Vec::new();
-        q.retain(|e| {
-            let first = !listed.contains(&e.key);
-            listed.push(e.key.clone());
-            first
-        });
-        for (i, e) in q.iter().enumerate() {
-            let mut r = row(&e.key, &of(&e.key), "queued");
-            if text(&r, "status").is_empty() {
-                r.set("status", Value::str("queued"));
-            }
-            r.set("step", Value::Null);
-            r.set("queued_at", Value::str(&e.queued_at));
-            r.set("reason", or_null(&e.text));
-            r.set("position", Value::int(i as i64 + 1));
-            r.set(
-                "blocker",
-                Value::Obj(vec![
-                    ("kind".into(), Value::str(&e.kind)),
-                    ("text".into(), Value::str(&e.text)),
-                ]),
-            );
-            if let Some(t) = epoch(&e.queued_at) {
-                let secs = (now - t).max(0.0) as i64;
-                r.set("waited_sec", Value::int(secs));
-                r.set("waited", Value::str(&waited(secs)));
-                r.set("over_2h", Value::Bool(secs as f64 >= DIGEST_WAIT_SEC));
-            }
-            rows.push(r);
-        }
-
-        let mut owner: Vec<&(String, Value)> = workers
-            .iter()
-            .filter(|(_, w)| OWNER.contains(&text(w, "status")))
-            .collect();
-        owner.sort_by(|a, b| text(&a.1, "finished").cmp(text(&b.1, "finished")));
-        rows.extend(owner.iter().map(|(k, w)| row(k, w, "owner")));
-
-        let queued: Vec<&str> = q.iter().map(|e| e.key.as_str()).collect();
-        rows.extend(
-            workers
-                .iter()
-                .filter(|(k, w)| {
-                    let s = text(w, "status");
-                    !ACTIVE.contains(&s) && !OWNER.contains(&s) && !queued.contains(&k.as_str())
-                })
-                .map(|(k, w)| row(k, w, "other")),
-        );
-
-        Ok(Value::Obj(vec![
-            ("project".into(), Value::str(p)),
-            ("updated".into(), Value::str(&iso(now))),
-            ("workers".into(), Value::Arr(rows)),
-            (
-                "waiting_on_owner".into(),
-                Value::int(waiting_on_owner(&workers)),
-            ),
-        ]))
-    }
-
-    fn step(&self, w: &Value, forge: &dyn Forge) -> Value {
-        let task = text(w, "task_id");
-        if text(w, "status") == "queued" || text(w, "repo").is_empty() || task.is_empty() {
-            return Value::Null;
-        }
-        match (1..=STEPS.len())
-            .rev()
-            .find(|&n| forge.run_has(task, STEPS[n - 1].1))
-        {
-            None => Value::Null,
-            Some(n) => Value::Obj(vec![
-                ("name".into(), Value::str(STEPS[n - 1].0)),
-                ("n".into(), Value::int(n as i64)),
-                ("of".into(), Value::int(STEPS.len() as i64)),
-            ]),
-        }
-    }
-
-    fn thread(&self, p: &str, key: &str) -> String {
-        let mut seen = vec![key.to_string()];
-        let mut t = key.to_string();
-        while let Some(k) = self
-            .card(p, &t)
-            .and_then(|c| c.get("continues").map(String::from))
-            .filter(|k| !k.is_empty() && self.card(p, k).is_some())
-        {
-            if let Some(i) = seen.iter().position(|s| *s == k) {
-                return seen[i..].iter().min().cloned().unwrap_or(k);
-            }
-            seen.push(k.clone());
-            t = k;
-        }
-        t
-    }
-
-    fn outcome(&self, p: &str, key: &str, w: &Value) -> String {
-        let since = match text(w, "started") {
-            "" => text(w, "reserved"),
-            s => s,
-        };
-        let since = epoch(since).unwrap_or(0.0);
-        let journal = self
-            .store
-            .read(&format!("{p}/cards/{key}.events.jsonl"))
-            .unwrap_or_default();
-        let last = String::from_utf8_lossy(&journal)
-            .lines()
-            .filter_map(|l| parse(l).ok())
-            .rfind(|e| {
-                text(e, "type") == "outcome" && epoch(text(e, "ts")).unwrap_or(0.0) >= since
-            });
-        match last {
-            Some(e) if slug(key, 81) => text(&e, "outcome").to_string(),
-            _ => match text(w, "status") {
-                "done" | "waits_owner" => "complete",
-                "failed" | "stalled" => "fail",
-                "cancelled" => "cancel",
-                _ => "",
-            }
-            .to_string(),
-        }
-    }
-
-    fn lease_until(&self, p: &str, key: &str, w: &Value) -> Value {
-        if text(w, "status") != "running" {
-            return Value::Null;
-        }
-        let lease = fence::read(&self.store, &format!("{p}/leases/{key}.json"));
-        let since = match text(w, "started") {
-            "" => text(w, "reserved"),
-            s => s,
-        };
-        let fresh = epoch(text(&lease, "at")).zip(epoch(since));
-        if fresh.is_some_and(|(at, since)| at >= since) {
-            or_null(text(&lease, "until"))
-        } else {
-            Value::Null
-        }
-    }
-}
-
-fn queue_id(p: &str, key: &str, w: &Value) -> String {
-    let status = text(w, "status");
-    let mr = text(w, "mr_url");
-    // ponytail: the merge request number is the URL's last digits; Python asks the Forge adapter's mr-ref.
-    let number: String = mr
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-        .unwrap_or("")
-        .to_string();
-    if status == "waits_owner" && !mr.is_empty() {
-        format!("{}:mr-{number}", text(w, "repo"))
-    } else if status == "stalled" || status == "failed" && text(w, "task_id").is_empty() {
-        format!("{p}:worker-{key}")
+        text.find(&format!("\n{head}")).map(|i| i + 1)
+    };
+    let Some(at) = at else {
+        return String::new();
+    };
+    let body = &text[at + head.len()..];
+    let end = if body.starts_with("## ") {
+        0
     } else {
-        String::new()
-    }
+        body.find("\n## ").map_or(body.len(), |i| i + 1)
+    };
+    body[..end].trim().to_string()
 }
 
-fn waiting_on_owner(workers: &[(String, Value)]) -> i64 {
+pub fn lead_repos(squad_md: &str) -> Vec<String> {
+    squad_md
+        .split('\n')
+        .filter_map(|l| l.strip_prefix("repos:"))
+        .find(|rest| !rest.is_empty())
+        .map(|rest| {
+            rest.trim_start_matches([' ', '\t'])
+                .split(',')
+                .map(str::trim)
+                .filter(|r| !r.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn channel_name(squad_md: &str) -> Value {
+    let after_heading = squad_md
+        .strip_prefix("# ")
+        .and_then(|r| r.split_once('\n'))
+        .and_then(|(_, r)| r.strip_prefix('\n'))
+        .and_then(|r| r.strip_prefix("name:"));
+    let line = after_heading.or_else(|| squad_md.strip_prefix("name:"));
+    let name = line.map_or("", |l| {
+        l.trim_start_matches([' ', '\t'])
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .trim()
+    });
+    or_null(name)
+}
+
+pub fn waiting(workers: &[Value]) -> i64 {
     let mut latest: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
-    for (key, w) in workers {
+    for w in workers {
+        let key = text(w, "key");
         let card = match text(w, "thread") {
-            "" => key.as_str(),
+            "" => key,
             t => t,
         };
         let line = (card.to_string(), lineage(key).to_string());
@@ -301,6 +117,372 @@ fn waiting_on_owner(workers: &[(String, Value)]) -> i64 {
     cards.len() as i64
 }
 
+pub fn project_cap<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> i64 {
+    let model = fence::read(&e.store, &format!("{p}/model.json"));
+    whole(model.get("workers"), PROJECT_CAP)
+}
+
+impl<S: Store, C: Clock> Engine<S, C> {
+    pub fn status(&self, p: &str, forge: &dyn Forge, lead: Value) -> io::Result<Value> {
+        let workers = self.workers(p)?;
+        let seen = fence::read(&self.store, &format!("{p}/watch.json"));
+        let batches = self.batches(p)?;
+        let mut rows = Vec::new();
+        for w in &workers {
+            let key = text(w, "key");
+            let st = self.step(w, forge);
+            let mut r = obj();
+            for k in ROW_FIELDS {
+                r.set(k, get_or_null(w, k));
+            }
+            // ponytail: the title comes from cards/<key>.md, where squad writes every card; a worker's own `card` path is not read.
+            let card_text = self.text_of(&format!("{p}/cards/{key}.md"));
+            let title = self
+                .card(p, key)
+                .and_then(|c| c.get("title").map(String::from))
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| first_line(&card_text, 100));
+            r.set("title", or_null(&title));
+            r.set("started", get_or_null(w, "started"));
+            let at = seen
+                .get(key)
+                .and_then(|s| s.get("at"))
+                .filter(|a| a.truthy());
+            r.set(
+                "last_progress",
+                at.and_then(Value::as_f64)
+                    .map_or(Value::Null, |t| Value::str(&iso(t))),
+            );
+            r.set("queue_id", or_null(&queue_id(p, w)));
+            r.set("step", st.clone());
+            r.set("finished", get_or_null(w, "finished"));
+            let batch = batches.iter().find(|b| match b.get("keys") {
+                Some(Value::Arr(ks)) => ks.iter().any(|k| k.as_str() == Some(key)),
+                _ => false,
+            });
+            r.set("batch", batch.map_or(Value::Null, |b| get_or_null(b, "id")));
+            r.set("queued_at", get_or_null(w, "queued_at"));
+            r.set("thread", Value::str(&self.thread(p, key)));
+            r.set("outcome", or_null(&self.outcome(p, key, w)));
+            r.set("lease_until", self.lease_until(p, key, w));
+            rows.push(r);
+            self.sync(p, w, &st, forge)?;
+        }
+        let state_file = format!("{p}/state.json");
+        let mut state = fence::read(&self.store, &state_file);
+        let squad_md = self.text_of(&format!("{p}/SQUAD.md"));
+        let repos = lead_repos(&squad_md);
+        let channel = Value::Obj(vec![
+            (
+                "kind".into(),
+                Value::str(if repos.is_empty() { "free" } else { "project" }),
+            ),
+            (
+                "repos".into(),
+                Value::Arr(repos.iter().map(|r| Value::str(r)).collect()),
+            ),
+            ("name".into(), channel_name(&squad_md)),
+        ]);
+        let finished: Vec<Value> = batches
+            .iter()
+            .take(batches.len().saturating_sub(1))
+            .rev()
+            .filter(|b| b.get("finished").is_some_and(Value::truthy))
+            .take(5)
+            .map(|b| {
+                let report = or_empty(b.get("report"));
+                let summary = match report.get("summary") {
+                    Some(v) if v.truthy() => v.clone(),
+                    _ => Value::str(NO_REPORT),
+                };
+                Value::Obj(vec![
+                    ("id".into(), get_or_null(b, "id")),
+                    ("finished".into(), get_or_null(b, "finished")),
+                    ("summary".into(), summary),
+                ])
+            })
+            .collect();
+        let coordinator = fence::read(&self.store, &format!("{p}/coordinator.json"));
+        let schedules = fence::read(&self.store, &format!("{p}/schedules.json"));
+        state.set("project", Value::str(p));
+        state.set("updated", Value::str(&iso(self.clock.now())));
+        state.set("lead", lead.clone());
+        state.set("workers", Value::Arr(rows));
+        state.set("waiting_on_owner", Value::int(waiting(&workers)));
+        state.set("batch", batches.last().cloned().unwrap_or(Value::Null));
+        state.set("batches", Value::Arr(finished));
+        state.set("channel", channel);
+        state.set("threads", Value::Arr(self.thread_rows(p)?));
+        state.set(
+            "coordinator",
+            if coordinator.get("session").is_some_and(Value::truthy) {
+                coordinator
+            } else {
+                Value::Null
+            },
+        );
+        state.set("typing", Value::Arr(self.typing(p, &lead)?));
+        state.set(
+            "schedules",
+            schedules
+                .get("items")
+                .cloned()
+                .unwrap_or(Value::Arr(Vec::new())),
+        );
+        self.store
+            .write(&state_file, crate::json::dumps(&state, Some(1)).as_bytes())?;
+        Ok(state)
+    }
+
+    pub fn batches(&self, p: &str) -> io::Result<Vec<Value>> {
+        let mut out: Vec<Value> = self
+            .store
+            .list(&format!("{p}/batches"))?
+            .iter()
+            .filter(|f| f.ends_with(".json"))
+            .map(|f| fence::read(&self.store, &format!("{p}/batches/{f}")))
+            .filter(Value::truthy)
+            .collect();
+        let id = |b: &Value| b.get("id").and_then(Value::as_f64).unwrap_or(0.0);
+        out.sort_by(|a, b| id(a).total_cmp(&id(b)));
+        Ok(out)
+    }
+
+    pub fn lead_ref(&self, p: &str) -> (String, &'static str) {
+        let marker = self
+            .text_of(&format!("{p}/lead-session"))
+            .trim()
+            .to_string();
+        if !marker.is_empty() {
+            return (marker, "interactive");
+        }
+        let id = self.text_of(&format!("{p}/lead.id")).trim().to_string();
+        (id, "background")
+    }
+
+    fn typing(&self, p: &str, lead: &Value) -> io::Result<Vec<Value>> {
+        let live = lead.get("alive").is_some_and(Value::truthy);
+        let starting = self.exists(&format!("{p}/lead.starting"));
+        let waiting = text(lead, "waiting");
+        // ponytail: no transcript is read, so a lead shows typing only while it waits on a prompt, starts or lives with no turn seen.
+        let (word, any_age) = if live && !waiting.is_empty() {
+            (format!("waiting for your {waiting}"), true)
+        } else if starting || live {
+            ("starting".to_string(), false)
+        } else {
+            return Ok(Vec::new());
+        };
+        let now = self.clock.now();
+        let mut out = Vec::new();
+        for (t, f) in self.threads(p)? {
+            let evs = jsonl(&self.store.read(&f).unwrap_or_default());
+            let Some(last) = evs.iter().rev().find(|e| text(e, "type") == "message") else {
+                continue;
+            };
+            let at = epoch(&chars(text(last, "ts"), 20)).unwrap_or(0.0);
+            let fresh = any_age || now - at <= TYPING_WINDOW_SEC;
+            if text(last, "actor") == "owner" && at > 0.0 && at <= now && fresh {
+                out.push(Value::Obj(vec![
+                    ("thread".into(), Value::str(&t)),
+                    ("actor".into(), Value::str(&format!("lead-{p}"))),
+                    ("doing".into(), Value::str(&word)),
+                ]));
+            }
+        }
+        Ok(out)
+    }
+
+    fn sync(&self, p: &str, w: &Value, st: &Value, forge: &dyn Forge) -> io::Result<()> {
+        let k = text(w, "key");
+        if !self.carded(p, k) {
+            return Ok(());
+        }
+        let now = Value::Obj(vec![
+            ("status".into(), get_or_null(w, "status")),
+            ("step".into(), get_or_null(st, "name")),
+            ("mr".into(), get_or_null(w, "mr_url")),
+        ]);
+        self.locked(&format!("{p}/journal-sync.json"), |seen| {
+            let was = or_empty(seen.get(k).filter(|v| v.truthy()));
+            if now.py_eq(&was) {
+                return Ok(());
+            }
+            seen.set(k, now.clone());
+            let me = format!("worker-{k}");
+            let changed = |f: &str| !get_or_null(&now, f).py_eq(&get_or_null(&was, f));
+            if changed("status") {
+                let status = vec![("status", get_or_null(&now, "status"))];
+                self.journal_event(p, k, "state", &me, get_or_null(w, "reason"), status)?;
+            }
+            if now.get("step").is_some_and(Value::truthy) && changed("step") {
+                self.journal_event(p, k, "step", &me, Value::Null, vec![("step", st.clone())])?;
+            }
+            let mr = get_or_null(&now, "mr");
+            if mr.truthy() && changed("mr") {
+                let risk = vec![("risk", get_or_null(w, "risk"))];
+                self.journal_event(p, k, "mr", &me, mr.clone(), risk)?;
+                let proof = or_empty(w.get("proof"));
+                let tests: Vec<Value> = match proof.get("tests_added") {
+                    Some(Value::Arr(a)) => a
+                        .iter()
+                        .filter_map(|x| x.get("name").filter(|n| n.truthy()).cloned())
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                if !tests.is_empty() {
+                    let data = Value::Obj(vec![("tests".into(), Value::Arr(tests))]);
+                    let proof = vec![("schema", Value::str("proof@1")), ("data", data)];
+                    self.journal_event(p, k, "proof", &me, Value::Null, proof)?;
+                }
+            }
+            let status = text(&now, "status");
+            let task = text(w, "task_id");
+            if ENDED.contains(&status) && !ENDED.contains(&text(&was, "status")) && !task.is_empty()
+            {
+                let state_md = forge.run_text(task, "STATE.md");
+                let decided: Vec<Value> = section(&state_md, "assumptions")
+                    .lines()
+                    .filter_map(|x| x.strip_prefix("- "))
+                    .map(|x| Value::str(x.trim()))
+                    .collect();
+                let data = Value::Obj(vec![
+                    (
+                        "verdict".into(),
+                        get_or_null(&forge.run_file(task, "verdict.json"), "overall"),
+                    ),
+                    ("decided".into(), Value::Arr(decided)),
+                    ("mr".into(), get_or_null(w, "mr_url")),
+                ]);
+                let said = or_null(&section(&state_md, "behaviour"));
+                let summary = vec![("schema", Value::str("summary@1")), ("data", data)];
+                self.journal_event(p, k, "summary", &me, said, summary)?;
+            }
+            if status == "waits_owner" && mr.truthy() && text(&was, "status") != "waits_owner" {
+                if let Some(from) = self.card_from(p, k) {
+                    if self.thread(p, &from) != self.thread(p, k) {
+                        let title = self
+                            .card(p, k)
+                            .and_then(|c| c.get("title").map(String::from))
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| k.to_string());
+                        let said = format!(
+                            "@you {title}: the merge request waits for you, {}",
+                            text(&now, "mr")
+                        );
+                        let to = vec![("mentions", Value::Arr(vec![Value::str("owner")]))];
+                        self.journal_event(
+                            p,
+                            &from,
+                            "message",
+                            &format!("lead-{p}"),
+                            Value::str(&said),
+                            to,
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn step(&self, w: &Value, forge: &dyn Forge) -> Value {
+        let task = text(w, "task_id");
+        if text(w, "status") == "queued" || text(w, "repo").is_empty() || task.is_empty() {
+            return Value::Null;
+        }
+        match (1..=STEPS.len())
+            .rev()
+            .find(|&n| forge.run_has(task, STEPS[n - 1].1))
+        {
+            None => Value::Null,
+            Some(n) => Value::Obj(vec![
+                ("name".into(), Value::str(STEPS[n - 1].0)),
+                ("n".into(), Value::int(n as i64)),
+                ("of".into(), Value::int(STEPS.len() as i64)),
+            ]),
+        }
+    }
+
+    pub(crate) fn thread(&self, p: &str, key: &str) -> String {
+        let mut seen = vec![key.to_string()];
+        let mut t = key.to_string();
+        while let Some(k) = self
+            .card(p, &t)
+            .and_then(|c| c.get("continues").map(String::from))
+            .filter(|k| !k.is_empty() && self.card(p, k).is_some())
+        {
+            if let Some(i) = seen.iter().position(|s| *s == k) {
+                return seen[i..].iter().min().cloned().unwrap_or(k);
+            }
+            seen.push(k.clone());
+            t = k;
+        }
+        t
+    }
+
+    fn outcome(&self, p: &str, key: &str, w: &Value) -> String {
+        let since = match text(w, "started") {
+            "" => text(w, "reserved"),
+            s => s,
+        };
+        let since = crate::journal::iso_epoch(since);
+        let last = if slug(key, 81) {
+            self.events(p, key).into_iter().rfind(|e| {
+                text(e, "type") == "outcome" && crate::journal::iso_epoch(text(e, "ts")) >= since
+            })
+        } else {
+            None
+        };
+        match last {
+            Some(e) => text(&e, "outcome").to_string(),
+            None => match text(w, "status") {
+                "done" | "waits_owner" => "complete",
+                "failed" | "stalled" => "fail",
+                "cancelled" => "cancel",
+                _ => "",
+            }
+            .to_string(),
+        }
+    }
+
+    fn lease_until(&self, p: &str, key: &str, w: &Value) -> Value {
+        if text(w, "status") != "running" {
+            return Value::Null;
+        }
+        let lease = fence::read(&self.store, &format!("{p}/leases/{key}.json"));
+        let since = match text(w, "started") {
+            "" => text(w, "reserved"),
+            s => s,
+        };
+        let fresh = epoch(text(&lease, "at")).zip(epoch(since));
+        if fresh.is_some_and(|(at, since)| at >= since) {
+            or_null(text(&lease, "until"))
+        } else {
+            Value::Null
+        }
+    }
+}
+
+fn queue_id(p: &str, w: &Value) -> String {
+    let status = text(w, "status");
+    let mr = text(w, "mr_url");
+    // ponytail: the merge request number is the URL's last digits; Python asks the Forge adapter's mr-ref.
+    let number: String = mr
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap_or("")
+        .to_string();
+    if status == "waits_owner" && !mr.is_empty() {
+        format!("{}:mr-{number}", py_str(&get_or_null(w, "repo")))
+    } else if status == "stalled" || status == "failed" && text(w, "task_id").is_empty() {
+        format!("{p}:worker-{}", py_str(&get_or_null(w, "key")))
+    } else {
+        String::new()
+    }
+}
+
 fn lineage(key: &str) -> &str {
     match key.rfind("-r") {
         Some(i) if i + 2 < key.len() && key[i + 2..].bytes().all(|c| c.is_ascii_digit()) => {
@@ -308,76 +490,4 @@ fn lineage(key: &str) -> &str {
         }
         _ => key,
     }
-}
-
-pub fn status_text(v: &Value) -> String {
-    let s = |r: &Value, k: &str| text(r, k).to_string();
-    let rows = match v.get("workers") {
-        Some(Value::Arr(a)) => a.as_slice(),
-        _ => &[],
-    };
-    if rows.is_empty() {
-        return format!("{}: {EMPTY}\n", s(v, "project"));
-    }
-    let none = |t: String| if t.is_empty() { "none".to_string() } else { t };
-    let mut out = String::new();
-    for r in rows {
-        let line = match text(r, "section") {
-            "running" => {
-                let step = r.get("step").filter(|st| **st != Value::Null).map_or(
-                    "none".to_string(),
-                    |st| {
-                        format!(
-                            "{} {}/{}",
-                            s(st, "name"),
-                            st.get("n").and_then(Value::as_f64).unwrap_or(0.0) as i64,
-                            st.get("of").and_then(Value::as_f64).unwrap_or(0.0) as i64
-                        )
-                    },
-                );
-                format!(
-                    "{}: {}, step {step}, started {}, last progress {}",
-                    s(r, "status"),
-                    s(r, "key"),
-                    none(s(r, "started")),
-                    none(s(r, "last_progress"))
-                )
-            }
-            "queued" => {
-                let b = r.get("blocker").cloned().unwrap_or(Value::Null);
-                let why = match text(&b, "text") {
-                    "" => "waits for the next tick",
-                    t => t,
-                };
-                format!(
-                    "queued {}: {}, waited {}{}, {}: {why}",
-                    r.get("position").and_then(Value::as_f64).unwrap_or(0.0) as i64,
-                    s(r, "key"),
-                    match s(r, "waited") {
-                        w if w.is_empty() => "unknown".to_string(),
-                        w => w,
-                    },
-                    if r.get("over_2h") == Some(&Value::Bool(true)) {
-                        ", over 2 hours"
-                    } else {
-                        ""
-                    },
-                    s(&b, "kind"),
-                )
-            }
-            _ => {
-                let mut l = format!("{}: {}", s(r, "status"), s(r, "key"));
-                for t in [s(r, "reason"), s(r, "mr_url")] {
-                    if !t.is_empty() {
-                        l.push_str(", ");
-                        l.push_str(&t);
-                    }
-                }
-                l
-            }
-        };
-        out.push_str(&line);
-        out.push('\n');
-    }
-    out
 }

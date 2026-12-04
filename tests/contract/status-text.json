@@ -1,0 +1,87 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "status",
+   "app"
+  ],
+  "env": {
+   "CLAUDE_CODE_SESSION_ID": "5e55e55e-0000-4000-8000-00000000000a",
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_PROJECT": "app",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/cards/q1.md": "---\ntitle: Card q1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: w1\n---\nq1\n",
+  "ai-core/.claude/squad/app/cards/w1.md": "---\ntitle: Card w1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nw1\n",
+  "ai-core/.claude/squad/app/leases/w1.json": "{\n \"until\": \"2026-12-03T12:04:00Z\",\n \"at\": \"2026-12-03T11:59:00Z\"\n}",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/q1.json": "{\n \"key\": \"q1\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"hold\": \"after\",\n \"reason\": \"after w1, which has not merged (running); run it again once it merges\",\n \"queued_at\": \"2026-12-03T11:30:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/w1.json": "{\n \"key\": \"w1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-w1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/w1.md\",\n \"session\": \"5e55e55e-0000-4000-8000-0000000000aa\"\n}",
+  "ai-core/.claude/squad/app/workers/z9.json": "{\n \"key\": \"z9\",\n \"repo\": \"app\",\n \"status\": \"done\",\n \"finished\": \"2026-12-02T10:00:00Z\",\n \"zz_future\": \"kept\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  }
+ },
+ "after": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/cards/q1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"q1\", \"actor\": \"worker-q1\", \"type\": \"state\", \"text\": \"after w1, which has not merged (running); run it again once it merges\", \"status\": \"queued\"}\n",
+  "ai-core/.claude/squad/app/cards/q1.md": "---\ntitle: Card q1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: w1\n---\nq1\n",
+  "ai-core/.claude/squad/app/cards/w1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"w1\", \"actor\": \"worker-w1\", \"type\": \"state\", \"status\": \"running\"}\n",
+  "ai-core/.claude/squad/app/cards/w1.md": "---\ntitle: Card w1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\n---\nw1\n",
+  "ai-core/.claude/squad/app/journal-sync.json": "{\n \"q1\": {\n  \"status\": \"queued\",\n  \"step\": null,\n  \"mr\": null\n },\n \"w1\": {\n  \"status\": \"running\",\n  \"step\": null,\n  \"mr\": null\n }\n}",
+  "ai-core/.claude/squad/app/journal-sync.json.lock": "",
+  "ai-core/.claude/squad/app/leases/w1.json": "{\n \"until\": \"2026-12-03T12:04:00Z\",\n \"at\": \"2026-12-03T11:59:00Z\"\n}",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"worker-q1\": {\n  \"q1\": 1\n },\n \"worker-w1\": {\n  \"w1\": 1\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/state.json": "{\n \"project\": \"app\",\n \"updated\": \"2026-12-03T12:00:00Z\",\n \"lead\": null,\n \"workers\": [\n  {\n   \"key\": \"q1\",\n   \"repo\": \"app\",\n   \"status\": \"queued\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": \"after w1, which has not merged (running); run it again once it merges\",\n   \"proof\": null,\n   \"title\": \"Card q1\",\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": \"2026-12-03T11:30:00Z\",\n   \"thread\": \"q1\",\n   \"outcome\": null,\n   \"lease_until\": null\n  },\n  {\n   \"key\": \"w1\",\n   \"repo\": \"app\",\n   \"status\": \"running\",\n   \"session\": \"5e55e55e-0000-4000-8000-0000000000aa\",\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": \"Card w1\",\n   \"started\": \"2026-12-03T11:00:00Z\",\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": null,\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"w1\",\n   \"outcome\": null,\n   \"lease_until\": \"2026-12-03T12:04:00Z\"\n  },\n  {\n   \"key\": \"z9\",\n   \"repo\": \"app\",\n   \"status\": \"done\",\n   \"session\": null,\n   \"task_id\": null,\n   \"mr_url\": null,\n   \"risk\": null,\n   \"reason\": null,\n   \"proof\": null,\n   \"title\": null,\n   \"started\": null,\n   \"last_progress\": null,\n   \"queue_id\": null,\n   \"step\": null,\n   \"finished\": \"2026-12-02T10:00:00Z\",\n   \"batch\": null,\n   \"queued_at\": null,\n   \"thread\": \"z9\",\n   \"outcome\": \"complete\",\n   \"lease_until\": null\n  }\n ],\n \"waiting_on_owner\": 0,\n \"batch\": null,\n \"batches\": [],\n \"channel\": {\n  \"kind\": \"project\",\n  \"repos\": [\n   \"app\"\n  ],\n  \"name\": null\n },\n \"threads\": [\n  {\n   \"id\": \"q1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card q1\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-q1\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-q1\",\n    \"type\": \"state\",\n    \"text\": \"after w1, which has not merged (running); run it again once it merges\"\n   }\n  },\n  {\n   \"id\": \"w1\",\n   \"card\": true,\n   \"from\": null,\n   \"title\": \"Card w1\",\n   \"created\": \"2026-12-03T12:00:00Z\",\n   \"updated\": \"2026-12-03T12:00:00Z\",\n   \"events\": 1,\n   \"unread\": 1,\n   \"resolved\": false,\n   \"link\": null,\n   \"read_by\": {\n    \"worker-w1\": 1\n   },\n   \"last\": {\n    \"n\": 1,\n    \"ts\": \"2026-12-03T12:00:00Z\",\n    \"actor\": \"worker-w1\",\n    \"type\": \"state\",\n    \"text\": \"\"\n   }\n  }\n ],\n \"coordinator\": null,\n \"typing\": [],\n \"schedules\": []\n}",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/q1.json": "{\n \"key\": \"q1\",\n \"repo\": \"app\",\n \"status\": \"queued\",\n \"hold\": \"after\",\n \"reason\": \"after w1, which has not merged (running); run it again once it merges\",\n \"queued_at\": \"2026-12-03T11:30:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/w1.json": "{\n \"key\": \"w1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-w1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/w1.md\",\n \"session\": \"5e55e55e-0000-4000-8000-0000000000aa\"\n}",
+  "ai-core/.claude/squad/app/workers/z9.json": "{\n \"key\": \"z9\",\n \"repo\": \"app\",\n \"status\": \"done\",\n \"finished\": \"2026-12-02T10:00:00Z\",\n \"zz_future\": \"kept\"\n}",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "lead: none\nq1: queued after w1, which has not merged (running); run it again once it merges\nw1: running\nz9: done\n",
+ "stderr": "",
+ "exit": "0\n"
+}

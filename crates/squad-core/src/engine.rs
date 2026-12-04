@@ -12,6 +12,15 @@ pub trait Store {
     fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>>;
     fn is_dir(&self, path: &str) -> bool;
     fn list(&self, dir: &str) -> io::Result<Vec<String>>;
+    fn append(&self, path: &str, add: &mut dyn FnMut(&[u8]) -> Vec<u8>) -> io::Result<()> {
+        let mut have = match self.read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            r => r?,
+        };
+        let more = add(&have);
+        have.extend(more);
+        self.write(path, &have)
+    }
 }
 
 pub trait Clock {

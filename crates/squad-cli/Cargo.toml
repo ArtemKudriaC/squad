@@ -12,3 +12,7 @@ path = "src/main.rs"
 [dependencies]
 squad-core = { path = "../squad-core" }
 squad-adapters = { path = "../squad-adapters" }
+
+[[test]]
+name = "contract"
+path = "../../tests/contract/run.rs"
