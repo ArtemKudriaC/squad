@@ -1,0 +1,121 @@
+{
+ "cmd": {
+  "argv": [
+   "squad",
+   "run",
+   "app",
+   "a1",
+   "a2",
+   "a3",
+   "a4"
+  ],
+  "env": {
+   "CLAUDE_CODE_SESSION_ID": "5e55e55e-0000-4000-8000-00000000000a",
+   "CLAUDE_CONFIG_DIR": "@ROOT@/home/.claude",
+   "HOME": "@ROOT@/home",
+   "PATH": "@ROOT@/stub:/usr/bin:/bin",
+   "SQUAD_CLAUDE": "@ROOT@/stub/claude",
+   "SQUAD_MAIN_HEALTH": "@ROOT@/stub/main-health",
+   "SQUAD_NOW": "2026-12-03T12:00:00Z",
+   "SQUAD_PID": "4242",
+   "SQUAD_PROJECT": "app",
+   "SQUAD_ROOT": "@ROOT@/ai-core",
+   "TZ": "UTC"
+  },
+  "cwd": "@ROOT@/ai-core",
+  "stdin": ""
+ },
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": {
+   "text": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+   "mode": "755"
+  },
+  "stub/gh": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/git": {
+   "text": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+   "mode": "755"
+  },
+  "stub/glab": {
+   "text": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+   "mode": "755"
+  },
+  "stub/main-health": {
+   "text": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n",
+   "mode": "755"
+  },
+  "ai-core/.claude/squad/ai-core/SQUAD.md": "# squad: ai-core\n\nrepos: ai-core\n",
+  "ai-core/.claude/squad/app/cards/a1.md": "---\ntitle: Card a1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/x\n---\na1\n",
+  "ai-core/.claude/squad/ai-core/cards/x.md": "---\ntitle: Card x\nrepo: ai-core\n---\nx\n",
+  "ai-core/.claude/squad/ai-core/workers/x.json": "{\n \"key\": \"x\",\n \"repo\": \"ai-core\",\n \"status\": \"done\"\n}",
+  "ai-core/.claude/squad/app/cards/a2.md": "---\ntitle: Card a2\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/y\n---\na2\n",
+  "ai-core/.claude/squad/ai-core/cards/y.md": "---\ntitle: Card y\nrepo: ai-core\n---\ny\n",
+  "ai-core/.claude/squad/ai-core/workers/y.json": "{\n \"key\": \"y\",\n \"repo\": \"ai-core\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/mr/7\"\n}",
+  "ai-core/.claude/squad/app/cards/a3.md": "---\ntitle: Card a3\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/z\n---\na3\n",
+  "ai-core/.claude/squad/ai-core/cards/z.md": "---\ntitle: Card z\nrepo: ai-core\n---\nz\n",
+  "ai-core/.claude/squad/ai-core/workers/z.json": "{\n \"key\": \"z\",\n \"repo\": \"ai-core\",\n \"status\": \"failed\"\n}",
+  "ai-core/.claude/squad/app/cards/a4.md": "---\ntitle: Card a4\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/q\n---\na4\n",
+  "ai-core/.claude/squad/ai-core/cards/q.md": "---\ntitle: Card q\nrepo: ai-core\n---\nq\n",
+  "ai-core/.claude/squad/ai-core/workers/q.json": "{\n \"key\": \"q\",\n \"repo\": \"ai-core\",\n \"status\": \"queued\"\n}",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/s2.json": "{\n \"key\": \"s2\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s2\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/s3.json": "{\n \"key\": \"s3\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s3\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}"
+ },
+ "after": {
+  "ai-core/.claude/squad/ai-core/SQUAD.md": "# squad: ai-core\n\nrepos: ai-core\n",
+  "ai-core/.claude/squad/ai-core/cards/q.md": "---\ntitle: Card q\nrepo: ai-core\n---\nq\n",
+  "ai-core/.claude/squad/ai-core/cards/x.md": "---\ntitle: Card x\nrepo: ai-core\n---\nx\n",
+  "ai-core/.claude/squad/ai-core/cards/y.md": "---\ntitle: Card y\nrepo: ai-core\n---\ny\n",
+  "ai-core/.claude/squad/ai-core/cards/z.md": "---\ntitle: Card z\nrepo: ai-core\n---\nz\n",
+  "ai-core/.claude/squad/ai-core/workers/q.json": "{\n \"key\": \"q\",\n \"repo\": \"ai-core\",\n \"status\": \"queued\"\n}",
+  "ai-core/.claude/squad/ai-core/workers/x.json": "{\n \"key\": \"x\",\n \"repo\": \"ai-core\",\n \"status\": \"done\"\n}",
+  "ai-core/.claude/squad/ai-core/workers/y.json": "{\n \"key\": \"y\",\n \"repo\": \"ai-core\",\n \"status\": \"waits_owner\",\n \"mr_url\": \"https://forge.example/mr/7\"\n}",
+  "ai-core/.claude/squad/ai-core/workers/z.json": "{\n \"key\": \"z\",\n \"repo\": \"ai-core\",\n \"status\": \"failed\"\n}",
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"started\": \"2026-12-03T12:00:00Z\",\n \"keys\": [\n  \"a1\",\n  \"a2\",\n  \"a3\",\n  \"a4\"\n ],\n \"finished\": null,\n \"report\": null\n}",
+  "ai-core/.claude/squad/app/cards/a1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a1\", \"actor\": \"lead-app\", \"type\": \"run\", \"text\": \"waiting a1: 3 workers run; run it again when one finishes\"}\n",
+  "ai-core/.claude/squad/app/cards/a1.md": "---\ntitle: Card a1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/x\n---\na1\n",
+  "ai-core/.claude/squad/app/cards/a2.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a2\", \"actor\": \"lead-app\", \"type\": \"run\", \"text\": \"waiting a2: after ai-core/y, which has not merged (waits_owner); run it again once it merges\"}\n",
+  "ai-core/.claude/squad/app/cards/a2.md": "---\ntitle: Card a2\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/y\n---\na2\n",
+  "ai-core/.claude/squad/app/cards/a3.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a3\", \"actor\": \"lead-app\", \"type\": \"run\", \"text\": \"waiting a3: after ai-core/z, which has not merged (failed); run it again once it merges\"}\n",
+  "ai-core/.claude/squad/app/cards/a3.md": "---\ntitle: Card a3\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/z\n---\na3\n",
+  "ai-core/.claude/squad/app/cards/a4.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"a4\", \"actor\": \"lead-app\", \"type\": \"run\", \"text\": \"waiting a4: after ai-core/q, which has not merged (queued); run it again once it merges\"}\n",
+  "ai-core/.claude/squad/app/cards/a4.md": "---\ntitle: Card a4\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: ai-core/q\n---\na4\n",
+  "ai-core/.claude/squad/app/main-health.pid": "1\n",
+  "ai-core/.claude/squad/app/reads.json": "{\n \"lead-app\": {\n  \"a1\": 1,\n  \"a2\": 1,\n  \"a3\": 1,\n  \"a4\": 1\n }\n}",
+  "ai-core/.claude/squad/app/reads.json.lock": "",
+  "ai-core/.claude/squad/app/run.lock": "",
+  "ai-core/.claude/squad/app/watch.pid": "1\n",
+  "ai-core/.claude/squad/app/workers/a1.json": "{\n \"key\": \"a1\",\n \"repo\": \"app\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/a1.md\",\n \"status\": \"queued\",\n \"prior_status\": null,\n \"prior_reason\": null,\n \"hold\": \"slots\",\n \"reason\": \"3 workers run; run it again when one finishes\",\n \"title\": \"a1\",\n \"queued_at\": \"2026-12-03T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/a1.json.lock": "",
+  "ai-core/.claude/squad/app/workers/a2.json": "{\n \"key\": \"a2\",\n \"repo\": \"app\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/a2.md\",\n \"status\": \"queued\",\n \"prior_status\": null,\n \"prior_reason\": null,\n \"hold\": \"after\",\n \"reason\": \"after ai-core/y, which has not merged (waits_owner); run it again once it merges\",\n \"title\": \"a2\",\n \"queued_at\": \"2026-12-03T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/a2.json.lock": "",
+  "ai-core/.claude/squad/app/workers/a3.json": "{\n \"key\": \"a3\",\n \"repo\": \"app\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/a3.md\",\n \"status\": \"queued\",\n \"prior_status\": null,\n \"prior_reason\": null,\n \"hold\": \"after\",\n \"reason\": \"after ai-core/z, which has not merged (failed); run it again once it merges\",\n \"title\": \"a3\",\n \"queued_at\": \"2026-12-03T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/a3.json.lock": "",
+  "ai-core/.claude/squad/app/workers/a4.json": "{\n \"key\": \"a4\",\n \"repo\": \"app\",\n \"card\": \"@ROOT@/ai-core/.claude/squad/app/cards/a4.md\",\n \"status\": \"queued\",\n \"prior_status\": null,\n \"prior_reason\": null,\n \"hold\": \"after\",\n \"reason\": \"after ai-core/q, which has not merged (queued); run it again once it merges\",\n \"title\": \"a4\",\n \"queued_at\": \"2026-12-03T12:00:00Z\",\n \"failures\": 0\n}",
+  "ai-core/.claude/squad/app/workers/a4.json.lock": "",
+  "ai-core/.claude/squad/app/workers/s1.json": "{\n \"key\": \"s1\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s1\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/s2.json": "{\n \"key\": \"s2\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s2\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/app/workers/s3.json": "{\n \"key\": \"s3\",\n \"repo\": \"app\",\n \"status\": \"running\",\n \"pid\": 1,\n \"dispatch\": \"d-s3\",\n \"attempt\": 1,\n \"started\": \"2026-12-03T11:00:00Z\"\n}",
+  "ai-core/.claude/squad/slots.lock": "",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "home/.keep": "",
+  "stub/agents.json": "[]\n",
+  "stub/claude": "#!/bin/sh\n# contract stub: no model runs; `claude agents --json` answers from agents.json beside it\ncase \"$1\" in agents) cat \"$(dirname \"$0\")/agents.json\" 2>/dev/null || exit 1 ;; esac\nexit 0\n",
+  "stub/gh": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/git": "#!/bin/sh\n# contract stub: no repository anywhere\necho 'fatal: not a git repository' >&2\nexit 128\n",
+  "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
+  "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
+ },
+ "stdout": "waiting a1: 3 workers run; run it again when one finishes\nwaiting a2: after ai-core/y, which has not merged (waits_owner); run it again once it merges\nwaiting a3: after ai-core/z, which has not merged (failed); run it again once it merges\nwaiting a4: after ai-core/q, which has not merged (queued); run it again once it merges\n",
+ "stderr": "",
+ "exit": "0\n"
+}

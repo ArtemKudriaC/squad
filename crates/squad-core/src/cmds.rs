@@ -1,7 +1,9 @@
 use crate::fence::{self, FenceError, Want, FINAL};
 use crate::journal::{first_line, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
-use crate::queue::{overlap, scope, text, whole, Host, MACHINE_CAP, RESTART_MAX};
+use crate::queue::{
+    names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP, RESTART_MAX,
+};
 use crate::status::{lead_repos, project_cap, queue_id};
 use crate::{iso, slug, Clock, Engine, Store, LEASE_SEC};
 use std::collections::hash_map::RandomState;
@@ -528,7 +530,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 refuse(&mut out, why);
                 continue;
             }
-            if after_keys(&after).contains(&key.as_str()) {
+            if after_keys(&after).iter().any(|k| names_itself(p, key, k)) {
                 refuse(&mut out, "its after: names the card itself".into());
                 continue;
             }
@@ -548,14 +550,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             };
             let until = text(&old, "until").to_string();
             let held: Option<(&str, String)> = if let Some(k) = waits.first() {
-                let st = match text(&self.record(p, k), "status") {
-                    "" => "no worker yet".to_string(),
-                    s => s.to_string(),
-                };
-                Some((
-                    "after",
-                    format!("after {k}, which has not merged ({st}); run it again once it merges"),
-                ))
+                let why = self
+                    .after_record(p, k)
+                    .map_or_else(|why| why, |w| unmerged(k, text(&w, "status")));
+                Some(("after", format!("{why}; run it again once it merges")))
             } else if let Some(red) = red {
                 let sha7: String = py_str(red.get("sha").unwrap_or(&Value::Null))
                     .chars()

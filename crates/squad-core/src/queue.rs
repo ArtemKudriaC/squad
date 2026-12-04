@@ -231,6 +231,19 @@ pub(crate) fn start_order(q: &mut [Entry]) {
     });
 }
 
+pub(crate) fn names_itself(p: &str, key: &str, k: &str) -> bool {
+    k == key || k.split_once('/') == Some((p, key))
+}
+
+pub(crate) fn unmerged(k: &str, status: &str) -> String {
+    let shown = if status.is_empty() {
+        "no worker yet"
+    } else {
+        status
+    };
+    format!("after {k}, which has not merged ({shown})")
+}
+
 pub(crate) fn after(card: &Card) -> impl Iterator<Item = &str> {
     card.get("after")
         .unwrap_or("")
@@ -310,7 +323,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "it is {status}, a final state; a new card asks for more work"
             ));
         }
-        if after(&card).any(|k| k == key) {
+        if after(&card).any(|k| names_itself(p, key, k)) {
             return refused("its after: names the card itself".into());
         }
         let mut q = self.queue(p);
@@ -791,21 +804,34 @@ impl<S: Store, C: Clock> Engine<S, C> {
             if merged.contains(k) {
                 continue;
             }
-            let status = text(&self.record(p, k), "status").to_string();
-            if DEAD_ENDS.contains(&status.as_str()) {
+            let w = match self.after_record(p, k) {
+                Ok(w) => w,
+                Err(why) => {
+                    wait.get_or_insert(("after", why));
+                    continue;
+                }
+            };
+            let status = text(&w, "status");
+            if DEAD_ENDS.contains(&status) {
                 return Some(("waits_owner", format!("after {k} is {status}")));
             }
-            let shown = if status.is_empty() {
-                "no worker yet"
-            } else {
-                &status
-            };
-            wait.get_or_insert((
-                "after",
-                format!("after {k}, which has not merged ({shown})"),
-            ));
+            wait.get_or_insert(("after", unmerged(k, status)));
         }
         wait
+    }
+
+    pub(crate) fn after_record(&self, p: &str, k: &str) -> Result<Value, String> {
+        let Some((q, key)) = k.split_once('/') else {
+            return Ok(self.record(p, k));
+        };
+        if !slug(q, 200) || !self.exists(&format!("{q}/SQUAD.md")) {
+            return Err(format!("after {k}: no project {q}"));
+        }
+        let w = slug(key, 200).then(|| self.record(q, key));
+        match w {
+            Some(w) if w.truthy() || self.exists(&format!("{q}/cards/{key}.md")) => Ok(w),
+            _ => Err(format!("after {k}: no card {key} in {q}")),
+        }
     }
 
     pub fn merged(&self, p: &str, key: &str, host: &Host) -> bool {
@@ -813,7 +839,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub(crate) fn merged_in(&self, p: &str, key: &str, forge: &dyn Forge) -> bool {
-        let w = self.record(p, key);
+        let Ok(w) = self.after_record(p, key) else {
+            return false;
+        };
         if text(&w, "status") == "done" {
             return true;
         }
