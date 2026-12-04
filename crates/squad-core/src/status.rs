@@ -22,6 +22,8 @@ const ROW_FIELDS: [&str; 9] = [
 ];
 const TYPING_WINDOW_SEC: f64 = 120.0;
 const NO_REPORT: &str = "finished without a report";
+const ORPHANED: &str = "orphaned";
+const NO_RECORD: &str = "the card file has no worker record";
 
 fn or_null(s: &str) -> Value {
     if s.is_empty() {
@@ -128,7 +130,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let seen = fence::read(&self.store, &format!("{p}/watch.json"));
         let batches = self.batches(p)?;
         let mut rows = Vec::new();
-        for w in &workers {
+        let orphans = self.orphans(p)?;
+        for (w, recorded) in workers
+            .iter()
+            .map(|w| (w, true))
+            .chain(orphans.iter().map(|w| (w, false)))
+        {
             let key = text(w, "key");
             let st = self.step(w, forge);
             let mut r = obj();
@@ -166,7 +173,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
             r.set("outcome", or_null(&self.outcome(p, key, w)));
             r.set("lease_until", self.lease_until(p, key, w));
             rows.push(r);
-            self.sync(p, w, &st, forge)?;
+            if recorded {
+                self.sync(p, w, &st, forge)?;
+            }
         }
         let state_file = format!("{p}/state.json");
         let mut state = fence::read(&self.store, &state_file);
@@ -232,6 +241,24 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.store
             .write(&state_file, crate::json::dumps(&state, Some(1)).as_bytes())?;
         Ok(state)
+    }
+
+    fn orphans(&self, p: &str) -> io::Result<Vec<Value>> {
+        let recorded = self.store.list(&format!("{p}/workers"))?;
+        Ok(self
+            .store
+            .list(&format!("{p}/cards"))?
+            .iter()
+            .filter_map(|f| f.strip_suffix(".md"))
+            .filter(|key| !recorded.contains(&format!("{key}.json")))
+            .map(|key| {
+                Value::Obj(vec![
+                    ("key".into(), Value::str(key)),
+                    ("status".into(), Value::str(ORPHANED)),
+                    ("reason".into(), Value::str(NO_RECORD)),
+                ])
+            })
+            .collect())
     }
 
     pub fn batches(&self, p: &str) -> io::Result<Vec<Value>> {
