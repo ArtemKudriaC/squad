@@ -1,0 +1,9 @@
+[package]
+name = "squad-fakes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+squad-core = { path = "../squad-core" }

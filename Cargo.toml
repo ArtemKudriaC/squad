@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/squad-core", "crates/squad-adapters", "crates/squad-cli"]
+members = [
+    "crates/squad-core",
+    "crates/squad-fakes",
+    "crates/squad-adapters",
+    "crates/squad-cli",
+]
 
 [workspace.package]
 version = "0.1.0"
