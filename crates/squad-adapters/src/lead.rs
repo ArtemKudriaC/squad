@@ -13,7 +13,7 @@ use squad_core::queue::{whole, Host};
 use squad_core::status::{lead_repos, project_cap};
 use squad_core::{iso, slug, Clock, Engine, Store};
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1245,6 +1245,550 @@ impl Api for Lead {
             ("squad_md", Value::str(&squad_md)),
         ]))
     }
+}
+
+pub const CAP: usize = 24 * 1024;
+const LEAD_LINE: &str = "squad-guard: this session is the lead of";
+const LEAD_MD_HEAD: &str = "LEAD.md, the owner's focus, style and priorities for this lead. It never overrides what code and hooks enforce: merging, the worker cap, hold_paths.";
+const REDACTED: &str = "[secret removed]";
+const NO_TARGET: &str = "(the file the change would edit)";
+const NO_DIFF: &str = "(the exact change; the owner approves this text)\n";
+
+fn proposal(title: &str, author: &str, target: &str, diff: &str) -> String {
+    format!("# {title}\n\ntarget: {target}\nauthor: {author}\n\n## Что\n\n(the change, in the owner's words: what will be different)\n\n## Почему\n\n(the case it fixes: the run, the finding or the refusal, with links)\n\n## Дифф\n\n```diff\n{diff}```\n")
+}
+const BLOCK: [&str; 4] = [">", "|", ">-", "|-"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub source: &'static str,
+    pub path: Option<String>,
+    pub text: String,
+}
+
+// ponytail: no timeout on `git show`; Python gives it 10 s. A local HEAD read does not hang.
+pub fn head_text(root: &Path, rel: &str) -> Option<String> {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", &format!("HEAD:./{rel}")])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    o.status.success().then(|| universal(&o.stdout))
+}
+
+fn disk(f: &Path) -> Option<String> {
+    f.is_file()
+        .then(|| fs::read(f).ok())
+        .flatten()
+        .map(|b| universal(&b))
+}
+
+fn universal(b: &[u8]) -> String {
+    String::from_utf8_lossy(b)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
+fn skill_line(md: &str) -> Option<&str> {
+    md.split('\n').find_map(|l| {
+        let v = l.strip_prefix("skill:")?.trim_start_matches([' ', '\t']);
+        let v = &v[..v.find(char::is_whitespace).unwrap_or(v.len())];
+        (!v.is_empty()).then_some(v)
+    })
+}
+
+pub fn context(root: &Path, project: &str, today: &str) -> Vec<Part> {
+    let rel = format!("{STATE_DIR}/{project}");
+    let md_rel = format!("{rel}/SQUAD.md");
+    let mut parts = vec![Part {
+        source: "lead-line",
+        path: None,
+        text: format!("{LEAD_LINE} {project}."),
+    }];
+    let md = head_text(root, &md_rel).or_else(|| disk(&root.join(&md_rel)));
+    if let Some(md) = md.filter(|m| !m.is_empty()) {
+        let skill = skill_line(&md).and_then(|s| root.join(s).canonicalize().ok());
+        parts.push(Part {
+            source: "SQUAD.md",
+            path: Some(md_rel),
+            text: md.clone(),
+        });
+        if let (Some(skill), Ok(top)) = (skill, root.canonicalize()) {
+            if let (Ok(inside), Some(text)) = (skill.strip_prefix(&top), disk(&skill)) {
+                if skill != top {
+                    parts.push(Part {
+                        source: "skill",
+                        path: Some(inside.to_string_lossy().into_owned()),
+                        text,
+                    });
+                }
+            }
+        }
+    }
+    let lead_rel = format!("{rel}/LEAD.md");
+    if let Some(lead) = head_text(root, &lead_rel).filter(|t| !t.is_empty()) {
+        parts.push(Part {
+            source: "LEAD.md",
+            path: Some(lead_rel),
+            text: format!("{LEAD_MD_HEAD}\n\n{lead}"),
+        });
+    }
+    let mem = root.join(&rel).join("memory.md");
+    if let Some(raw) = disk(&mem) {
+        let text = clean_memory(&raw, today);
+        if text != raw {
+            let tmp = mem.with_extension(format!("{}.tmp", std::process::id()));
+            if fs::write(&tmp, &text).is_ok() {
+                let _ = fs::rename(&tmp, &mem);
+            }
+        }
+        parts.push(Part {
+            source: "memory.md",
+            path: Some(format!("{rel}/memory.md")),
+            text,
+        });
+    }
+    parts
+}
+
+pub fn capped(parts: Vec<Part>) -> Vec<Part> {
+    let (mut out, mut left) = (Vec::new(), CAP);
+    for p in parts {
+        left = left.saturating_sub(if out.is_empty() { 0 } else { 2 });
+        if left == 0 {
+            break;
+        }
+        let text: String = p.text.chars().take(left).collect();
+        left -= text.chars().count();
+        out.push(Part { text, ..p });
+    }
+    out
+}
+
+pub fn parts_json(parts: &[Part]) -> Value {
+    Value::Arr(
+        parts
+            .iter()
+            .map(|p| {
+                Value::Obj(vec![
+                    ("source".into(), Value::str(p.source)),
+                    (
+                        "path".into(),
+                        p.path.as_deref().map_or(Value::Null, Value::str),
+                    ),
+                    ("text".into(), Value::str(&p.text)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+fn expired(line: &str, today: &str) -> bool {
+    let l = line.strip_suffix('\n').unwrap_or(line);
+    let l = l.trim_end_matches(|c| !word(c));
+    let Some(cut) = l.len().checked_sub(10).filter(|i| l.is_char_boundary(*i)) else {
+        return false;
+    };
+    let (head, date) = l.split_at(cut);
+    let shape = date.bytes().enumerate().all(|(i, b)| {
+        if i == 4 || i == 7 {
+            b == b'-'
+        } else {
+            b.is_ascii_digit()
+        }
+    });
+    let Some(before) = head.strip_suffix("until ") else {
+        return false;
+    };
+    shape && !before.chars().next_back().is_some_and(word) && date < today
+}
+
+pub fn clean_memory(text: &str, today: &str) -> String {
+    let kept: String = text
+        .split_inclusive('\n')
+        .filter(|l| !expired(l, today))
+        .collect();
+    SECRETS
+        .iter()
+        .fold(kept, |t, (m, after)| redact(&t, *m, *after))
+}
+
+type Matcher = fn(&str) -> Option<usize>;
+
+#[derive(Clone, Copy)]
+enum After {
+    NonWord,
+    NonDigit,
+    Any,
+}
+
+fn redact(text: &str, m: Matcher, after: After) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut prev) = (0, None::<char>);
+    while i < text.len() {
+        let open = match after {
+            After::NonWord => !prev.is_some_and(word),
+            After::NonDigit => !prev.is_some_and(|c| c.is_ascii_digit()),
+            After::Any => true,
+        };
+        if let Some(n) = open.then(|| m(&text[i..])).flatten() {
+            out.push_str(REDACTED);
+            prev = text[..i + n].chars().next_back();
+            i += n;
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            out.push(c);
+            prev = Some(c);
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+fn run(s: &str, ok: impl Fn(char) -> bool) -> usize {
+    s.find(|c| !ok(c)).unwrap_or(s.len())
+}
+
+fn alnum(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+fn dash_word(c: char) -> bool {
+    alnum(c) || c == '_' || c == '-'
+}
+
+fn prefixed(s: &str, prefixes: &[&str], ok: fn(char) -> bool, min: usize) -> Option<usize> {
+    let p = prefixes.iter().find(|p| s.starts_with(**p))?;
+    let n = run(&s[p.len()..], ok);
+    (s[p.len()..p.len() + n].chars().count() >= min).then_some(p.len() + n)
+}
+
+fn telegram(s: &str) -> Option<usize> {
+    let d = run(s, |c| c.is_ascii_digit());
+    let rest = s[d..].strip_prefix(':')?;
+    ((8..=10).contains(&d) && run(rest, dash_word) == 35).then_some(d + 1 + 35)
+}
+
+fn aws(s: &str) -> Option<usize> {
+    let n = run(s.strip_prefix("AKIA")?, |c| {
+        c.is_ascii_digit() || c.is_ascii_uppercase()
+    });
+    let next = s[4 + n..].chars().next();
+    (n == 16 && !next.is_some_and(word)).then_some(20)
+}
+
+fn private_key(s: &str) -> Option<usize> {
+    let rest = s.strip_prefix("-----BEGIN ")?;
+    let n = run(rest, |c| c.is_ascii_uppercase() || c == ' ');
+    (rest[..n].ends_with("PRIVATE KEY") && rest[n..].starts_with("-----")).then_some(11 + n + 5)
+}
+
+const CREDENTIAL_WORDS: [&str; 15] = [
+    "password",
+    "passwd",
+    "secret",
+    "apikey",
+    "api_key",
+    "api-key",
+    "authtoken",
+    "auth_token",
+    "auth-token",
+    "accesstoken",
+    "access_token",
+    "access-token",
+    "privatekey",
+    "private_key",
+    "private-key",
+];
+
+fn credential(s: &str) -> Option<usize> {
+    let w = CREDENTIAL_WORDS.iter().find(|w| {
+        s.get(..w.len()).is_some_and(|h| h.eq_ignore_ascii_case(w))
+            && !s[w.len()..].chars().next().is_some_and(word)
+    })?;
+    let quote = |c: char| c == '\'' || c == '"';
+    let mut i = w.len();
+    i += usize::from(s[i..].starts_with(quote));
+    i += run(&s[i..], char::is_whitespace);
+    i += s[i..].starts_with([':', '=']).then_some(1)?;
+    i += run(&s[i..], char::is_whitespace);
+    i += s[i..].starts_with(quote).then_some(1)?;
+    let n = run(&s[i..], |c| alnum(c) || "+/_=-".contains(c));
+    (n >= 16 && s[i + n..].starts_with(quote)).then_some(i + n + 1)
+}
+
+const SECRETS: [(Matcher, After); 13] = [
+    (telegram, After::NonDigit),
+    (|s| prefixed(s, &["sk-"], dash_word, 20), After::NonWord),
+    (
+        |s| prefixed(s, &["ghp_", "gho_", "ghu_", "ghs_", "ghr_"], alnum, 30),
+        After::NonWord,
+    ),
+    (|s| prefixed(s, &["glpat-"], dash_word, 20), After::NonWord),
+    (
+        |s| {
+            let p = ["xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-"];
+            prefixed(s, &p, |c| alnum(c) || c == '-', 10)
+        },
+        After::NonWord,
+    ),
+    (aws, After::NonWord),
+    (|s| prefixed(s, &["github_pat_"], word, 20), After::NonWord),
+    (
+        |s| prefixed(s, &["sk_live_", "rk_live_", "whsec_"], alnum, 16),
+        After::NonWord,
+    ),
+    (|s| prefixed(s, &["AIza"], dash_word, 30), After::NonWord),
+    (
+        |s| prefixed(s, &["GOCSPX-"], |c| word(c) || c == '-', 16),
+        After::NonWord,
+    ),
+    (|s| prefixed(s, &["npm_"], alnum, 30), After::NonWord),
+    (private_key, After::Any),
+    (credential, After::NonWord),
+];
+
+pub fn md_slug(slug: &str) -> Option<&'static str> {
+    ["lead", "squad"].into_iter().find(|k| {
+        slug.strip_prefix(*k)
+            .and_then(|r| r.strip_prefix("-md-"))
+            .is_some_and(|r| squad_core::slug(r, usize::MAX))
+    })
+}
+
+fn range(start: usize, stop: usize) -> String {
+    match stop - start {
+        1 => format!("{}", start + 1),
+        0 => format!("{start},0"),
+        n => format!("{},{n}", start + 1),
+    }
+}
+
+// ponytail: one hunk from the first to the last changed line, lines split on \n only; difflib may make several.
+pub fn unified_diff(rel: &str, old: Option<&str>, new: &str) -> String {
+    let new = format!("{}\n", new.trim_end_matches('\n'));
+    let a: Vec<&str> = old.unwrap_or("").split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    if a == b {
+        return String::new();
+    }
+    let p = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let s = a[p..]
+        .iter()
+        .rev()
+        .zip(b[p..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (la, lb, start) = (a.len(), b.len(), p.saturating_sub(3));
+    let (ea, eb) = (la - s + s.min(3), lb - s + s.min(3));
+    let from = old.map_or("/dev/null".to_string(), |_| format!("a/{rel}"));
+    let mut lines = vec![
+        format!("--- {from}\n"),
+        format!("+++ b/{rel}\n"),
+        format!("@@ -{} +{} @@\n", range(start, ea), range(start, eb)),
+    ];
+    lines.extend(a[start..p].iter().map(|l| format!(" {l}")));
+    lines.extend(a[p..la - s].iter().map(|l| format!("-{l}")));
+    lines.extend(b[p..lb - s].iter().map(|l| format!("+{l}")));
+    lines.extend(a[la - s..ea].iter().map(|l| format!(" {l}")));
+    lines
+        .into_iter()
+        .map(|l| {
+            if l.ends_with('\n') {
+                l
+            } else {
+                format!("{l}\n\\ No newline at end of file\n")
+            }
+        })
+        .collect()
+}
+
+pub struct Proposed {
+    pub rel: String,
+    pub note: Option<String>,
+}
+
+pub struct Proposal<'a> {
+    pub repo: &'a str,
+    pub slug: &'a str,
+    pub title: &'a str,
+    pub text: Option<&'a str>,
+    pub date: &'a str,
+    pub author: &'a str,
+}
+
+pub fn propose(root: &Path, p: &Proposal) -> Result<Proposed, String> {
+    let (repo, slug) = (p.repo, p.slug);
+    if !squad_core::slug(repo, 61) {
+        return Err("squad: the repo is a project name, like `cockpit`".into());
+    }
+    if !(slug.len() >= 2 && squad_core::slug(slug, 61)) {
+        return Err("squad: the slug is kebab-case, like `risk-of-docs-only`".into());
+    }
+    let mut diff = None;
+    if let Some(kind) = md_slug(slug) {
+        let name = format!("{}.md", kind.to_uppercase());
+        let rel = format!("{STATE_DIR}/{repo}/{name}");
+        if !root.join(format!("{STATE_DIR}/{repo}/SQUAD.md")).is_file() {
+            return Err(format!(
+                "squad: no project {repo}: start it with /squad {repo} or bin/squad start {repo}"
+            ));
+        }
+        let new = p.text.unwrap_or("");
+        if new.trim().is_empty() {
+            return Err(format!(
+                "squad: a {kind}-md proposal takes the whole new {name} text on stdin"
+            ));
+        }
+        if new.contains("```") {
+            return Err(format!(
+                "squad: the {name} text holds a ``` fence, where the proposal's diff block would end"
+            ));
+        }
+        let old = head_text(root, &rel).or_else(|| disk(&root.join(&rel)));
+        let d = unified_diff(&rel, old.as_deref(), new);
+        if d.is_empty() {
+            return Err(format!("squad: {rel} at HEAD already says that"));
+        }
+        if d.contains("```") {
+            return Err(format!(
+                "squad: {rel} at HEAD holds a ``` fence near the change, where the proposal's diff block would end"
+            ));
+        }
+        diff = Some((rel, d));
+    }
+    let rel = format!("{STATE_DIR}/{repo}/proposals/{}-{slug}.md", p.date);
+    let f = root.join(&rel);
+    let made = f.parent().map_or(Ok(()), fs::create_dir_all);
+    made.map_err(|e| format!("squad: {rel}: {e}"))?;
+    let (target, d) = diff
+        .as_ref()
+        .map_or((NO_TARGET, NO_DIFF), |(t, d)| (t.as_str(), d.as_str()));
+    let opened = fs::OpenOptions::new().write(true).create_new(true).open(&f);
+    let mut file = opened.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => format!("squad: {rel} exists; pick another slug"),
+        _ => format!("squad: {rel}: {e}"),
+    })?;
+    let text = proposal(p.title, p.author, target, d);
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("squad: {rel}: {e}"))?;
+    let note = diff.is_none().then(|| {
+        format!("squad: fill target:, Что, Почему and the diff in {rel}; the owner sees it only once the diff is filled")
+    });
+    Ok(Proposed { rel, note })
+}
+
+fn unquote(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if v.len() >= 2 && v.starts_with(q) && v.ends_with(q) {
+            return v[1..v.len() - 1].to_string();
+        }
+    }
+    v.to_string()
+}
+
+fn front(text: &str) -> (Vec<(String, String)>, &str) {
+    let Some((head, body)) = text.strip_prefix("---\n").and_then(|r| {
+        r.split_once("\n---\n")
+            .or_else(|| r.strip_suffix("\n---").map(|h| (h, "")))
+    }) else {
+        return (Vec::new(), text);
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for l in head.lines() {
+        let more = l.starts_with([' ', '\t']);
+        match (l.split_once(':'), out.last_mut()) {
+            (Some((k, v)), _) if !more => out.push((k.trim().into(), v.trim().into())),
+            (_, Some(last)) if more && BLOCK.contains(&last.1.as_str()) => last.1 = l.trim().into(),
+            (_, Some(last)) if more => last.1 = format!("{} {}", last.1, l.trim()),
+            _ => {}
+        }
+    }
+    let fields = out.into_iter().map(|(k, v)| (k, unquote(&v))).collect();
+    (fields, body)
+}
+
+fn field<'a>(fm: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    fm.iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty() && !BLOCK.contains(v))
+}
+
+fn md_files(d: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(d) else { return };
+    let mut es: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    es.sort();
+    for e in es {
+        if fs::symlink_metadata(&e).is_ok_and(|m| m.is_dir()) {
+            md_files(&e, out);
+        } else if e.extension().is_some_and(|x| x == "md") {
+            out.push(e);
+        }
+    }
+}
+
+fn command(name: String, text: &str, source: &str) -> Value {
+    let (fm, body) = front(text);
+    let first = body
+        .lines()
+        .map(|l| l.trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let said = field(&fm, "description").unwrap_or(first);
+    Value::Obj(vec![
+        ("name".into(), Value::Str(name)),
+        ("description".into(), Value::str(said)),
+        (
+            "argument_hint".into(),
+            Value::str(field(&fm, "argument-hint").unwrap_or("")),
+        ),
+        ("source".into(), Value::str(source)),
+    ])
+}
+
+// ponytail: the project's and the user's skill and command folders only; plugin commands are left out.
+pub fn commands(project: &Path, user: &Path) -> Value {
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for (d, source) in [(project, "project"), (user, "user")] {
+        let mut skills: Vec<PathBuf> = fs::read_dir(d.join("skills"))
+            .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).collect())
+            .unwrap_or_default();
+        skills.sort();
+        for dir in skills {
+            let Some(text) = disk(&dir.join("SKILL.md")) else {
+                continue;
+            };
+            let base = dir.file_name().unwrap_or_default().to_string_lossy();
+            let name = field(&front(&text).0, "name").map_or(base.into_owned(), String::from);
+            out.push((name.clone(), command(name, &text, source)));
+        }
+        let mut files = Vec::new();
+        md_files(&d.join("commands"), &mut files);
+        for f in files {
+            let Ok(rel) = f.strip_prefix(d.join("commands")) else {
+                continue;
+            };
+            let name = rel.with_extension("").to_string_lossy().replace('/', ":");
+            let text = disk(&f).unwrap_or_default();
+            out.push((name.clone(), command(name, &text, source)));
+        }
+    }
+    let mut seen = Vec::new();
+    out.retain(|(n, _)| {
+        let new = !seen.contains(n);
+        seen.push(n.clone());
+        new
+    });
+    Value::Arr(out.into_iter().map(|(_, v)| v).collect())
 }
 
 #[cfg(test)]

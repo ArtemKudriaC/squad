@@ -3,7 +3,7 @@ mod api;
 use squad_adapters::board;
 use squad_adapters::desk::SystemDesk;
 use squad_adapters::doctor::{self, Row};
-use squad_adapters::lead::Lead;
+use squad_adapters::lead::{self, Lead, Proposal};
 use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
@@ -19,7 +19,7 @@ use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::owner::Front;
 use squad_core::queue::{Host, Load, TICK_SEC};
-use squad_core::{slug, Engine, Store};
+use squad_core::{iso, slug, Engine, Store};
 use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -38,6 +38,9 @@ fn main() -> ExitCode {
             | "resolve" | "settle"),
         ) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
+        Some("context") => context(&a),
+        Some("propose") => propose(&a),
+        Some("commands") => commands(),
         Some("status") => status(&a),
         Some("config") if a.len() == 1 || a[1].starts_with("--") => routed(&a),
         Some("config") => config(&a),
@@ -254,6 +257,104 @@ fn routed(a: &[String]) -> ExitCode {
         ops: &ops(),
     };
     api::call(&front, a)
+}
+
+fn no_root() -> ExitCode {
+    eprintln!("squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT");
+    ExitCode::from(1)
+}
+
+fn context(a: &[String]) -> ExitCode {
+    if a.len() < 2 || !slug(&a[1], 61) {
+        eprintln!("usage: bin/squad context <project> ...");
+        return ExitCode::from(1);
+    }
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    let parts = lead::capped(lead::context(&root, &a[1], &local_today()));
+    if a[2..].iter().any(|x| x == "--json") {
+        println!("{}", dumps(&lead::parts_json(&parts), Some(2)));
+    } else {
+        let texts: Vec<&str> = parts.iter().map(|p| p.text.as_str()).collect();
+        println!("{}", texts.join("\n\n"));
+    }
+    ExitCode::SUCCESS
+}
+
+fn local_today() -> String {
+    let utc = iso(wall_now())[..10].to_string();
+    if env::var_os("SQUAD_NOW").is_some() {
+        return utc;
+    }
+    Command::new("date")
+        .arg("+%Y-%m-%d")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|d| d.len() == 10)
+        .unwrap_or(utc)
+}
+
+fn propose(a: &[String]) -> ExitCode {
+    if a.len() < 4 {
+        eprintln!("usage: bin/squad propose <repo> <slug> <title>");
+        return ExitCode::from(1);
+    }
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    let mut text = None;
+    if lead::md_slug(&a[2]).is_some() && !io::stdin().is_terminal() {
+        let mut t = String::new();
+        if let Err(e) = io::stdin().read_to_string(&mut t) {
+            eprintln!("squad: propose: stdin: {e}");
+            return ExitCode::from(1);
+        }
+        text = Some(t);
+    }
+    let author = ["SQUAD_KEY", "CLAUDE_CODE_SESSION_ID"]
+        .iter()
+        .find_map(|k| env::var(k).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| "a session".into());
+    let today = iso(wall_now());
+    let p = Proposal {
+        repo: &a[1],
+        slug: &a[2],
+        title: &a[3..].join(" "),
+        text: text.as_deref(),
+        date: &today[..10],
+        author: &author,
+    };
+    match lead::propose(&root, &p) {
+        Ok(done) => {
+            if let Some(note) = done.note {
+                eprintln!("{note}");
+            }
+            println!("{}", done.rel);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn commands() -> ExitCode {
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    let user = env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home().map(|h| h.join(".claude")))
+        .unwrap_or_default();
+    println!(
+        "{}",
+        dumps(&lead::commands(&root.join(".claude"), &user), None)
+    );
+    ExitCode::SUCCESS
 }
 
 fn state_root() -> Option<PathBuf> {

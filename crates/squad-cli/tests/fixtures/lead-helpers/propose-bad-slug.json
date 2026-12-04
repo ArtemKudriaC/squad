@@ -1,0 +1,18 @@
+{
+ "git": {
+  ".claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n"
+ },
+ "files": {},
+ "argv": [
+  "propose",
+  "app",
+  "Bad_Slug",
+  "Nope"
+ ],
+ "stdin": "text\n",
+ "stdout": "",
+ "stderr": "squad: the slug is kebab-case, like `risk-of-docs-only`\n",
+ "exit": 1,
+ "wrote": {},
+ "fake": {}
+}

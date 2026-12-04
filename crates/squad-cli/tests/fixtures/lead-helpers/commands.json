@@ -1,0 +1,14 @@
+{
+ "git": {},
+ "files": {},
+ "argv": [
+  "commands",
+  "--json"
+ ],
+ "stdin": "",
+ "stdout": "[{\"name\": \"lead\", \"description\": \"Lead a squad\", \"argument_hint\": \"<project>\", \"source\": \"project\"}, {\"name\": \"mine\", \"description\": \"My own\", \"argument_hint\": \"\", \"source\": \"user\"}, {\"name\": \"tool:x\", \"description\": \"A plugin one\", \"argument_hint\": \"[n]\", \"source\": \"plugin\"}]\n",
+ "stderr": "",
+ "exit": 0,
+ "wrote": {},
+ "fake": {}
+}
