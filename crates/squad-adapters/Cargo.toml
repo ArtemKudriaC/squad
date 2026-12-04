@@ -7,3 +7,7 @@ publish.workspace = true
 
 [dependencies]
 squad-core = { path = "../squad-core" }
+serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
+
+[dev-dependencies]
+squad-fakes = { path = "../squad-fakes" }

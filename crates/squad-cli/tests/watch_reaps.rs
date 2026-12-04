@@ -261,7 +261,7 @@ fn a_worker_the_tick_started_is_reaped_and_judged_by_its_result() {
     );
     put(
         &root,
-        ".claude/squad/p/squad.yaml",
+        ".claude/squad/p/applied/squad.yaml",
         &format!(
             "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{}\", \"{{key}}\"]\n",
             work.display()

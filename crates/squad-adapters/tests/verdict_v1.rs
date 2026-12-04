@@ -49,8 +49,9 @@ fn failed_worker(name: &str, overall: &str, mr: &str) -> (PathBuf, PathBuf) {
         r#"[{"project": "p", "key": "k", "priority": 0, "queued_at": "2025-12-02T00:00:00Z", "blocker": {"kind": "new", "text": ""}}]"#,
     )
     .unwrap();
+    fs::create_dir_all(state.join("p/applied")).unwrap();
     fs::write(
-        state.join("p/squad.yaml"),
+        state.join("p/applied/squad.yaml"),
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/worker, --card, \"{card}\"]\n",
     )
     .unwrap();
@@ -103,6 +104,7 @@ fn tick_args(root: &Path, state: &Path) -> String {
     let engine = Engine {
         store: FileStore::new(state),
         clock: At(T0),
+        yaml: squad_adapters::yaml::node,
     };
     let steps = [engine.enqueue("p", "k", &host).unwrap().to_string()];
     assert_eq!(steps, ["started k"]);

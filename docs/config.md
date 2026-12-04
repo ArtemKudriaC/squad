@@ -5,11 +5,26 @@ Two files set every limit the engine uses. Both are Kubernetes-style resources: 
 
 | file | kind | where | one per |
 |---|---|---|---|
-| `squad.yaml` | `Squad` | `<state>/<project>/squad.yaml` (ai-core: `.claude/squad/ai-core/squad.yaml`) | project |
+| `squad.yaml` | `Squad` | `<state>/<project>/squad.yaml`, committed with the project | project |
 | `machine.yaml` | `Machine` | `$SQUAD_MACHINE`, else `~/.config/squad/machine.yaml` | machine |
 
 A missing file gives the defaults below, except a machine file named by `$SQUAD_MACHINE`: that one must exist. Every yaml block in this document is a test fixture
-(`crates/squad-core/tests/layout.rs` parses each one), so an example here always parses.
+(`crates/squad-adapters/tests/layout.rs` parses each one), so an example here always parses. The plan output, the
+`squad config` output and the error table under Validation are fixtures too (`crates/squad-adapters/tests/config_code.rs`).
+
+## Kinds
+
+Each file holds one resource: `apiVersion: squad/v1`, `kind`, `metadata.name` and `spec`. The file is spec only:
+squad writes what it observes (workers, leases, the applied snapshot, events) into its state dir, never into this file,
+so a `status:` block is an error.
+
+| kind | state |
+|---|---|
+| `Squad` | a project's squad.yaml |
+| `Machine` | machine.yaml |
+| `Jobs` | a project's jobs.yaml (setup) |
+| `Blueprint`, `Worker`, `Automation`, `Runner`, `Scorer` | reserved: `kind <K>: reserved, not supported yet` |
+| any other | `unknown kind <K>` |
 
 ## squad.yaml
 
@@ -36,7 +51,29 @@ spec:
   rust: false                       # true when this project runs on the Rust squad; default false
   secrets:
     GITLAB_TOKEN: env:GITLAB_TOKEN  # a reference only: env:NAME or keychain:NAME
+
+  watch:
+    passSeconds: 300                # pause between watcher passes; env SQUAD_WATCH_SEC
+    quietAskSeconds: 900            # quiet this long: ask the worker what blocks it
+    quietStopSeconds: 1800          # quiet this long: stop it as stalled; above quietAskSeconds
+    sleepMinSeconds: 60             # not a sleep floor: the smallest wall-minus-monotonic gap that counts as host sleep
+  lease:
+    seconds: 300                    # a tool call renews the lease for this long; env SQUAD_LEASE_SEC
+    heartbeatMaxSeconds: 3600       # a live child or a growing log renews it up to this long; env SQUAD_HEARTBEAT_MAX_SEC
+  retries:
+    restartMax: 3                   # continuations of an interrupted session
+    maxFailures: 3                  # failed attempts in a row, then needs_owner
+    usageLimitHoldSeconds: 600      # a usage-limit stop holds the card this long; env SQUAD_LIMIT_SEC
+  attachments:
+    maxBytes: 20971520              # largest file a post attaches
 ```
+
+Every number under `watch`, `lease`, `retries` and `attachments` is a whole number above 0. These are ai-core's
+Python constants: `STALL_SEC` (900), `SLEEP_MIN_SEC`, `LEASE_SEC`, `HEARTBEAT_MAX_SEC`, `RESTART_MAX`, `ATTACH_MAX`,
+`squad_fence.MAX_FAILURES` and `bin/drain`'s `LIMIT_HOLD_SEC`. Python stops a quiet worker at its second 15-minute
+stall in a row; `quietStopSeconds` is that rule as a threshold, and its default 1800 gives the same stop.
+`usageLimitHoldSeconds` and `attachments.maxBytes` are read by the drain and the board, which the Rust squad does not
+run yet; they are shown and applied like the rest.
 
 The minimal file of the first squad merge request still parses, with every other value at its default:
 
@@ -54,7 +91,7 @@ spec:
 
 `spec.pipeline` in squad.yaml names the commands squad runs for a card and the run folder it reads back. With no
 `pipeline` key, every value is the one ai-core uses today, below, so ai-core's squad.yaml needs no change. A key left
-out of the block keeps its default. This block is a test fixture too (`crates/squad-core/tests/pipeline_contract.rs`):
+out of the block keeps its default. This block is a test fixture too (`crates/squad-adapters/tests/pipeline_contract.rs`):
 
 ```yaml pipeline
 apiVersion: squad/v1
@@ -77,9 +114,8 @@ spec:
   `spec.worker.command` keeps it.
 - `runs` is one value; every other key is a command list, `[a, b]` or one item per line.
 - An unknown key under `spec.pipeline` or `spec.pipeline.hooks` is an error with its line, for example
-  `squad.yaml:6: unknown key spec.pipeline.shipp`; `squad config` exits 1 with it.
-- `squad config` lists the `pipeline.*` values only when the project has a `pipeline` key, so its output for a project
-  with no block is the same as before.
+  `squad.yaml:6: unknown key spec.pipeline.shipp`; `squad validate` and `squad apply` exit 1 with it.
+- `squad config` lists the `pipeline.*` values only when the applied snapshot has a `pipeline` key.
 
 The files the pipeline writes and the requests squad sends have versioned schemas:
 [verdict](schemas/verdict.v1.md), [shipped](schemas/shipped.v1.md), [lease](schemas/lease.v1.md) and
@@ -119,6 +155,34 @@ spec:
 `spec.schedules` and `spec.projects` are checked here; `squad setup` writes them and `squad apply` installs the
 schedules (below). A schedule's `project` must be one of `spec.projects`. With no `log`, a Mac unit logs to
 `~/Library/Logs/squad/<name>.log` and a Linux unit to the journal.
+
+## squad validate, plan, diff and apply for a project
+
+squad.yaml is config as code: the committed file is the wish, and the engine reads only the last applied snapshot,
+`<state>/<project>/applied/squad.yaml`. An edit changes nothing until `squad apply <project>`.
+
+- `squad validate <project>` checks the committed squad.yaml and exits 0, or prints `<file>:<line>: <reason>` and
+  exits 1. With no file it says every value is its default.
+- `squad plan <project>` (alias `squad diff <project>`) prints each value that differs from the snapshot as
+  `<path> <old> -> <new>`, then the running workers the change affects, and exits 2. With no change it prints
+  `no change` and exits 0; a bad file exits 1. With no snapshot every value is new: its old value is `(none)`.
+- `squad apply <project>` validates, writes the snapshot (a temp file, then a rename), and appends one
+  `config.applied` event to `<state>/<project>/events.jsonl` ([observability.md](observability.md)): `actor` is who ran
+  it, `from` and `to` name the old and new snapshot, `data.diff` holds the plan lines. With no squad.yaml the snapshot
+  is a minimal resource that keeps every default. An apply with no change writes nothing.
+
+A change under `watch` or `lease`, or to `retries.restartMax` or `retries.maxFailures`, affects every running worker
+of the project: the watcher and the tick read it on their next pass. Any other change acts at the next start, or is
+read by the drain or the board, so plan names no worker for it. After the example
+above is applied, an edit of `workers.max` to 5 and `lease.seconds` to 600 plans as:
+
+```text
+workers.max 3 -> 5
+lease.seconds 300 -> 600
+affects running workers: fix-login
+```
+
+`squad plan` and `squad apply` with no project plan and install the machine's schedules (below).
 
 ## squad setup, plan and apply
 
@@ -234,17 +298,43 @@ FAIL squad-revive at login: last exit 1; see ~/IdeaProjects/ai-core/queue/log/sq
 
 ## Validation
 
-`squad config` and `squad tick` read both files and stop on the first error, with exit 1 and one line on stderr:
-`<file>:<line>: <reason>`. For example:
+`squad validate`, `squad plan` and `squad apply` read the project's squad.yaml; `squad config` and `squad tick` read
+machine.yaml. Each stops on the first error, with exit 1 and one line on stderr: `<file>:<line>: <reason>`.
+
+squad.yaml is read by serde-saphyr's YAML parser in squad-adapters, which hands squad-core a parsed tree; squad-core
+runs every check below on that tree. A check after parsing refuses what the subset leaves out, with its
+line: an anchor, an alias, a tag, a `{}` map, a `|` or `>` string, a second document. A list item that holds `: ` is a
+map in YAML, so quote it: `- 'echo done: ok'`. Each row below is a whole file (`\n` is a line break) and the line
+validate prints:
+
+| mistake | squad.yaml | squad validate prints |
+|---|---|---|
+| an unknown key | `apiVersion: squad/v1\nkind: Squad\nspec:\n  wrkers: 4` | `squad.yaml:4: unknown key spec.wrkers` |
+| an unknown nested key | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lease:\n    second: 9` | `squad.yaml:5: unknown key spec.lease.second` |
+| a wrong type | `apiVersion: squad/v1\nkind: Squad\nspec:\n  workers: 3` | `squad.yaml:4: spec.workers must be a mapping` |
+| a word for a number | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lease:\n    seconds: five` | `squad.yaml:5: spec.lease.seconds is five, not a whole number above 0` |
+| zero | `apiVersion: squad/v1\nkind: Squad\nspec:\n  watch:\n    passSeconds: 0` | `squad.yaml:5: spec.watch.passSeconds is 0, not a whole number above 0` |
+| a negative cap | `apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: -2` | `squad.yaml:5: spec.workers.max is -2, not a whole number from 1 to 10` |
+| a stop before the ask | `apiVersion: squad/v1\nkind: Squad\nspec:\n  watch:\n    quietStopSeconds: 600` | `squad.yaml:5: spec.watch.quietStopSeconds is 600, not above spec.watch.quietAskSeconds 900` |
+| a wrong apiVersion | `apiVersion: squad/v2\nkind: Squad` | `squad.yaml:1: apiVersion is squad/v2, not squad/v1` |
+| a reserved kind | `apiVersion: squad/v1\nkind: Blueprint` | `squad.yaml:2: kind Blueprint: reserved, not supported yet` |
+| any other kind | `apiVersion: squad/v1\nkind: Robot` | `squad.yaml:2: unknown kind Robot` |
+| a status block | `apiVersion: squad/v1\nkind: Squad\nstatus:\n  applied: yes` | `squad.yaml:3: status is written by squad into its state dir; a committed file holds spec only` |
+| a second document | `apiVersion: squad/v1\nkind: Squad\n---\nkind: Squad` | `squad.yaml:3: a second document; one file holds one resource; squad.yaml takes block maps, lists and one-line values` |
+| a name that is not the project dir | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: other` | `squad.yaml:4: metadata.name is other, not the project dir name ai-core` |
+| an anchor | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: &l lead-1` | `squad.yaml:4: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values` |
+| an alias | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: &n ai-core\nspec:\n  lead: *n` | `squad.yaml:4: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values` |
+| an alias alone | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: *n` | `squad.yaml:4: an alias (*name); write the value out; squad.yaml takes block maps, lists and one-line values` |
+| a tag | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: !secret x` | `squad.yaml:4: a tag (!name); write a plain value; squad.yaml takes block maps, lists and one-line values` |
+| a secret given as a value | `apiVersion: squad/v1\nkind: Squad\nspec:\n  secrets:\n    TOKEN: s3cret` | `squad.yaml:5: spec.secrets.TOKEN is a value; give a reference: env:NAME or keychain:NAME` |
+| a token anywhere | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: ghp_abc` | `squad.yaml:4: spec.lead holds a secret as a value; give a reference: env:NAME or keychain:NAME` |
+
+machine.yaml errors:
 
 | mistake | line |
 |---|---|
-| an unknown key | `squad.yaml:7: unknown key spec.wrkers` |
-| a wrong type | `squad.yaml:6: spec.workers must be a mapping` |
 | a zero or negative cap | `machine.yaml:7: spec.workers.max is -1, not a whole number from 1 to 20` |
 | a load limit of 0 or below | `machine.yaml:7: spec.load.max is 0, not a number above 0` |
-| a secret given as a value | `squad.yaml:7: spec.secrets.TOKEN is a value; give a reference: env:NAME or keychain:NAME` |
-| a token anywhere | `squad.yaml:7: spec.worker.command holds a secret as a value; give a reference: env:NAME or keychain:NAME` |
 | a project path that does not exist | `machine.yaml:9: project ai-core: path ~/gone does not exist` |
 | a duplicate schedule | `machine.yaml:10: schedule drain is set twice (first at line 7)` |
 | a schedule with both or neither of every and at | `machine.yaml:7: schedule drain needs every or at, not both` |
@@ -252,42 +342,55 @@ FAIL squad-revive at login: last exit 1; see ~/IdeaProjects/ai-core/queue/log/sq
 A token is any value that holds `glpat-`, `ghp_`, `gho_`, `ghs_`, `sk-ant-` or `xoxb-`. The core may not name a forge,
 so a forge's fine-grained token is not caught by this scan; keep it under `spec.secrets` as a reference.
 
-The parser reads a YAML subset: block maps, lists of plain values or of maps (`- name: x`), `[a, b]` lists, quotes
-and comments. A list item opens a map only when its key is one bare word: `- echo done: ok` stays a plain value. Anchors, tags, `{}` maps and multi-line strings are refused with their line.
+machine.yaml and jobs.yaml are read by a YAML subset parser: block maps, lists of plain values or of maps (`- name:
+x`), `[a, b]` lists, quotes and comments. There a list item opens a map only when its key is one bare word: `- echo
+done: ok` stays a plain value. Anchors, tags, `{}` maps and multi-line strings are refused with their line.
 
 ## Effective values and their source
 
-`squad config <project> [--json]` prints each value the engine uses for the project, and where it came from:
+`squad config <project> [--json]` prints each value the engine uses for the project as YAML, with its source in a
+comment after the value:
 
 | source | meaning |
 |---|---|
-| `project` | the project's squad.yaml, with its line |
+| `applied` | the applied snapshot, `<state>/<p>/applied/squad.yaml` |
+| `env:<NAME>` | an environment variable |
 | `machine` | machine.yaml, with its line |
-| `env` | an environment variable |
 | `state` | Python's state files, read until the cutover: `<p>/model.json` `workers`, `config.json` `max_workers` |
 | `default` | none of the above |
 
 Precedence, first wins:
 
-- `workers.max` (the project cap): squad.yaml, `state` `<p>/model.json`, default 3.
+- `watch.passSeconds`, `lease.seconds`, `lease.heartbeatMaxSeconds`, `retries.usageLimitHoldSeconds`: env
+  `SQUAD_WATCH_SEC`, `SQUAD_LEASE_SEC`, `SQUAD_HEARTBEAT_MAX_SEC`, `SQUAD_LIMIT_SEC` (a number above 0), then the
+  snapshot, then the default. The engine uses the same order at run time.
+- every other project value: the snapshot, then the default.
+- `workers.max` (the project cap): the snapshot, `state` `<p>/model.json`, default 3.
 - `machine.workers.max` (the machine cap): machine.yaml, `state` `config.json`, default 6.
 - `machine.load.max`: env `SQUAD_LOAD_MAX`, machine.yaml, default 2 x the CPU count.
 
-`squad run <project> <key>...` starts the cards with squad.yaml's `spec.worker.command`; without it each card is
-refused with `refused <key>: bin/drain did not start (no worker command; set spec.worker.command in <p>/squad.yaml)`.
-
-The queue reads the same three values on each pass. The machine cap counts the workers of every project, so it wins
-over the sum of the project caps: two projects with cap 3 on a machine with cap 4 run 4 workers, not 6.
+With the first example applied as project ai-core and `SQUAD_WATCH_SEC=120`, `squad config ai-core` prints, among the
+machine lines:
 
 ```text
-$ squad config ai-core
-name: ai-core (project /r/.claude/squad/ai-core/squad.yaml:4)
-lead: "" (default)
-merge.low: auto (default)
-...
-workers.max: 3 (project /r/.claude/squad/ai-core/squad.yaml:8)
-machine.workers.max: 6 (default)
-machine.load.max: 16.0 (default 2 x 8 CPUs)
+name: ai-core  # applied
+lead: claude-lead  # applied
+merge.medium: lead  # applied
+test.command: ["bin/test-all", "--pr", "origin/main"]  # applied
+rust: false  # applied
+secrets.GITLAB_TOKEN: env:GITLAB_TOKEN  # applied
+watch.passSeconds: 120  # env:SQUAD_WATCH_SEC
+watch.sleepMinSeconds: 60  # applied
+lease.seconds: 300  # applied
+attachments.maxBytes: 20971520  # applied
+workers.max: 3  # applied
 ```
 
-`--json` prints one object: each key maps to `{"value": ..., "source": ..., "at": ...}`.
+`--json` prints one object: each key maps to `{"value": ..., "source": ..., "at": ...}`; `at` is the file and line,
+or empty.
+
+`squad run <project> <key>...` starts the cards with the applied `spec.worker.command`; without it each card is
+refused with `refused <key>: bin/drain did not start (no worker command; set spec.worker.command in <p>/squad.yaml)`.
+
+The queue reads the caps and the load limit on each pass. The machine cap counts the workers of every project, so it wins
+over the sum of the project caps: two projects with cap 3 on a machine with cap 4 run 4 workers, not 6.

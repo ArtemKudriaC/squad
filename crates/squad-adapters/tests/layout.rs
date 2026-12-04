@@ -1,5 +1,6 @@
+use squad_adapters::yaml::{lines, parse};
 use squad_core::config::{
-    check_paths, lines, parse, parse_jobs, parse_machine, render_machine, Config, Machine, Project,
+    check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Project,
     Schedule,
 };
 use std::fs;
@@ -75,6 +76,7 @@ fn a_good_squad_yaml_parses() {
             ],
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
+            limits: Limits::default(),
         }
     );
 }
@@ -207,12 +209,16 @@ fn each_bad_file_names_its_file_and_line() {
 }
 
 #[test]
-fn every_error_example_in_the_doc_is_a_fixture() {
-    let mut want: Vec<String> = bad_files().into_iter().map(|(_, w)| w).collect();
+fn every_machine_error_example_in_the_doc_is_a_fixture() {
+    let mut want: Vec<String> = bad_files()
+        .into_iter()
+        .map(|(_, w)| w)
+        .filter(|w| w.starts_with("machine.yaml:"))
+        .collect();
     want.push(missing_path_error());
     let doc: Vec<&str> = DOC
         .lines()
-        .filter(|l| l.starts_with("| ") && l.contains(".yaml:"))
+        .filter(|l| l.starts_with("| ") && l.contains("`machine.yaml:"))
         .map(|l| l.rsplit('`').nth(1).unwrap())
         .collect();
     want.sort();
@@ -308,7 +314,7 @@ fn wrong_types_and_unknown_keys_name_their_line() {
         (machine_err(&format!("{MA}  color: red\n")), "machine.yaml:6: unknown key spec.color"),
         (machine_err("apiVersion: squad/v1\nkind: Squad\n"), "machine.yaml:2: kind is Squad, not Machine"),
         (machine_err("apiVersion: squad/v1\n"), "machine.yaml:1: kind: Machine is missing"),
-        (squad_err(&format!("{SQ}  secrets:\n    A: env:\n")), "squad.yaml:7: spec.secrets.A is a value; give a reference: env:NAME or keychain:NAME"),
+        (squad_err(&format!("{SQ}  secrets:\n    A: 'env:'\n")), "squad.yaml:7: spec.secrets.A is a value; give a reference: env:NAME or keychain:NAME"),
         (squad_err(&format!("{SQ}  secrets:\n    A: vault:x\n")), "squad.yaml:7: spec.secrets.A is a value; give a reference: env:NAME or keychain:NAME"),
         (squad_err(&format!("{SQ}  lead: ghp_abc\n")), "squad.yaml:6: spec.lead holds a secret as a value; give a reference: env:NAME or keychain:NAME"),
     ];
@@ -336,15 +342,26 @@ fn a_list_of_maps_keeps_scalar_lists_working() {
 }
 
 #[test]
-fn a_plain_item_with_a_colon_stays_a_value() {
+fn an_item_with_a_colon_is_a_map_in_squad_yaml_and_a_value_in_machine_yaml() {
+    assert_eq!(
+        squad_err(&format!(
+            "{SQ}  worker:\n    command:\n    - sh\n    - echo done: ok\n"
+        )),
+        "squad.yaml:9: a list item must be a plain value"
+    );
     let cfg = parse(&format!(
-        "{SQ}  worker:\n    command:\n    - sh\n    - -c\n    - echo done: ok\n    - claude -p: x\n"
+        "{SQ}  worker:\n    command:\n    - sh\n    - -c\n    - 'echo done: ok'\n    - \"claude -p: x\"\n"
     ))
     .unwrap();
     assert_eq!(
         cfg.worker_command,
         s(&["sh", "-c", "echo done: ok", "claude -p: x"])
     );
+    let m = parse_machine(&format!(
+        "{MA}  schedules:\n  - name: a\n    at: boot\n    command:\n    - echo done: ok\n"
+    ))
+    .unwrap();
+    assert_eq!(m.schedules[0].command, s(&["echo done: ok"]));
 }
 
 #[test]

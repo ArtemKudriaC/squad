@@ -145,6 +145,7 @@ impl World {
                 now: Mutex::new(now),
                 slept: Mutex::new(Vec::new()),
             },
+            yaml: squad_adapters::yaml::node,
         }
     }
 
@@ -161,8 +162,9 @@ impl World {
     fn card(&self, p: &str, key: &str, meta: &str) {
         let f = self.dir.join(p).join("cards").join(format!("{key}.md"));
         fs::create_dir_all(f.parent().unwrap()).unwrap();
-        let yaml = self.dir.join(p).join("squad.yaml");
+        let yaml = self.dir.join(p).join("applied/squad.yaml");
         if !yaml.exists() {
+            fs::create_dir_all(yaml.parent().unwrap()).unwrap();
             let spec = "spec:\n  worker:\n    command: [worker]\n";
             fs::write(yaml, format!("apiVersion: squad/v1\nkind: Squad\n{spec}")).unwrap();
         }
@@ -788,9 +790,9 @@ fn a_workers_dir_that_cannot_be_read_fails_the_tick_and_starts_nothing() {
 }
 
 fn squad_yaml(w: &World, p: &str, max: u32) {
-    fs::create_dir_all(w.dir.join(p)).unwrap();
+    fs::create_dir_all(w.dir.join(p).join("applied")).unwrap();
     fs::write(
-        w.dir.join(p).join("squad.yaml"),
+        w.dir.join(p).join("applied/squad.yaml"),
         format!("apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: {max}\n  worker:\n    command: [worker]\n"),
     )
     .unwrap();

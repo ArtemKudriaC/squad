@@ -31,6 +31,7 @@ fn engine(dir: &Path, now: f64) -> Engine<FileStore, Fixed> {
     Engine {
         store: FileStore::new(dir),
         clock: Fixed(now),
+        yaml: squad_adapters::yaml::node,
     }
 }
 
@@ -279,25 +280,24 @@ fn a_lease_python_wrote_and_rust_renewed_equals_the_python_only_result() {
 }
 
 #[test]
-fn config_reads_squad_yaml_or_gives_defaults() {
+fn config_reads_the_applied_snapshot_or_gives_defaults() {
     let dir = tmp("config");
-    fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(dir.join("p/applied")).unwrap();
     let e = engine(&dir, 0.0);
     assert_eq!(e.config("p").unwrap(), Default::default());
-    fs::write(
-        dir.join("p/squad.yaml"),
-        "apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: 4\n",
-    )
-    .unwrap();
+    let four = "apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n    max: 4\n";
+    fs::write(dir.join("p/squad.yaml"), four).unwrap();
+    assert_eq!(e.config("p").unwrap().workers_max, 3);
+    fs::write(dir.join("p/applied/squad.yaml"), four).unwrap();
     assert_eq!(e.config("p").unwrap().workers_max, 4);
     fs::write(
-        dir.join("p/squad.yaml"),
+        dir.join("p/applied/squad.yaml"),
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  wrkers: 4\n",
     )
     .unwrap();
     assert_eq!(
         e.config("p").unwrap_err().to_string(),
-        "squad.yaml:4: unknown key spec.wrkers"
+        "p/applied/squad.yaml:4: unknown key spec.wrkers"
     );
     fs::remove_dir_all(&dir).unwrap();
 }

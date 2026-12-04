@@ -7,8 +7,8 @@ beside the Python `bin/squad`, so every file it writes is byte-equal to what Pyt
 
 | crate | holds |
 |---|---|
-| `squad-core` | the model: card parsing (`card`), the worker-record fence (`fence`), `squad.yaml` and `machine.yaml` and the machine.yaml writer (`config`), Python-style JSON (`json`), the queue and its tick (`queue`), the `Store`, `Clock`, `Load`, `Forge` and `Launch` ports and `Engine` |
-| `squad-adapters` | `FileStore` (atomic write, flock), `SystemClock`, `SystemLoad`, `CommandLaunch`, `AdapterForge`, the Claude Code hook output of a lease; `services` (launchd and systemd unit files, the install record, plan and apply, and the `ServiceManager` port with its `Ctl` adapter for launchctl or systemctl) and `setup` (setup's questions; each project lists its jobs in `.claude/squad/jobs.yaml`, else the built-in `default-jobs.yaml`), see config.md |
+| `squad-core` | the model: card parsing (`card`), the worker-record fence (`fence`), the `squad.yaml` checks on a parsed tree, `machine.yaml` and the machine.yaml writer (`config`), the `Yaml` parser port (`Engine.yaml`), Python-style JSON (`json`), the queue and its tick (`queue`), the `Store`, `Clock`, `Load`, `Forge` and `Launch` ports and `Engine` |
+| `squad-adapters` | `yaml` (squad.yaml through serde-saphyr, the subset check), `FileStore` (atomic write, flock), `SystemClock`, `SystemLoad`, `CommandLaunch`, `AdapterForge`, the Claude Code hook output of a lease; `services` (launchd and systemd unit files, the install record, plan and apply, and the `ServiceManager` port with its `Ctl` adapter for launchctl or systemctl) and `setup` (setup's questions; each project lists its jobs in `.claude/squad/jobs.yaml`, else the built-in `default-jobs.yaml`), see config.md |
 | `squad-fakes` | in-memory fakes of every target port (`MemStore`, `FakeClock`, `FakeTrigger`, `FakeExecutor`, `FakeAgentRunner`, `FakeVerifier`, `FakeForge`, `FakeNotifier`) and `MemFiles` for today's file `Store`; the contract tests in `crates/squad-fakes/tests/ports.rs` and the Engine API test in `crates/squad-fakes/tests/api.rs` |
 | `squad-cli` | the `squad` binary: parse args, call one `Engine` method, print |
 
@@ -16,7 +16,7 @@ beside the Python `bin/squad`, so every file it writes is byte-equal to what Pyt
 source. `crates/squad-core/tests/boundary.rs` adds `glab`, `.claude`, any `bin/` tool outside a short kept list
 (the Python-equal output text and ai-core's default pipeline, until cutover), and absolute paths; it also checks that
 `cargo tree -p squad-core` is squad-core alone and that squad-core builds from a copy with no other crate beside it.
-No crate has a third-party dependency (see Dependencies).
+squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (see Dependencies).
 
 ## Engine API
 
@@ -24,7 +24,10 @@ No crate has a third-party dependency (see Dependencies).
 |---|---|---|
 | `Engine::put_worker(p, key, data, expect)` | writes `workers/<key>.json` under `workers/<key>.json.lock` when every `expect` field still holds and the status move is in the graph; else `Refused` with Python's text and nothing written | `bin/squad_fence.py` `put` |
 | `Engine::lease(p, key, payload, lease_sec)` | writes `leases/<key>.json` (`until` = now + lease, plus a `PreToolUse` Bash timeout up to 600 s); after a `PostToolUse` step it takes `news/<key>.md` and returns its words | `bin/squad` `lease` |
-| `Engine::config(p)` | reads `<p>/squad.yaml`; a missing file gives the defaults | new |
+| `Engine::config(p)` | reads the applied snapshot `<p>/applied/squad.yaml`, then the env overrides of the limits; no snapshot gives the defaults. An edited but unapplied `<p>/squad.yaml` changes nothing | new |
+| `Engine::spec(p)` | validates the committed `<p>/squad.yaml` (`squad validate`); a name that is not `p` is an error | new |
+| `Engine::plan(p)` | each value that differs from the snapshot, and the running workers a limit change affects (`squad plan`, `squad diff`) | new |
+| `Engine::apply(p, actor)` | writes the snapshot and appends one `config.applied` event to `<p>/events.jsonl`; no change writes nothing | new |
 | `Engine::run(p, key, host)` | starts the card now when it can start, else puts it in `<p>/queue.json` once with its blocker | `bin/squad` `start_cards` |
 | `Engine::tick(p, host)` | `reap`, then one pass over the queue in start order: starts what may start, sets every other entry's blocker | `bin/squad` `watch`, `advance` |
 | `Engine::reap(p, host)` | a running worker whose lease ran out is stopped (`interrupted`) and its card queued again; one whose process is gone is `failed` | `bin/squad` `leases_due`, `watch` |
@@ -38,13 +41,13 @@ No crate has a third-party dependency (see Dependencies).
 
 `squad lease <project> <key>` reads the hook event on stdin. It prints the `hookSpecificOutput` JSON when the card
 has news, else nothing. The state root is `$SQUAD_ROOT/.claude/squad`. Without `SQUAD_ROOT`, it is the first `.claude/squad` above the binary
-(as Python finds its repo), then above the current directory; with none, the run exits 1 and names `SQUAD_ROOT`. `SQUAD_LEASE_SEC`
-overrides the 300 s lease.
+(as Python finds its repo), then above the current directory; with none, the run exits 1 and names `SQUAD_ROOT`. The lease runs
+for the applied `spec.lease.seconds` (default 300 s); `SQUAD_LEASE_SEC` overrides it.
 
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
 `SQUAD_LOAD_MAX` overrides the load limit.
-`spec.worker.command` of `<project>/squad.yaml` starts a worker (see Worker launch); without it no card starts
+The applied `spec.worker.command` of `<project>/squad.yaml` starts a worker (see Worker launch); without it no card starts
 (blocker `start`). `SQUAD_FORGE_COMMAND` is a `squad.adapter/v1` command (as Python's
 `bin/corrections adapter`) asked for `mr-state`; without it a merge request counts as unmerged.
 
@@ -125,7 +128,10 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
 ## squad.yaml
 
 A project's `<p>/squad.yaml` and the machine's `machine.yaml`, their keys, defaults, errors and sources:
-[config.md](config.md). `squad config <p> [--json]` prints each effective value with its source.
+[config.md](config.md). `squad validate <p>`, `squad plan <p>` (or `diff`) and `squad apply <p>` check, show and
+apply the committed file; the engine reads only the applied snapshot. `squad config <p> [--json]` prints each
+effective value with its source. The watcher and the tick read `watch`, `lease` and `retries` from the snapshot on
+each pass; the quiet ask comes at `quietAskSeconds` of no progress and the stop at `quietStopSeconds`.
 
 ## Worker launch
 
@@ -133,7 +139,7 @@ The engine reuses the worker side as it is: for ai-core, `bin/drain --card` buil
 brief, writes `started` and `session` on the running record, and writes the end (`waits_owner` with `mr_url`, `done`
 once merged, or `failed` with the reason) from the run's `verdict.json` and `SHIPPED.json`, all through the fence on
 its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no ai-core path: ai-core's
-`.claude/squad/ai-core/squad.yaml` sets the command shown under squad.yaml.
+`.claude/squad/ai-core/squad.yaml`, once applied, sets the command shown under squad.yaml.
 
 A start (Python's `_start_cards`):
 
@@ -158,7 +164,7 @@ count. Python's check that the session's transcript exists is not made.
 
 - the host slept when the wall clock moved more than the monotonic clock (`CLOCK_UPTIME_RAW` on macOS,
   `CLOCK_MONOTONIC` on Linux, as Python's `time.monotonic`) since `watch.json` `_pass`: each running lease's `until`
-  and each `at` in `watch.json` move by the gap when it is 60 s or more (Python's `slept_by`). `_pass` is written only
+  and each `at` in `watch.json` move by the gap when it is `spec.watch.sleepMinSeconds` (60 s) or more (Python's `slept_by`). `_pass` is written only
   by a tick that has a running worker;
 
 - a lease (`leases/<key>.json`, written by `squad lease` since the record's `started` or `reserved`) whose `until` has
@@ -166,9 +172,9 @@ count. Python's check that the session's transcript exists is not made.
   it, the record ends `interrupted` and goes back to `queued` (hold `lease`, `prior_status: interrupted`) with a queue
   entry, the lease is deleted, and the card's thread gets a `lease_lost` and an `outcome: release` event. Prints
   `<key>: lease lost, back in the queue`. A lease is renewed instead (`by: heartbeat`, `step` kept) while the worker still
-  works with no tool call, up to 3600 s after its last step: a process below the worker's child that leads its own
+  works with no tool call, up to `spec.lease.heartbeatMaxSeconds` (3600 s) after its last step: a process below the worker's child that leads its own
   process group (`ps`), or its `log`, session transcript or subagent transcript changed since the lease's `at`.
-  `SQUAD_HEARTBEAT_MAX_SEC` is not read;
+  `SQUAD_HEARTBEAT_MAX_SEC` overrides that cap;
 - a process that is gone (`kill(pid, 0)` fails, or no pid): the same stop, ending `failed` with `the worker process
   ended without writing its result`. Prints `<key>: died`.
 
@@ -279,7 +285,10 @@ Plan only; nothing of it is built.
 
 ## Dependencies
 
-No crate has a third-party dependency, on purpose. The lead notes named the usual crates; each is left out:
+squad-core has no third-party dependency, on purpose. squad-adapters has one: serde-saphyr 2.2.0 reads squad.yaml
+(serde_yaml is archived; on crates.io 2026-12-04 serde-saphyr had 20.6M recent downloads and a 2026-11-18 release,
+yaml_serde 7.3M and a 2026-08-18 release). It hands squad-core a `Node` tree through the `Yaml` port. The lead notes
+named the usual crates; each other one is left out:
 
 | crate | why not now |
 |---|---|

@@ -14,6 +14,7 @@ pub mod doctor;
 pub mod ops;
 pub mod services;
 pub mod setup;
+pub mod yaml;
 
 pub const STATE_DIR: &str = ".claude/squad";
 

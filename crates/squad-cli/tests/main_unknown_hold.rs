@@ -54,8 +54,9 @@ impl Squad {
         )
         .unwrap();
         fs::set_permissions(&runner, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(s.join("applied")).unwrap();
         fs::write(
-            s.join("squad.yaml"),
+            s.join("applied/squad.yaml"),
             format!(
                 "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{}\"]\n",
                 runner.display()
