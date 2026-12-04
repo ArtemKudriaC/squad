@@ -10,6 +10,14 @@ use std::hash::BuildHasher;
 use std::io;
 
 pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel"];
+const CLOSABLE: [&str; 6] = [
+    "running",
+    "failed",
+    "stalled",
+    "interrupted",
+    "stopped",
+    "waits_owner",
+];
 const FIX_CLOSED: [&str; 5] = ["done", "cancelled", "stopped", "failed", "needs_owner"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
@@ -811,6 +819,40 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.put(p, &key, end, &attempt_of(w))
     }
 
+    // ponytail: the fence has no `failed -> done` move, so this locks and compares itself; move it into the fence.
+    fn close_done(
+        &self,
+        p: &str,
+        key: &str,
+        w: &Value,
+        prior: Value,
+        why: &str,
+    ) -> io::Result<bool> {
+        let path = format!("{p}/workers/{key}.json");
+        let _lock = self.store.lock(&path)?;
+        let mut cur = fence::read(&self.store, &path);
+        let null = Value::Null;
+        let moved = ["status", "dispatch", "attempt"]
+            .into_iter()
+            .find(|k| !cur.get(k).unwrap_or(&null).py_eq(w.get(k).unwrap_or(&null)));
+        if let Some(k) = moved {
+            eprintln!("squad: {p}/{key}: not completed: the record's {k} changed meanwhile");
+            return Ok(false);
+        }
+        for (k, v) in [
+            ("status", Value::str("done")),
+            ("hold", Value::Null),
+            ("prior_reason", prior),
+            ("reason", Value::str(why)),
+            ("finished", Value::str(&iso(self.clock.now()))),
+            ("failures", Value::int(0)),
+        ] {
+            cur.set(k, v);
+        }
+        self.save(&path, &cur)?;
+        Ok(true)
+    }
+
     fn back_to_queue(
         &self,
         p: &str,
@@ -891,13 +933,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
             return Err(Exit(format!("squad: card {key} of {p} has no worker")));
         }
         let status = text(&w, "status").to_string();
-        if what == "cancel" && FINAL.contains(&status.as_str()) {
+        let close = what == "complete" && boss.contains(&who);
+        if (what == "cancel" || close) && FINAL.contains(&status.as_str()) {
             return Err(Exit(format!("squad: card {key} is {status} already")));
         }
-        if what == "cancel" && !queue_id(p, &w).is_empty() && truthy(&w, "mr_url") {
+        if (what == "cancel" || close) && !queue_id(p, &w).is_empty() && truthy(&w, "mr_url") {
+            let instead = if close {
+                "merge it, or reject it (/reject <why>), instead of completing the card"
+            } else {
+                "reject it (/reject <why>), which closes it, instead of cancelling the card"
+            };
             return Err(Exit(format!(
-                "squad: {key}'s merge request {} waits on the owner: reject it (/reject <why>), which closes it, \
-                 instead of cancelling the card",
+                "squad: {key}'s merge request {} waits on the owner: {instead}",
                 py_str(w.get("mr_url").unwrap_or(&Value::Null))
             )));
         }
@@ -955,6 +1002,25 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 self.put(p, key, data, &attempt_of(&w))?;
             }
             message += "; the card is cancelled and stays out of the queue";
+        } else if close && CLOSABLE.contains(&status.as_str()) {
+            let why = if reason.is_empty() {
+                format!("completed by {who}")
+            } else {
+                reason.to_string()
+            };
+            let prior = w.get("reason").cloned().unwrap_or(Value::Null);
+            let mut was = w.clone();
+            let mut stopped = true;
+            if status == "running" {
+                stopped = self.stop_attempt(p, &w, "stopped", &why, host)?;
+                if stopped {
+                    message += "; its worker was stopped";
+                }
+                was.set("status", Value::str("stopped"));
+            }
+            if stopped && self.close_done(p, key, &was, prior, &why)? {
+                message += "; the card is done and the cards after it can start";
+            }
         } else if worker {
             message += "; end your session now: ";
             message += match what {
