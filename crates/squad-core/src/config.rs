@@ -18,6 +18,42 @@ pub struct Config {
     pub pass_command: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Policy {
+    pub ci: String,
+    pub verify: Verify,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Policy {
+            ci: "none".into(),
+            verify: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Words {
+    One(String),
+    Many(Vec<String>),
+}
+
+pub type Verify = Vec<(String, Vec<(String, Words)>)>;
+
+pub const VERIFY_KEYS: [&str; 9] = [
+    "taste",
+    "ui_viewports",
+    "ui_test",
+    "ui_paths",
+    "ui_invariants",
+    "fast_check",
+    "smoke",
+    "writes",
+    "simulator",
+];
+const CI_RULES: [&str; 2] = ["required", "none"];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub pass_seconds: f64,
@@ -276,6 +312,10 @@ pub fn parse(yaml: Yaml, text: &str) -> Result<Config, ConfigError> {
 }
 
 pub fn parse_with_pipeline(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
+    parse_all(yaml, text).map(|(c, pl, _)| (c, pl))
+}
+
+pub fn parse_all(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigError> {
     squad(yaml, text).map_err(|e| e.in_file("squad.yaml"))
 }
 
@@ -611,13 +651,14 @@ fn resource(root: Node, want: &str) -> Result<(String, Fields), ConfigError> {
     }
 }
 
-fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
+fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigError> {
     let (name, spec) = resource(checked(yaml, text)?, "Squad")?;
     let mut cfg = Config {
         name,
         ..Config::default()
     };
     let (mut pl, mut own_worker) = (Pipeline::default(), false);
+    let mut policy = Policy::default();
     let mut quiet_line = 0;
     for (no, k, v) in spec {
         match k.as_str() {
@@ -671,6 +712,15 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
             "lead" => cfg.lead = filled(v, no, "spec.lead")?,
             "merge" => {
                 for (no, risk, v) in fields(v, no, "spec.merge")? {
+                    if risk == "ci" {
+                        let rule = text_of(v, no, "spec.merge.ci")?;
+                        if !CI_RULES.contains(&rule.as_str()) {
+                            let why = format!("spec.merge.ci is {rule}, not required or none");
+                            return fail(no, why);
+                        }
+                        policy.ci = rule;
+                        continue;
+                    }
                     let Some(rule) = cfg.merge.iter_mut().find(|(r, _)| *r == risk) else {
                         return fail(no, format!("unknown key spec.merge.{risk}"));
                     };
@@ -690,6 +740,7 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
                     cfg.test_command = argv(v, no, "spec.test.command")?;
                 }
             }
+            "verify" => policy.verify = verify(v, no)?,
             "secrets" => cfg.secrets = secrets(v, no)?,
             "rust" => {
                 cfg.rust = match bare(v, no, "spec.rust")?.as_str() {
@@ -712,7 +763,31 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
     if !own_worker && !cfg.worker_command.is_empty() {
         pl.worker = cfg.worker_command.clone();
     }
-    Ok((cfg, pl))
+    Ok((cfg, pl, policy))
+}
+
+fn verify(v: Node, no: usize) -> Result<Verify, ConfigError> {
+    let mut out = Vec::new();
+    for (no, repo, v) in fields(v, no, "spec.verify")? {
+        let mut set = Vec::new();
+        for (no, k, v) in fields(v, no, &format!("spec.verify.{repo}"))? {
+            if !VERIFY_KEYS.contains(&k.as_str()) {
+                return fail(no, format!("unknown key spec.verify.{repo}.{k}"));
+            }
+            let words = match v {
+                Node::Scalar(s) | Node::Quoted(s) => Words::One(s),
+                Node::List(items) => Words::Many(plain(items)?),
+                Node::Map(_) => {
+                    let why =
+                        format!("spec.verify.{repo}.{k} must be a string or a list of strings");
+                    return fail(no, why);
+                }
+            };
+            set.push((k, words));
+        }
+        out.push((repo, set));
+    }
+    Ok(out)
 }
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {

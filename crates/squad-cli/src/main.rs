@@ -34,6 +34,7 @@ fn main() -> ExitCode {
         Some("status") => status(&a),
         Some("config") if a.len() == 1 || a[1].starts_with("--") => routed(&a),
         Some("config") => config(&a),
+        Some("show") => show_config(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
@@ -333,6 +334,22 @@ fn config(a: &[String]) -> ExitCode {
     match set {
         Ok(set) => print!("{}", render(&set, json, &state.display().to_string())),
         Err(e) => return refused(&state, e),
+    }
+    ExitCode::SUCCESS
+}
+
+fn show_config(a: &[String]) -> ExitCode {
+    if a.len() != 3 || !slug(&a[1], 61) || a[2] != "--json" {
+        eprintln!("usage: squad show <project> --json");
+        return ExitCode::from(2);
+    }
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.shown(&a[1]) {
+        Ok(v) => println!("{}", dumps(&v, None)),
+        Err(e) => return refused(&root.join(STATE_DIR), e),
     }
     ExitCode::SUCCESS
 }
