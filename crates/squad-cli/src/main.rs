@@ -2,6 +2,7 @@ mod api;
 
 use squad_adapters::board;
 use squad_adapters::doctor::{self, Row};
+use squad_adapters::lead::Lead;
 use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
         Some(cmd @ ("validate" | "plan" | "diff" | "apply")) => project_cmd(cmd, &a),
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
+        Some("start" | "stop" | "rename" | "model" | "archive" | "channel") => lead(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
@@ -82,6 +84,16 @@ fn lease(a: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn lead(a: &[String]) -> ExitCode {
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    api::call(&Lead::at(root), a)
 }
 
 fn routed(a: &[String]) -> ExitCode {
