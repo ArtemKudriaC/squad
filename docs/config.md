@@ -97,6 +97,42 @@ exits non-zero logs `pass command: exit <n>`; one that runs past `SQUAD_PASS_TIM
 logs `pass command: timed out after <n> s`. The pass goes on in both cases. With no `passCommand` the pass is as before.
 A project keeps a step here that the engine does not have yet, such as waking a schedule's session or a sleeping lead.
 
+## spec.merge.ci and spec.verify: the merge's CI rule and each repo's verify settings
+
+```text
+spec:
+  merge:
+    ci: required                    # required or none; default none
+  verify:
+    agent-cockpit:                  # a repo name
+      taste: agent-cockpit-canvas
+      ui_viewports: [mobile, desktop]
+      ui_test: tests
+```
+
+- `spec.merge.ci`: `required` holds a merge until the forge's CI check passes; `none` merges after the local verdict.
+  Any other value, or a list, is refused with its line: `squad.yaml:<n>: spec.merge.ci is <v>, not required or none`.
+- `spec.verify.<repo>` takes these keys, each a string or a list of strings: `taste`, `ui_viewports`, `ui_test`,
+  `ui_paths`, `ui_invariants`, `fast_check`, `smoke`, `writes`, `simulator`. An unknown key is refused with its line:
+  `squad.yaml:<n>: unknown key spec.verify.<repo>.<key>`. A map as a value is refused:
+  `spec.verify.<repo>.<key> must be a string or a list of strings`.
+- squad stores these values and shows them; the readers (ai-core's merge and verify steps) give them their meaning.
+- `squad plan` lists `merge.ci` only when it is not `none`, and `verify.<repo>.<key>` only when it is set, so a file
+  without them plans as before. `squad config` does not list them; `squad show` does.
+
+## squad show: the applied config as one JSON object
+
+`squad show <project> --json` prints the applied snapshot (`<state>/<p>/applied/squad.yaml`) as one JSON object on one
+line, with every default filled in. A project with no applied snapshot prints the defaults. Environment overrides are
+not applied: `squad config` shows those. Any other arguments print `usage: squad show <project> --json` and exit 2. The
+defaults:
+
+```text
+{"merge": {"low": "auto", "medium": "owner", "high": "owner", "ci": "none"}, "verify": {}, "worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}
+```
+
+`verify` holds one object per repo in `spec.verify`, with all nine keys; a key the repo does not set is `null`.
+
 ## spec.pipeline: the commands squad runs for a card
 
 `spec.pipeline` in squad.yaml names the commands squad runs for a card and the run folder it reads back. With no

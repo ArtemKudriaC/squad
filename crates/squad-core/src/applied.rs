@@ -1,4 +1,6 @@
-use crate::config::{self, quoted, Config, ConfigError, Pipeline, Yaml, LIMIT_KEYS};
+use crate::config::{
+    self, quoted, Config, ConfigError, Pipeline, Policy, Words, Yaml, LIMIT_KEYS, VERIFY_KEYS,
+};
 use crate::engine::Setting;
 use crate::journal::count_lines;
 use crate::json::{dumps, py_float, Value};
@@ -109,6 +111,68 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     out
 }
 
+pub fn policy_values(policy: &Policy) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    if policy.ci != Policy::default().ci {
+        out.push(("merge.ci".into(), Value::str(&policy.ci)));
+    }
+    for (repo, set) in &policy.verify {
+        for (key, w) in set {
+            out.push((format!("verify.{repo}.{key}"), words(w)));
+        }
+    }
+    out
+}
+
+fn words(w: &Words) -> Value {
+    match w {
+        Words::One(s) => Value::str(s),
+        Words::Many(a) => Value::Arr(a.iter().map(|s| Value::str(s)).collect()),
+    }
+}
+
+pub fn show(cfg: &Config, policy: &Policy) -> Value {
+    let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
+    let obj = |rows: Vec<(&str, Value)>| {
+        Value::Obj(rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    };
+    let mut merge: Vec<(&str, Value)> = cfg
+        .merge
+        .iter()
+        .map(|(risk, who)| (risk.as_str(), Value::str(who)))
+        .collect();
+    merge.push(("ci", Value::str(&policy.ci)));
+    let verify = policy.verify.iter().map(|(repo, set)| {
+        let keys = VERIFY_KEYS.iter().map(|k| {
+            let w = set.iter().find(|(have, _)| have == k);
+            (*k, w.map_or(Value::Null, |(_, w)| words(w)))
+        });
+        (repo.as_str(), obj(keys.collect()))
+    });
+    let limit = |k: &str| number(cfg.limits.get(k).unwrap_or(0.0));
+    obj(vec![
+        ("merge", obj(merge)),
+        ("verify", obj(verify.collect())),
+        (
+            "worker",
+            obj(vec![
+                ("command", argv(&cfg.worker_command)),
+                ("resume", argv(&cfg.worker_resume)),
+            ]),
+        ),
+        (
+            "watch",
+            obj(vec![
+                ("passSeconds", limit("watch.passSeconds")),
+                ("quietAskSeconds", limit("watch.quietAskSeconds")),
+                ("quietStopSeconds", limit("watch.quietStopSeconds")),
+                ("sleepMinSeconds", limit("watch.sleepMinSeconds")),
+                ("passCommand", argv(&cfg.pass_command)),
+            ]),
+        ),
+    ])
+}
+
 pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {
     let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
     vec![
@@ -125,9 +189,10 @@ pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {
 }
 
 fn rows(yaml: Yaml, text: &str) -> Result<Vec<(String, Value)>, ConfigError> {
-    let (cfg, pl) = config::parse_with_pipeline(yaml, text)?;
+    let (cfg, pl, policy) = config::parse_all(yaml, text)?;
     let mut out = values(&cfg);
     out.extend(pipeline_values(&pl));
+    out.extend(policy_values(&policy));
     Ok(out)
 }
 
@@ -204,6 +269,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(io_error(&file, e)),
         }
+    }
+
+    pub fn shown(&self, p: &str) -> Result<Value, ConfigError> {
+        let file = snapshot_file(p);
+        let (cfg, _, policy) = match self.applied(p)? {
+            Some((text, _)) => config::parse_all(self.yaml, &text).map_err(|e| e.in_file(file))?,
+            None => Default::default(),
+        };
+        Ok(show(&cfg, &policy))
     }
 
     pub fn plan(&self, p: &str) -> Result<Plan, ConfigError> {
