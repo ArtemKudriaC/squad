@@ -1,6 +1,6 @@
 use squad_adapters::{AdapterForge, CommandLaunch, FileStore, FORGE_TIMEOUT};
 use squad_core::config::Machine;
-use squad_core::queue::{Host, Load, Step};
+use squad_core::queue::{Host, Load};
 use squad_core::{Clock, Engine};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -104,12 +104,7 @@ fn tick_args(root: &Path, state: &Path) -> String {
         store: FileStore::new(state),
         clock: At(T0),
     };
-    let steps: Vec<String> = engine
-        .tick("p", &host)
-        .unwrap()
-        .iter()
-        .map(Step::to_string)
-        .collect();
+    let steps = [engine.enqueue("p", "k", &host).unwrap().to_string()];
     assert_eq!(steps, ["started k"]);
     let f = root.join("seen");
     let t = Instant::now();
