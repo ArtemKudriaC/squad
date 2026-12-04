@@ -9,18 +9,18 @@
   "source": "default",
   "at": ""
  },
- "merge.low": {
-  "value": "auto",
+ "merge.max_risk": {
+  "value": "none",
   "source": "default",
   "at": ""
  },
- "merge.medium": {
-  "value": "owner",
+ "merge.hold": {
+  "value": [],
   "source": "default",
   "at": ""
  },
- "merge.high": {
-  "value": "owner",
+ "merge.ci": {
+  "value": "none",
   "source": "default",
   "at": ""
  },
