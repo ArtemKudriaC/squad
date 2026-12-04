@@ -639,6 +639,7 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                 now.is_some() && now != built
             };
             loop {
+                squad_adapters::reap_children();
                 let lead = board::lead_with_asleep(&engine, &p, &root);
                 let lines = match looping.then(tick_limits) {
                     Some(Ok((load_max, machine))) => {
