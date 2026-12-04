@@ -1,0 +1,156 @@
+{
+ "now": "2026-12-03T12:00:00Z",
+ "before": {
+  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "ai-core/.claude/squad/app/proposals/2026-12-02-tidy.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n-a\n+b\n```\n",
+  "ai-core/.claude/squad/app/proposals/2026-12-02-empty.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n(the exact change; the owner approves this text)\n```\n",
+  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "ai-core/runs/2026-12-01-app-1/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-1\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/7\", \"merge\": \"held: risk high: touches auth\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"high\", \"reason\": \"touches auth\"}, \"review_rounds\": 1, \"review_max\": 3}",
+  "ai-core/runs/2026-12-01-app-1/REQUEST.md": "# Fix the auth check\n",
+  "ai-core/runs/2026-12-01-app-2/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-2\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/9\", \"merge\": \"held\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"low\", \"reason\": \"docs\"}, \"review_rounds\": 2, \"review_max\": 3}",
+  "ai-core/runs/2026-12-01-app-3/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-3\", \"mr_url\": \"https://github.com/acme/app/pull/12\", \"merge\": \"AI review used all 3 rounds\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"medium\", \"reason\": \"wide\"}, \"review_rounds\": 1, \"review_max\": 3}",
+  "home/.keep": "",
+  "stub/glab": "#!/bin/sh\ncase \"$*\" in\n  *api*merge_requests/7) echo '{\"state\": \"opened\", \"title\": \"Auth fix\", \"source_branch\": \"fix-auth\", \"target_branch\": \"main\", \"author\": {\"username\": \"me\"}, \"created_at\": \"2026-12-02T09:00:00Z\", \"head_pipeline\": {\"status\": \"success\", \"web_url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *api*merge_requests/9) echo '{\"state\": \"opened\", \"title\": \"Auth fix, part 2\", \"source_branch\": \"fix-auth-2\", \"target_branch\": \"fix-auth\", \"author\": {\"username\": \"me\"}, \"created_at\": \"2026-12-02T09:00:00Z\", \"head_pipeline\": {\"status\": \"success\", \"web_url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *api*) exit 1 ;;\nesac\necho \"glab $*\" >> \"$(dirname \"$0\")/forge.log\"\nexit 0\n",
+  "stub/gh": "#!/bin/sh\ncase \"$*\" in\n  *api*pulls/12) echo '{\"state\": \"open\", \"title\": \"Big refactor\", \"head\": {\"ref\": \"refactor\"}, \"base\": {\"ref\": \"main\"}, \"user\": {\"login\": \"bob\"}, \"created_at\": \"2026-12-01T08:00:00Z\"}' ;;\n  *api*) exit 1 ;;\nesac\necho \"gh $*\" >> \"$(dirname \"$0\")/forge.log\"\nexit 0\n",
+  "stub/forge": "#!/bin/sh\nask=$(cat)\ncase \"$ask\" in\n  *mr-info*merge_requests/7*) echo '{\"state\": \"open\", \"mr\": {\"number\": 7, \"url\": \"https://gitlab.com/me/app/-/merge_requests/7\", \"title\": \"Auth fix\", \"source_branch\": \"fix-auth\", \"target_branch\": \"main\", \"author\": \"me\", \"created_at\": \"2026-12-02T09:00:00Z\"}, \"ci\": {\"status\": \"success\", \"url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *mr-info*merge_requests/9*) echo '{\"state\": \"open\", \"mr\": {\"number\": 9, \"url\": \"https://gitlab.com/me/app/-/merge_requests/9\", \"title\": \"Auth fix, part 2\", \"source_branch\": \"fix-auth-2\", \"target_branch\": \"fix-auth\", \"author\": \"me\", \"created_at\": \"2026-12-02T09:00:00Z\"}, \"ci\": {\"status\": \"success\", \"url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *mr-info*pull/12*) echo '{\"state\": \"open\", \"mr\": {\"number\": 12, \"url\": \"https://github.com/acme/app/pull/12\", \"title\": \"Big refactor\", \"source_branch\": \"refactor\", \"target_branch\": \"main\", \"author\": \"bob\", \"created_at\": \"2026-12-01T08:00:00Z\"}, \"ci\": null}' ;;\n  *) echo '{\"error\": \"unknown\"}'; exit 1 ;;\nesac\n"
+ },
+ "cases": [
+  {
+   "argv": [
+    "queue",
+    "--json"
+   ],
+   "exit": 0,
+   "stdout": "{\n  \"version\": 1,\n  \"generated_at\": \"2026-12-03T12:00:00Z\",\n  \"items\": [\n    {\n      \"id\": \"app:mr-7\",\n      \"project\": \"app\",\n      \"kind\": \"merge\",\n      \"title\": \"app: 2 MRs, merge from !7\",\n      \"detail\": \"held: risk high: touches auth\\n!7 Auth fix (high risk)\\n!9 Auth fix, part 2 (low risk)\",\n      \"risk\": \"high\",\n      \"created_at\": \"2026-12-02T10:00:00Z\",\n      \"review_round\": 1,\n      \"review_max\": 3,\n      \"source\": {\n        \"type\": \"mr\",\n        \"url\": \"https://gitlab.com/me/app/-/merge_requests/7\",\n        \"session_id\": null,\n        \"task_id\": \"2026-12-01-app-1\"\n      },\n      \"diff\": null,\n      \"actions\": [\n        \"approve\",\n        \"reject\",\n        \"rework\",\n        \"defer\"\n      ],\n      \"mr\": {\n        \"number\": 7,\n        \"url\": \"https://gitlab.com/me/app/-/merge_requests/7\",\n        \"title\": \"Auth fix\",\n        \"source_branch\": \"fix-auth\",\n        \"target_branch\": \"main\",\n        \"author\": \"me\",\n        \"created_at\": \"2026-12-02T09:00:00Z\"\n      },\n      \"ci\": {\n        \"status\": \"success\",\n        \"url\": \"https://gitlab.com/me/app/-/pipelines/1\"\n      },\n      \"rework\": null,\n      \"chain\": [\n        {\n          \"number\": 7,\n          \"url\": \"https://gitlab.com/me/app/-/merge_requests/7\",\n          \"title\": \"Auth fix\",\n          \"source_branch\": \"fix-auth\",\n          \"target_branch\": \"main\",\n          \"author\": \"me\",\n          \"created_at\": \"2026-12-02T09:00:00Z\"\n        },\n        {\n          \"number\": 9,\n          \"url\": \"https://gitlab.com/me/app/-/merge_requests/9\",\n          \"title\": \"Auth fix, part 2\",\n          \"source_branch\": \"fix-auth-2\",\n          \"target_branch\": \"fix-auth\",\n          \"author\": \"me\",\n          \"created_at\": \"2026-12-02T09:00:00Z\"\n        }\n      ],\n      \"priority\": 0\n    },\n    {\n      \"id\": \"app:mr-12\",\n      \"project\": \"app\",\n      \"kind\": \"review\",\n      \"title\": \"Big refactor\",\n      \"detail\": \"AI review used all 3 rounds. risk: medium: wide\",\n      \"risk\": \"medium\",\n      \"created_at\": \"2026-12-02T10:00:00Z\",\n      \"review_round\": 1,\n      \"review_max\": 3,\n      \"source\": {\n        \"type\": \"mr\",\n        \"url\": \"https://github.com/acme/app/pull/12\",\n        \"session_id\": null,\n        \"task_id\": \"2026-12-01-app-3\"\n      },\n      \"diff\": null,\n      \"actions\": [\n        \"approve\",\n        \"reject\",\n        \"rework\",\n        \"defer\"\n      ],\n      \"mr\": {\n        \"number\": 12,\n        \"url\": \"https://github.com/acme/app/pull/12\",\n        \"title\": \"Big refactor\",\n        \"source_branch\": \"refactor\",\n        \"target_branch\": \"main\",\n        \"author\": \"bob\",\n        \"created_at\": \"2026-12-01T08:00:00Z\"\n      },\n      \"ci\": null,\n      \"rework\": null,\n      \"priority\": 1\n    },\n    {\n      \"id\": \"app:proposal-2026-12-02-tidy\",\n      \"project\": \"app\",\n      \"kind\": \"rule_change\",\n      \"title\": \"Tidy the docs\",\n      \"detail\": \"# Tidy the docs\\n\\ntarget: docs/x.md\\nauthor: a session\\n\\n## Что\\n\\nshorter\\n\\n```diff\\n-a\\n+b\\n```\\n\",\n      \"risk\": null,\n      \"created_at\": \"2026-12-02T00:00:00Z\",\n      \"review_round\": null,\n      \"review_max\": null,\n      \"source\": {\n        \"type\": \"mono\",\n        \"url\": null,\n        \"session_id\": null,\n        \"task_id\": null\n      },\n      \"diff\": \"-a\\n+b\\n\",\n      \"actions\": [\n        \"approve\",\n        \"reject\",\n        \"rework\",\n        \"defer\"\n      ],\n      \"label\": \"rule\",\n      \"priority\": 3\n    }\n  ]\n}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "queue"
+   ],
+   "exit": 0,
+   "stdout": "Waiting for you: 3\n1. [high] app:mr-7 merge, 1d: app: 2 MRs, merge from !7  https://gitlab.com/me/app/-/merge_requests/7\n2. [medium] app:mr-12 review, 1d: Big refactor  https://github.com/acme/app/pull/12\n3. [rule] app:proposal-2026-12-02-tidy rule_change, 1d: Tidy the docs\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-7",
+    "defer",
+    "--request-id",
+    "r1"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-7\", \"verb\": \"defer\", \"status\": \"applied\", \"message\": \"hidden for a day\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-7",
+    "defer",
+    "--request-id",
+    "r1"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-7\", \"verb\": \"defer\", \"status\": \"applied\", \"message\": \"hidden for a day\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-12",
+    "rework",
+    "make",
+    "it",
+    "smaller"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-12\", \"verb\": \"rework\", \"status\": \"queued\", \"message\": \"no session on record: card queue/app-rework-2026-12-01-app-3.md for bin/drain\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-12",
+    "reject",
+    "too",
+    "big"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-12\", \"verb\": \"reject\", \"status\": \"applied\", \"message\": \"closed\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:proposal-2026-12-02-tidy",
+    "rework",
+    "fewer",
+    "words"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:proposal-2026-12-02-tidy\", \"verb\": \"rework\", \"status\": \"applied\", \"message\": \"feedback added to .claude/squad/app/proposals/2026-12-02-tidy.md\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:proposal-2026-12-02-tidy",
+    "approve"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:proposal-2026-12-02-tidy\", \"verb\": \"approve\", \"status\": \"queued\", \"message\": \"card queue/ai-core-proposal-2026-12-02-tidy.md written for bin/drain\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-7",
+    "approve"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-7\", \"verb\": \"approve\", \"status\": \"applied\", \"message\": \"merged\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-9",
+    "approve"
+   ],
+   "exit": 0,
+   "stdout": "{\"id\": \"app:mr-9\", \"verb\": \"approve\", \"status\": \"applied\", \"message\": \"merged\"}\n",
+   "stderr": ""
+  },
+  {
+   "argv": [
+    "decide",
+    "app:nope",
+    "approve"
+   ],
+   "exit": 1,
+   "stdout": "",
+   "stderr": "squad: no queue item app:nope\n"
+  },
+  {
+   "argv": [
+    "decide",
+    "app:mr-7",
+    "bogus"
+   ],
+   "exit": 1,
+   "stdout": "",
+   "stderr": "squad: the decision is one of approve, reject, rework, defer\n"
+  },
+  {
+   "argv": [
+    "queue",
+    "--json"
+   ],
+   "exit": 0,
+   "stdout": "{\n  \"version\": 1,\n  \"generated_at\": \"2026-12-03T12:00:00Z\",\n  \"items\": []\n}\n",
+   "stderr": ""
+  }
+ ]
+}

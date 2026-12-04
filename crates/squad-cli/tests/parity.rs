@@ -68,7 +68,7 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 const CARD: &str = "---\ntitle: Card k\nrepo: app\n---\nk\n";
-const WORKER: &str = "#!/bin/sh\necho \"$1 $SQUAD_PROJECT $SQUAD_ATTEMPT $SQUAD_DISPATCH\" > \"$(dirname \"$0\")/../ran\"\n";
+const WORKER: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")/..\"\necho \"$1 $SQUAD_PROJECT $SQUAD_ATTEMPT $SQUAD_DISPATCH\" > \"$d/ran.t\"\nmv \"$d/ran.t\" \"$d/ran\"\n";
 
 fn project(root: &Path, squad_yaml: &str) {
     put(

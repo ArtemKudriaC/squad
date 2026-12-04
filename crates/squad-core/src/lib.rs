@@ -9,6 +9,7 @@ pub mod forge;
 pub mod journal;
 pub mod json;
 pub mod model;
+pub mod owner;
 pub mod ports;
 pub mod queue;
 pub mod schema;

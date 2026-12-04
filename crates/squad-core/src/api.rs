@@ -49,7 +49,7 @@ macro_rules! api {
 
 api! {
     queue: QueueRequest { json: bool } -> QueueResponse;
-    decide: DecideRequest { id: String, verb: String, feedback: String, request_id: Option<String> } -> DecideResponse;
+    decide: DecideRequest { id: String, verb: String, words: Vec<String>, request_id: Option<String> } -> DecideResponse;
     propose: ProposeRequest { repo: String, slug: String, title: String, text: Option<String> } -> ProposeResponse;
     start: StartRequest { project: String, repos: Vec<String> } -> StartResponse;
     lead: LeadRequest { project: Option<String>, repos: Vec<String>, session: String, stop: bool } -> LeadResponse;

@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod board;
+pub mod desk;
 pub mod doctor;
 pub mod lead;
 pub mod ops;
@@ -618,6 +619,19 @@ impl AdapterForge {
         };
         let out = reader.join().ok()?.ok()?;
         Some((status.code(), parse(&out).unwrap_or(Value::Null)))
+    }
+}
+
+impl AdapterForge {
+    pub fn repo_dir(&self, repo: &str) -> PathBuf {
+        self.root.parent().unwrap_or(&self.root).join(repo)
+    }
+
+    pub fn answer(&self, op: &str, repo: &str, url: &str) -> Option<Value> {
+        match self.ask(Some(repo), op, ("url", Value::str(url)))? {
+            (Some(0), answer) => Some(answer),
+            _ => None,
+        }
     }
 }
 

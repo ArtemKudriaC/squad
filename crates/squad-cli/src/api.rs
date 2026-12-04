@@ -102,7 +102,7 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             e.decide(DecideRequest {
                 id: a.at(1),
                 verb: a.at(2),
-                feedback: a.words(3),
+                words: a.rest(3),
                 request_id,
             })
         }
