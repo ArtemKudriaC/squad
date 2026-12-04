@@ -20,3 +20,10 @@ dependencies = [
 [[package]]
 name = "squad-core"
 version = "0.1.0"
+
+[[package]]
+name = "squad-fakes"
+version = "0.1.0"
+dependencies = [
+ "squad-core",
+]

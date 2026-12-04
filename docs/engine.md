@@ -9,10 +9,14 @@ beside the Python `bin/squad`, so every file it writes is byte-equal to what Pyt
 |---|---|
 | `squad-core` | the model: card parsing (`card`), the worker-record fence (`fence`), `squad.yaml` and `machine.yaml` and the machine.yaml writer (`config`), Python-style JSON (`json`), the queue and its tick (`queue`), the `Store`, `Clock`, `Load`, `Forge` and `Launch` ports and `Engine` |
 | `squad-adapters` | `FileStore` (atomic write, flock), `SystemClock`, `SystemLoad`, `CommandLaunch`, `AdapterForge`, the Claude Code hook output of a lease; `services` (launchd and systemd unit files, the install record, plan and apply, and the `ServiceManager` port with its `Ctl` adapter for launchctl or systemctl) and `setup` (setup's questions; each project lists its jobs in `.claude/squad/jobs.yaml`, else the built-in `default-jobs.yaml`), see config.md |
+| `squad-fakes` | in-memory fakes of every target port (`MemStore`, `FakeClock`, `FakeTrigger`, `FakeExecutor`, `FakeAgentRunner`, `FakeVerifier`, `FakeForge`, `FakeNotifier`) and `MemFiles` for today's file `Store`; the contract tests in `crates/squad-fakes/tests/ports.rs` and the Engine API test in `crates/squad-fakes/tests/api.rs` |
 | `squad-cli` | the `squad` binary: parse args, call one `Engine` method, print |
 
 `squad-core` names no agent runner, forge, sandbox or ai-core path: `crates/squad-core/tests/purity.rs` checks its
-source. No crate has a third-party dependency.
+source. `crates/squad-core/tests/boundary.rs` adds `glab`, `.claude`, any `bin/` tool outside a short kept list
+(the Python-equal output text and ai-core's default pipeline, until cutover), and absolute paths; it also checks that
+`cargo tree -p squad-core` is squad-core alone and that squad-core builds from a copy with no other crate beside it.
+No crate has a third-party dependency (see Dependencies).
 
 ## Engine API
 
@@ -183,3 +187,103 @@ A record the worker ended itself is not running, so `reap` leaves it as it is.
 - `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py ../ai-core tests/py` until
   squad-contract-recorder lands. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
   lease cases.
+
+## Plan: ports and adapters
+
+The engine talks to the world only through ports. `squad_core::ports` holds the target traits; `squad-fakes` holds
+an in-memory fake of each, and the contract tests run the core's types against them. The MVP code above still uses
+its first, file-shaped ports (`Store`, `Load`, `Forge`, `Launch`, `Ops`); each moves onto its target port when its
+subcommand moves behind the Engine API. `Clock` is already the target port (wall `now` and monotonic `mono`).
+
+| port | trait (in `squad_core::ports`) | ai-core's first adapter | MVP port it replaces |
+|---|---|---|---|
+| Trigger | `name`, `poll` yields `WorkItem`s; one item per dedupe key | CLI, inbox, board, schedule | none: the CLI and `cmds` read their input directly |
+| Executor | `capabilities` (network egress allowlist, declared secret references), `open` (secrets injected at run time, a forge credential refused), `close` | a git worktree plus bwrap on Linux or the macOS jail | `queue::Launch` (the worktree side) |
+| AgentRunner | `run(spec, workspace env, resume session)` streams `AgentEvent`s (started with the session id, progress, cost, text) and returns the exit code | Claude Code; it reports transcript growth as its progress signal | `queue::Launch`, `cmds::Ops::transcript` |
+| Verifier | `verify(task id, named commands, env)` gives a `squad.verdict/v1` JSON; the env is the whole env, nothing inherited | ai-core's `bin/evidence` and `bin/verdict-json`, in a clean env | `queue::Forge::run_file` (it reads the verdict file) |
+| Forge | `open_merge_request`, `state`; there is no merge method, by design: a merge is the owner's or the forge's own rule | GitHub and GitLab, as ai-core's `bin/ship-run` does today | `queue::Forge` |
+| Notifier | `reply(source, text)`: the answer goes to the work item's own source | inbox and board | none: `cmds` writes the inbox and board directly |
+| Store | `get`, `put_if` (compare-and-set on a version; a stale expect is refused and nothing is written; a put is whole or not at all), `append_event`, `list`, `lock` (one writer per project) | files under the state dir (`run.lock` per project) | `engine::Store` |
+| Clock | `now`, `mono`, `sleep` | the system clock | the same trait |
+
+## Model
+
+`squad_core::model` holds the types the ports carry:
+
+- `WorkItem`: a stable `id`, a `kind` (a card is one kind), a `Source` (the adapter's name, the item's external id,
+  the thread or issue link), and a `dedupe_key` (today's `--request-id`).
+- `Worker`: the status of one attempt (`workers/<key>.json`). `Lease`: a worker's claim until a time. `Event`: one
+  line of the event log, the fields of [observability.md](observability.md) section 1.
+- `Project`: a namespace with its own `Limits`, `Budget` (observability.md section 4), secret references
+  (`env:NAME`, never a value), merge rules and state (active or archived).
+- `Touch`: one row of the cross-project touches index (project, repo, card key, touches globs, status).
+
+Two rules for unknown fields, side by side:
+
+| record | unknown field | why |
+|---|---|---|
+| status records (`workers/<key>.json`, leases, queue entries, events) | kept in place: `Worker` holds the whole record in its order and reads the known fields through accessors, so a write after a read is byte-equal | byte compatibility with Python, which writes fields Rust does not know yet |
+| committed spec resources (`squad.yaml`, `machine.yaml`) | refused with the file and line | a typo in a committed spec must fail, not be ignored |
+
+## Resource kinds
+
+`Squad` is the only kind today (`squad.yaml`). `Blueprint`, `Worker`, `Automation`, `Runner` and `Scorer` are
+reserved names. They map onto the ports so: a `Runner` configures an AgentRunner plus an Executor; a `Worker` is the
+status of one attempt, not a spec; an `Automation` configures a Trigger; a `Scorer` reads the event log; a
+`Blueprint` is the run plan of [blueprint.md](blueprint.md).
+
+## Engine API: one method per subcommand
+
+`squad_core::api::Api` has one method per subcommand of ai-core's Python `bin/squad` `main()`, each with its own
+request type (`QueueRequest`, `DecideRequest`, ...) and response type (`QueueResponse`, ... ; each is `Reply` for
+now: text or JSON, and an exit code, the Python contract). `Engine` implements `Api`, and every method answers
+`ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
+`api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
+two lists are equal and that each method answers with its own name. `config` is the future subcommand of the
+config card.
+
+The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
+`squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,
+`run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`) and the Rust-only ones (`tick`, `setup`,
+`plan`, `apply`, `doctor`) still wire their adapters in `main.rs`; `crates/squad-cli/tests/thin.rs` lists those
+functions and fails on any other that names a Store or an adapter. Each moves behind its `Api` method in its own
+card; then `main.rs` builds the Engine once and does nothing else.
+
+Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
+`tell`, `propose`, `commands --json` and the board calls (ai-core `docs/squad-cockpit-compat.md` section 2). Those are
+the first methods the daemon socket serves.
+
+## Namespaces
+
+- A project is a namespace. Core reads and writes only that project's dir under the state root.
+- One exception: the cross-project touches index (`Touch` rows: repo, touches globs, status). Python's `start_cards`
+  reads every project's running workers today to find a touches overlap; under namespaces core reads the index and
+  nothing else of another project.
+- A project's merge rules are its own. A corporate project sets every risk to `owner` (`Project::owner_merges_only`),
+  and the Forge port has no merge method, so no merge happens in the forge without the owner.
+- Secrets are references per project; the Executor injects their values at run time and never a forge credential.
+
+## Plan: the squad-d daemon
+
+Plan only; nothing of it is built.
+
+- `squad-d` is a long-running process per machine. It runs the reconcile pass (today's `watch`) on a timer and on
+  events (a state file change, a socket call).
+- It serves the same Engine API over a local Unix socket: HTTP/JSON, one route per `Api` method, request and
+  response as the method's types. The socket file has mode 0600 in a dir only the owner reads; no TCP port.
+- The CLI calls the Engine in-process, or forwards to the socket when `squad-d` runs. Either way one writer per
+  project holds `run.lock`.
+- No async runtime. `squad-d` serves the socket with `std::os::unix::net::UnixListener`, one thread per connection
+  and a small HTTP/1.1 reader for one request per connection; the reconcile timer is a thread. If that is not enough,
+  the one dependency to add is `tiny_http`, as its own decision.
+
+## Dependencies
+
+No crate has a third-party dependency, on purpose. The lead notes named the usual crates; each is left out:
+
+| crate | why not now |
+|---|---|
+| `clap` | the CLI parses Python's exact argv shapes and usage text byte for byte; a hand parser is shorter than teaching clap Python's errors |
+| `serde`, `serde_json` (`preserve_order`) | `squad_core::json` already keeps key order and Python's number and separator bytes, which `serde_json` does not write |
+| `anyhow`, `thiserror` | errors are small enums (`ApiError`, `StoreError`, `ExecError`) and `io::Error` |
+| an async runtime | see the daemon plan: threads and a Unix socket |

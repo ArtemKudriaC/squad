@@ -1,3 +1,5 @@
+mod api;
+
 use squad_adapters::board;
 use squad_adapters::doctor::{self, Row};
 use squad_adapters::ops::SystemOps;
@@ -27,11 +29,13 @@ fn main() -> ExitCode {
         Some(cmd @ ("run" | "end" | "tell" | "inbox" | "watch")) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
         Some("status") => status(&a),
+        Some("config") if a.len() == 1 || a[1].starts_with("--") => routed(&a),
         Some("config") => config(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
+        Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
                 "usage: squad lease <project> <key> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json]"
@@ -80,6 +84,20 @@ fn lease(a: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn routed(a: &[String]) -> ExitCode {
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    let engine = Engine {
+        store: FileStore::new(root.join(STATE_DIR)),
+        clock: SystemClock,
+    };
+    api::call(&engine, a)
 }
 
 fn state_root() -> Option<PathBuf> {
