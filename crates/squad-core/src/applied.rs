@@ -103,6 +103,9 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     for key in LIMIT_KEYS {
         out.push((key.into(), number(cfg.limits.get(key).unwrap_or(0.0))));
     }
+    if !cfg.pass_command.is_empty() {
+        out.push(("watch.passCommand".into(), argv(&cfg.pass_command)));
+    }
     out
 }
 

@@ -54,6 +54,7 @@ fn defaults_are_todays_python_values() {
             test_command: vec![],
             secrets: vec![],
             limits: Limits::default(),
+            pass_command: Vec::new(),
         }
     );
 }

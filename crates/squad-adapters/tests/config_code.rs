@@ -85,6 +85,7 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
             test_command: s(&["cargo", "test"]),
             secrets: vec![("TOKEN".into(), "keychain:p-token".into())],
             rust: true,
+            pass_command: Vec::new(),
             limits: Limits {
                 pass_seconds: 120.0,
                 quiet_ask_seconds: 600.0,

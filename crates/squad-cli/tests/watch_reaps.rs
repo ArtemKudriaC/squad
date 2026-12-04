@@ -1,7 +1,7 @@
 use squad_adapters::pid_alive;
 use squad_core::json::{parse, Value};
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -168,8 +168,11 @@ fn pid_alive_is_false_for_a_zombie_and_true_for_a_running_process() {
     );
     let _ = ended.wait();
 
+    let child_ends_on_a_byte_after_the_shell_execs_sleep =
+        "exec 3<&0; head -c 1 <&3 >/dev/null & echo $!; exec sleep 30";
     let mut parent = Command::new("/bin/sh")
-        .args(["-c", "/usr/bin/true & echo $!; exec sleep 30"])
+        .args(["-c", child_ends_on_a_byte_after_the_shell_execs_sleep])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -178,13 +181,24 @@ fn pid_alive_is_false_for_a_zombie_and_true_for_a_running_process() {
         .read_line(&mut line)
         .unwrap();
     let other: u32 = line.trim().parse().unwrap();
-    let zombie = until(5, || {
-        zombies_under(parent.id()).contains(&other.to_string())
+    let shell_now_sleep = until(5, || {
+        Command::new("/bin/ps")
+            .args(["-o", "comm=", "-p", &parent.id().to_string()])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().ends_with("sleep"))
     });
+    let mut release_the_child = parent.stdin.take().unwrap();
+    let _ = release_the_child.write_all(b"x");
+    drop(release_the_child);
+    let zombie = shell_now_sleep
+        && until(5, || {
+            zombies_under(parent.id()).contains(&other.to_string())
+        });
     let other_alive = pid_alive(other.into());
     let parent_alive = pid_alive(parent.id().into());
     let _ = parent.kill();
     let _ = parent.wait();
+    assert!(shell_now_sleep, "the shell did not exec sleep");
     assert!(zombie, "pid {other} did not become a zombie");
     assert!(
         !other_alive,

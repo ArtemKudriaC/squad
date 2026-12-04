@@ -15,6 +15,7 @@ pub struct Config {
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
+    pub pass_command: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +186,7 @@ impl Default for Config {
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
+            pass_command: Vec::new(),
         }
     }
 }
@@ -623,6 +625,16 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
             "watch" | "lease" | "retries" | "attachments" => {
                 for (no, f, v) in fields(v, no, &format!("spec.{k}"))? {
                     let key = format!("{k}.{f}");
+                    if key == "watch.passCommand" {
+                        cfg.pass_command = match v {
+                            Node::List(items) => plain(items)?,
+                            Node::Scalar(s) if s.is_empty() => Vec::new(),
+                            _ => {
+                                return fail(no, "spec.watch.passCommand must be a list of strings")
+                            }
+                        };
+                        continue;
+                    }
                     let t = bare(v, no, &format!("spec.{key}"))?;
                     let n = match t.parse::<u64>() {
                         Ok(n) if n > 0 && t.bytes().all(|b| b.is_ascii_digit()) => n as f64,
