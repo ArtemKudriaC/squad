@@ -17,6 +17,16 @@ pub trait Load {
 
 pub trait Forge {
     fn mr_state(&self, repo: &str, url: &str) -> Option<String>;
+    fn mr_states(&self, asks: &[(String, String)], limit: usize) -> MrStates {
+        let mut out = MrStates::default();
+        for (repo, url) in asks.iter().take(limit) {
+            out.sent += 1;
+            if let Some(s) = self.mr_state(repo, url) {
+                out.states.push((url.clone(), s));
+            }
+        }
+        out
+    }
     fn shipped_mr(&self, task_id: &str) -> Option<String>;
     fn run_file(&self, _task_id: &str, _file: &str) -> Value {
         Value::Obj(Vec::new())
@@ -27,6 +37,13 @@ pub trait Forge {
     fn run_text(&self, _task_id: &str, _file: &str) -> String {
         String::new()
     }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct MrStates {
+    pub states: Vec<(String, String)>,
+    pub sent: usize,
+    pub reset: Option<f64>,
 }
 
 pub trait Launch {
@@ -237,6 +254,14 @@ pub(crate) fn unmerged(k: &str, status: &str) -> String {
         status
     };
     format!("after {k}, which has not merged ({shown})")
+}
+
+pub(crate) fn after_url(w: &Value, forge: &dyn Forge) -> Option<String> {
+    match (text(w, "mr_url"), text(w, "task_id")) {
+        ("", "") => None,
+        ("", task) => forge.shipped_mr(task),
+        (u, _) => Some(u.to_string()),
+    }
 }
 
 pub(crate) fn after(card: &Card) -> impl Iterator<Item = &str> {
@@ -851,12 +876,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if text(&w, "status") == "done" {
             return true;
         }
-        let url = match (text(&w, "mr_url"), text(&w, "task_id")) {
-            ("", "") => None,
-            ("", task) => forge.shipped_mr(task),
-            (u, _) => Some(u.to_string()),
+        let Some(url) = after_url(&w, forge) else {
+            return false;
         };
-        let Some(url) = url else { return false };
         (0..FORGE_TRIES)
             .find_map(|_| forge.mr_state(text(&w, "repo"), &url))
             .is_some_and(|s| s == "merged")

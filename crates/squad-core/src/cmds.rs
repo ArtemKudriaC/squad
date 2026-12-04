@@ -1,4 +1,5 @@
 use crate::fence::{self, FenceError, Want, FINAL};
+use crate::forge;
 use crate::journal::{first_line, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
 use crate::queue::{names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP};
@@ -1697,15 +1698,31 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ops: &dyn Ops,
         lead: Value,
     ) -> io::Result<Vec<String>> {
-        let mut out: Vec<String> = match self.tick(p, host) {
+        let budget = forge::forge_budget(std::env::var("SQUAD_FORGE_BUDGET").ok());
+        let (answers, mut out) = self.forge_pass(p, host.forge, budget)?;
+        let host = forge::answered(host, &answers);
+        out.extend(match self.tick(p, &host) {
             Ok(steps) => steps.iter().map(ToString::to_string).collect(),
             Err(e) => vec![format!("squad tick {p}: {e}")],
-        };
-        out.extend(self.watch(p, host, ops, lead)?);
+        });
+        out.extend(self.watch_answered(p, &host, ops, lead)?);
         Ok(out)
     }
 
     pub fn watch(
+        &self,
+        p: &str,
+        host: &Host,
+        ops: &dyn Ops,
+        lead: Value,
+    ) -> io::Result<Vec<String>> {
+        let budget = forge::forge_budget(std::env::var("SQUAD_FORGE_BUDGET").ok());
+        let (answers, mut out) = self.forge_pass(p, host.forge, budget)?;
+        out.extend(self.watch_answered(p, &forge::answered(host, &answers), ops, lead)?);
+        Ok(out)
+    }
+
+    fn watch_answered(
         &self,
         p: &str,
         host: &Host,
