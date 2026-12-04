@@ -77,6 +77,7 @@ fn a_good_squad_yaml_parses() {
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits::default(),
+            pass_command: Vec::new(),
         }
     );
 }

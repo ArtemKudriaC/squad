@@ -491,6 +491,68 @@ pub fn reap_children() {
     while unsafe { waitpid(-1, &mut status, WNOHANG) } > 0 {}
 }
 
+pub const PASS_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub fn pass_command(
+    argv: &[String],
+    root: &Path,
+    project: &str,
+    timeout: Duration,
+) -> Option<String> {
+    let at = root.to_string_lossy();
+    let mut words = argv
+        .iter()
+        .map(|w| w.replace("{root}", &at).replace("{project}", project));
+    let mut cmd = Command::new(words.next()?);
+    cmd.args(words)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .process_group(0);
+    let _ = io::stdout().flush();
+    if let Ok(out) = std::os::fd::AsFd::as_fd(&io::stdout()).try_clone_to_owned() {
+        if let Ok(err) = out.try_clone() {
+            cmd.stdout(out).stderr(err);
+        }
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return Some(format!("pass command: {e}")),
+    };
+    let deadline = Instant::now().checked_add(timeout);
+    let stop = |child: &mut std::process::Child| {
+        if let Ok(pid) = i32::try_from(child.id()) {
+            unsafe { kill(-pid, 9) };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return None,
+            Ok(Some(st)) => {
+                return Some(match st.code() {
+                    Some(n) => format!("pass command: exit {n}"),
+                    None => format!("pass command: {st}"),
+                })
+            }
+            Ok(None) if deadline.is_none_or(|d| Instant::now() < d) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(e) => {
+                stop(&mut child);
+                return Some(format!("pass command: {e}"));
+            }
+            Ok(None) => {
+                stop(&mut child);
+                return Some(format!(
+                    "pass command: timed out after {} s",
+                    timeout.as_secs_f64()
+                ));
+            }
+        }
+    }
+}
+
 pub const FORGE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct AdapterForge {
