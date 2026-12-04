@@ -5,8 +5,9 @@ const API_SRC: &str = include_str!("../src/api.rs");
 const MAIN_SRC: &str = include_str!("../src/main.rs");
 const LIST: &str = include_str!("../../../tests/subcommands.txt");
 
-const PORTED: [&str; 8] = [
-    "lease", "run", "end", "tell", "inbox", "watch", "status", "config",
+const PORTED: [&str; 14] = [
+    "lease", "run", "end", "tell", "inbox", "watch", "status", "config", "start", "stop", "model",
+    "rename", "archive", "channel",
 ];
 
 const ADAPTER_NAMES: [&str; 14] = [

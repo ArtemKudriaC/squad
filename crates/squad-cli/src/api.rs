@@ -250,6 +250,10 @@ fn print(cmd: &str, r: Result<Reply, ApiError>) -> ExitCode {
             eprintln!("{text}");
             ExitCode::from(2)
         }
+        Err(ApiError::Refused(text)) => {
+            eprintln!("{text}");
+            ExitCode::from(1)
+        }
         Err(ApiError::Failed(text)) => {
             eprintln!("squad: {cmd}: {text}");
             ExitCode::from(1)
