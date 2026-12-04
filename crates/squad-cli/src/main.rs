@@ -47,7 +47,10 @@ fn main() -> ExitCode {
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
         Some(cmd @ ("validate" | "plan" | "diff" | "apply")) => project_cmd(cmd, &a),
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
-        Some("start" | "stop" | "rename" | "model" | "archive" | "channel") => lead(&a),
+        Some(
+            "start" | "stop" | "rename" | "model" | "archive" | "channel" | "lead" | "wait"
+            | "report" | "unread" | "unarchive",
+        ) => lead(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
@@ -821,13 +824,33 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                 }
             };
             let said = a[2..].join(" ");
+            let squad_md = engine.text_of(&format!("{p}/SQUAD.md"));
+            let free = engine.exists(&format!("{p}/SQUAD.md"))
+                && squad_core::status::lead_repos(&squad_md).is_empty();
+            let lead = Lead::at(root.clone());
             let r = engine.once("tell", rid.as_deref(), &a[1..], || {
-                engine.tell(&p, &said, &ops)
+                if free {
+                    lead.free_tell(&p, &said)
+                } else {
+                    engine.tell(&p, &said, &ops)
+                }
             });
             match r {
-                Ok(r) => {
+                Ok(mut r) => {
+                    let mut on = r.get("listening").is_some_and(Value::truthy);
+                    if !on && !free {
+                        let woke = lead.rouse(&p);
+                        if woke.contains("continues its conversation") || woke.contains("is awake")
+                        {
+                            on = true;
+                            r.set("listening", Value::Bool(true));
+                            r.set(
+                                "message",
+                                Value::str("the lead was asleep; woken, it reads the task now"),
+                            );
+                        }
+                    }
                     println!("{}", dumps(&r, None));
-                    let on = r.get("listening").is_some_and(Value::truthy);
                     return ExitCode::from(if on { 0 } else { 3 });
                 }
                 Err(e) => return fail(e),

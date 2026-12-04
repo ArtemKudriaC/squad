@@ -1,6 +1,15 @@
 use squad_core::api::*;
 use squad_core::json::dumps;
+use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
+
+fn stdin_lines() -> Vec<String> {
+    let mut input = String::new();
+    if !std::io::stdin().is_terminal() {
+        let _ = std::io::stdin().read_to_string(&mut input);
+    }
+    input.lines().map(String::from).collect()
+}
 
 pub const ROUTED: [&str; 25] = [
     "queue",
@@ -132,11 +141,16 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
         "stop" => e.stop(StopRequest { project: a.at(1) }),
         "report" => {
             let batch = a.opt("--batch")?;
+            let lines = if batch.is_some() {
+                stdin_lines()
+            } else {
+                Vec::new()
+            };
             e.report(ReportRequest {
                 project: a.at(1),
                 label: a.words(2),
                 batch,
-                lines: Vec::new(),
+                lines,
             })
         }
         "wait" => e.wait(WaitRequest { project: a.at(1) }),
@@ -166,7 +180,13 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             name: a.words(2),
         }),
         "archive" => e.archive(ArchiveRequest { project: a.at(1) }),
-        "unarchive" => e.unarchive(UnarchiveRequest { project: a.at(1) }),
+        "unarchive" => e.unarchive(UnarchiveRequest {
+            project: if a.0.len() == 2 {
+                a.at(1)
+            } else {
+                String::new()
+            },
+        }),
         "post" => {
             let (attach, schema, data) =
                 (a.opts("--attach")?, a.opt("--schema")?, a.opt("--data")?);
