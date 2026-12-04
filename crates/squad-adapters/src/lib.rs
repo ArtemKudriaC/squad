@@ -449,17 +449,45 @@ fn slug_id(s: &str) -> bool {
 const EPERM: i32 = 1;
 const SIGTERM: i32 = 15;
 
+const WNOHANG: i32 = 1;
+
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
 }
 
 pub fn pid_alive(pid: i64) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
-    pid > 0
-        && (unsafe { kill(pid, 0) } == 0
-            || io::Error::last_os_error().raw_os_error() == Some(EPERM))
+    if pid <= 0 {
+        return false;
+    }
+    let mut status = 0;
+    match unsafe { waitpid(pid, &mut status, WNOHANG) } {
+        0 => return true,
+        n if n == pid => return false,
+        _ => {}
+    }
+    (unsafe { kill(pid, 0) } == 0 || io::Error::last_os_error().raw_os_error() == Some(EPERM))
+        && !zombie(pid)
+}
+
+fn zombie(pid: i32) -> bool {
+    Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_start()
+                .starts_with('Z')
+        })
+}
+
+pub fn reap_children() {
+    let mut status = 0;
+    while unsafe { waitpid(-1, &mut status, WNOHANG) } > 0 {}
 }
 
 pub const FORGE_TIMEOUT: Duration = Duration::from_secs(30);
