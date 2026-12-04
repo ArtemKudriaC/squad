@@ -1,7 +1,7 @@
 use crate::fence;
 use crate::journal::{chars, first_line, get_or_null, jsonl, obj, or_empty};
 use crate::json::{py_str, Value};
-use crate::queue::{text, whole, Forge, PROJECT_CAP};
+use crate::queue::{after, text, whole, Forge, DEAD_ENDS, PROJECT_CAP};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::BTreeMap;
 use std::io;
@@ -23,6 +23,7 @@ const ROW_FIELDS: [&str; 9] = [
 const TYPING_WINDOW_SEC: f64 = 120.0;
 const NO_REPORT: &str = "finished without a report";
 const ORPHANED: &str = "orphaned";
+const WAITING: &str = "waiting";
 const NO_RECORD: &str = "the card file has no worker record";
 
 fn or_null(s: &str) -> Value {
@@ -130,7 +131,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let seen = fence::read(&self.store, &format!("{p}/watch.json"));
         let batches = self.batches(p)?;
         let mut rows = Vec::new();
-        let orphans = self.orphans(p)?;
+        let orphans = self.orphans(p, forge)?;
         for (w, recorded) in workers
             .iter()
             .map(|w| (w, true))
@@ -243,7 +244,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(state)
     }
 
-    fn orphans(&self, p: &str) -> io::Result<Vec<Value>> {
+    fn orphans(&self, p: &str, forge: &dyn Forge) -> io::Result<Vec<Value>> {
         let recorded = self.store.list(&format!("{p}/workers"))?;
         Ok(self
             .store
@@ -252,10 +253,24 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .filter_map(|f| f.strip_suffix(".md"))
             .filter(|key| !recorded.contains(&format!("{key}.json")))
             .map(|key| {
+                let held_for_owner =
+                    |k: &str| DEAD_ENDS.contains(&text(&self.record(p, k), "status"));
+                let open = self
+                    .card(p, key)
+                    .filter(|c| !after(c).any(held_for_owner))
+                    .and_then(|c| {
+                        after(&c)
+                            .find(|k| !self.merged_in(p, k, forge))
+                            .map(String::from)
+                    });
+                let (status, reason) = match open {
+                    Some(k) => (WAITING, format!("after {k}")),
+                    None => (ORPHANED, NO_RECORD.to_string()),
+                };
                 Value::Obj(vec![
                     ("key".into(), Value::str(key)),
-                    ("status".into(), Value::str(ORPHANED)),
-                    ("reason".into(), Value::str(NO_RECORD)),
+                    ("status".into(), Value::str(status)),
+                    ("reason".into(), Value::str(&reason)),
                 ])
             })
             .collect())
