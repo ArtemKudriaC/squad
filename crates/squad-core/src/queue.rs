@@ -235,14 +235,43 @@ fn after(card: &Card) -> impl Iterator<Item = &str> {
 
 impl<S: Store, C: Clock> Engine<S, C> {
     pub fn queue(&self, p: &str) -> Vec<Entry> {
-        match self
+        let mut q = match self
             .store
             .read(&format!("{p}/queue.json"))
             .map(|b| parse(&String::from_utf8_lossy(&b)))
         {
             Ok(Ok(Value::Arr(a))) => a.iter().filter_map(Entry::from).collect(),
             _ => Vec::new(),
-        }
+        };
+        let listed: Vec<String> = q.iter().map(|e| e.key.clone()).collect();
+        q.extend(
+            self.queued_records(p)
+                .into_iter()
+                .filter(|e| !listed.contains(&e.key)),
+        );
+        q
+    }
+
+    fn queued_records(&self, p: &str) -> Vec<Entry> {
+        let keys = self.store.list(&format!("{p}/workers")).unwrap_or_default();
+        keys.iter()
+            .filter_map(|f| f.strip_suffix(".json"))
+            .filter_map(|key| {
+                let rec = self.record(p, key);
+                let at = text(&rec, "queued_at");
+                let live = text(&rec, "status") == "queued"
+                    && self.card(p, key).is_some()
+                    && !self.owner_blocked(p, key, at);
+                live.then(|| Entry {
+                    project: p.into(),
+                    key: key.into(),
+                    priority: self.card(p, key).as_ref().map_or(0, priority),
+                    queued_at: at.into(),
+                    kind: text(&rec, "hold").into(),
+                    text: text(&rec, "reason").into(),
+                })
+            })
+            .collect()
     }
 
     pub fn digest(&self, p: &str) -> Vec<Entry> {
