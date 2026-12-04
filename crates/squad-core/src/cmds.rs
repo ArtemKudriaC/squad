@@ -1576,6 +1576,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(Some(format!("{k}: stopped, stalled")))
     }
 
+    pub fn watch_pass(
+        &self,
+        p: &str,
+        host: &Host,
+        ops: &dyn Ops,
+        lead: Value,
+    ) -> io::Result<Vec<String>> {
+        let mut out: Vec<String> = match self.tick(p, host) {
+            Ok(steps) => steps.iter().map(ToString::to_string).collect(),
+            Err(e) => vec![format!("squad tick {p}: {e}")],
+        };
+        out.extend(self.watch(p, host, ops, lead)?);
+        Ok(out)
+    }
+
     pub fn watch(
         &self,
         p: &str,
@@ -1709,7 +1724,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             &fence::read(&self.store, &format!("{p}/schedules.json")),
             "items",
         );
-        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched)
+        let queued = self
+            .queue(p)
+            .iter()
+            .any(|e| !["after", "waits_owner", "start"].contains(&e.kind.as_str()));
+        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched || queued)
     }
 
     pub fn next_schedule(&self, p: &str) -> f64 {

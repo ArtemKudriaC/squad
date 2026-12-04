@@ -131,7 +131,15 @@ impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Step::Started(k) => write!(f, "started {k}"),
-            Step::Waiting(e) => write!(f, "waiting {}: {}: {}", e.key, e.kind, e.text),
+            Step::Waiting(e) => {
+                let named = e.text.starts_with(&format!("{}: ", e.kind));
+                let kind = if named {
+                    String::new()
+                } else {
+                    format!("{}: ", e.kind)
+                };
+                write!(f, "waiting {}: {kind}{}", e.key, e.text)
+            }
             Step::Dropped(k, why) => write!(f, "dropped {k}: {why}"),
             Step::Refused(k, why) => write!(f, "refused {k}: {why}"),
             Step::Note(line) => f.write_str(line),
