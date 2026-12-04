@@ -13,6 +13,7 @@ pub enum ApiError {
     Unimplemented(&'static str),
     Usage(String),
     Failed(String),
+    Refused(String),
 }
 
 macro_rules! api {

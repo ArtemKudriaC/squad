@@ -563,6 +563,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     .after_record(p, k)
                     .map_or_else(|why| why, |w| unmerged(k, text(&w, "status")));
                 Some(("after", format!("{why}; run it again once it merges")))
+            } else if let Some(why) = red
+                .as_ref()
+                .and_then(|r| r.get("unknown"))
+                .and_then(Value::as_str)
+            {
+                Some((
+                    "main",
+                    format!("main unknown: {why}; it starts once origin/main fetches and has a green row"),
+                ))
             } else if let Some(red) = red {
                 let sha7: String = py_str(red.get("sha").unwrap_or(&Value::Null))
                     .chars()
@@ -770,6 +779,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 String::new()
             };
             out.push(format!("started {key} ({repo}){cont}"));
+        }
+        Ok(out)
+    }
+
+    pub fn stop_workers(&self, p: &str, host: &Host) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for w in self.workers(p)? {
+            if ["running", "queued"].contains(&text(&w, "status")) {
+                self.stop_attempt(p, &w, "stopped", "the owner stopped squad", host)?;
+                out.push(format!("stopped {}", text(&w, "key")));
+            }
         }
         Ok(out)
     }
