@@ -447,11 +447,11 @@ fn a_lease_that_ran_out_stops_the_worker_and_its_next_start_continues_its_sessio
 }
 
 #[test]
-fn a_failed_worker_continues_its_session_only_when_it_ended_before_its_result() {
+fn a_failed_worker_continues_its_session_only_when_its_run_has_no_verdict() {
     let cases = [
         ("no-run", "", "", "", true),
         ("unjudged", "t-1", "", "", true),
-        ("passed-unshipped", "t-1", "all-met", "", true),
+        ("passed-unshipped", "t-1", "all-met", "", false),
         (
             "passed-shipped",
             "t-1",

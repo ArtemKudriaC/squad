@@ -1,0 +1,87 @@
+use crate::json::Value;
+use crate::queue::{text, Forge};
+use crate::schema::{overall_lets_it_ship, Overall};
+
+pub const ENDS: [&str; 3] = ["failed", "unmet", "verified"];
+
+pub fn by_verdict(verdict: &Value, reason: &str) -> Option<(&'static str, String)> {
+    let overall = verdict.get("overall").and_then(Value::as_str)?;
+    if overall_lets_it_ship(overall) {
+        let why = match reason {
+            "" => format!("verdict {overall}, not shipped"),
+            r => r.to_string(),
+        };
+        return Some(("verified", why));
+    }
+    Overall::parse(overall)?;
+    let unmet: Vec<&str> = match verdict.get("criteria") {
+        Some(Value::Arr(cs)) => cs
+            .iter()
+            .filter(|c| text(c, "status") == "UNMET")
+            .map(|c| text(c, "name"))
+            .filter(|n| !n.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    };
+    let names = match unmet.is_empty() {
+        true => "no criterion named".to_string(),
+        false => unmet.join(", "),
+    };
+    Some(("unmet", format!("verdict unmet: {names}")))
+}
+
+pub fn ended(w: &Value, reason: &str, forge: &dyn Forge) -> (&'static str, String) {
+    let task = text(w, "task_id");
+    let verdict = match task {
+        "" => Value::Null,
+        t => forge.run_file(t, "verdict.json"),
+    };
+    match by_verdict(&verdict, reason) {
+        Some(("verified", _)) if shipped(task, forge) => ("failed", reason.to_string()),
+        Some(end) => end,
+        None => ("failed", reason.to_string()),
+    }
+}
+
+pub fn judged(w: &Value, forge: &dyn Forge) -> bool {
+    match text(w, "task_id") {
+        "" => false,
+        t => forge
+            .run_file(t, "verdict.json")
+            .get("overall")
+            .is_some_and(Value::truthy),
+    }
+}
+
+fn shipped(task: &str, forge: &dyn Forge) -> bool {
+    !task.is_empty()
+        && forge
+            .run_file(task, "SHIPPED.json")
+            .get("mr_url")
+            .is_some_and(Value::truthy)
+}
+
+pub fn read_as(w: &Value, forge: &dyn Forge) -> Value {
+    if text(w, "status") != "failed" {
+        return w.clone();
+    }
+    let (status, why) = ended(w, text(w, "reason"), forge);
+    let mut out = w.clone();
+    out.set("status", Value::str(status));
+    out.set("reason", Value::str(&why));
+    out
+}
+
+pub fn failures(w: &Value, forge: &dyn Forge) -> f64 {
+    let n = w.get("failures").and_then(Value::as_f64).unwrap_or(0.0);
+    let python_failed_with_verdict = match text(w, "status") {
+        "queued" => text(w, "prior_status"),
+        st => st,
+    } == "failed"
+        && ended(w, "", forge).0 != "failed";
+    // ponytail: only the last attempt is judged again; an earlier Python attempt that ended unmet still counts.
+    match python_failed_with_verdict {
+        true => (n - 1.0).max(0.0),
+        false => n,
+    }
+}

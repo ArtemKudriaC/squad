@@ -117,10 +117,10 @@ fn tick_args(root: &Path, state: &Path) -> String {
 }
 
 #[test]
-fn a_failed_worker_with_a_v1_passing_verdict_and_no_merge_request_continues_its_session() {
+fn a_failed_worker_with_a_v1_verdict_starts_a_fresh_session() {
     for (name, overall, mr, resumes) in [
-        ("met", "met", "", true),
-        ("met-unverified", "met-with-unverified", "", true),
+        ("met", "met", "", false),
+        ("met-unverified", "met-with-unverified", "", false),
         ("met-shipped", "met", "https://forge/mr/3", false),
         ("unmet", "unmet", "", false),
     ] {

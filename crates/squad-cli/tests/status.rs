@@ -73,6 +73,7 @@ fn text_names_the_lead_then_each_worker_with_its_merge_request_or_reason() {
     let want = "lead: 5e55e55e-0000-4000-8000-00000000000a background, unknown\n\
                 a: running\n\
                 b: waits_owner https://forge/-/merge_requests/7\n\
+                failed:\n\
                 c: failed it crashed\n";
     assert_eq!(text(&squad(&root, &["status", "p"])), want);
     put(&root, "lead.asleep", "");

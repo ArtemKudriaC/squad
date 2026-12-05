@@ -13,6 +13,7 @@ pub mod model;
 pub mod owner;
 pub mod ports;
 pub mod queue;
+pub mod result;
 pub mod schema;
 pub mod status;
 

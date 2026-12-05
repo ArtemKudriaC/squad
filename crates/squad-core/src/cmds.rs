@@ -11,15 +11,25 @@ use std::hash::BuildHasher;
 use std::io;
 
 pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel"];
-const CLOSABLE: [&str; 6] = [
+const CLOSABLE: [&str; 8] = [
     "running",
     "failed",
+    "unmet",
+    "verified",
     "stalled",
     "interrupted",
     "stopped",
     "waits_owner",
 ];
-const FIX_CLOSED: [&str; 5] = ["done", "cancelled", "stopped", "failed", "needs_owner"];
+const FIX_CLOSED: [&str; 7] = [
+    "done",
+    "cancelled",
+    "stopped",
+    "failed",
+    "unmet",
+    "verified",
+    "needs_owner",
+];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -122,11 +132,9 @@ fn minutes(secs: f64) -> String {
     crate::json::dumps(&crate::applied::number(secs / 60.0), None)
 }
 
-fn spent(w: &Value, max_failures: f64) -> bool {
-    w.get("failures")
-        .filter(|v| v.truthy())
-        .and_then(Value::as_f64)
-        .is_some_and(|n| n >= max_failures)
+fn spent(w: &Value, max_failures: f64, forge: &dyn crate::queue::Forge) -> bool {
+    let n = crate::result::failures(w, forge);
+    n != 0.0 && n >= max_failures
 }
 
 fn null_or(s: &str) -> Value {
@@ -543,7 +551,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 );
                 continue;
             }
-            if (status == "needs_owner" || spent(&old, lim.max_failures) && !again) && ops.agent() {
+            if (status == "needs_owner" || spent(&old, lim.max_failures, host.forge) && !again)
+                && ops.agent()
+            {
                 if status != "needs_owner" {
                     let was = py_str(old.get("reason").unwrap_or(&Value::Null));
                     let mut data = old.clone();
@@ -647,7 +657,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 } else {
                     only(&old, &["dispatch", "attempt", "failures", "retry_of"])
                 };
-                if !again && (spent(&old, lim.max_failures) || status == "needs_owner") {
+                if !again && (spent(&old, lim.max_failures, host.forge) || status == "needs_owner")
+                {
                     keep.set("failures", Value::int(0));
                 }
                 let mut data = without(&keep, &["finished"]);
@@ -688,7 +699,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 RandomState::new().hash_one((p, key, now.to_bits(), ops.pid())) & 0xffff_ffff_ffff
             );
             let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
-            let mut data = without(&old, &["hold", "reason", "finished", "sim", "sim_udid"]);
+            let mut data = without(
+                &old,
+                &["hold", "reason", "finished", "sim", "sim_udid", "task_id"],
+            );
             for (k, v) in [
                 ("key", Value::str(key)),
                 ("repo", Value::str(&repo)),
@@ -707,7 +721,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ] {
                 data.set(k, v);
             }
-            if !again && (spent(&old, lim.max_failures) || text(&old, "status") == "needs_owner") {
+            if !again
+                && (spent(&old, lim.max_failures, host.forge)
+                    || text(&old, "status") == "needs_owner")
+            {
                 data.set("failures", Value::int(0));
             }
             if !self.put(p, key, data, &attempt_of(&old))? {
@@ -1009,7 +1026,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
             } else {
                 "interrupted"
             };
-            self.stop_attempt(p, &w, to, &why, host)?;
+            let stopped = self.stop_attempt(p, &w, to, &why, host)?;
+            let failed = self.record(p, key);
+            if stopped && to == "failed" && failed.get("task_id").is_some() {
+                let unjudged = without(&failed, &["task_id"]);
+                self.put(p, key, unjudged, &attempt_of(&failed))?;
+            }
             message += "; its worker was stopped";
             if what == "release" {
                 let tail = if reason.is_empty() {
@@ -1243,7 +1265,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                         f(w, "mr_url")
                     ));
                 }
-                s @ ("stalled" | "failed") => {
+                s @ ("stalled" | "failed" | "unmet" | "verified") => {
                     need.push(format!("- {}: {s}: {}", f(w, "key"), f(w, "reason")))
                 }
                 _ => {}
@@ -1342,7 +1364,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                         self.proof_line(w, ops)
                     ));
                 }
-                "stalled" | "failed" => need.push(format!("{k}: {s}{at}: {}", f(w, "reason"))),
+                "stalled" | "failed" | "unmet" | "verified" => {
+                    need.push(format!("{k}: {s}{at}: {}", f(w, "reason")))
+                }
                 "queued" => need.push(format!("{k}: waits: {}", f(w, "reason"))),
                 "done" => rest.push(format!("{k}: merged, {}", f(w, "mr_url"))),
                 _ => rest.push(format!("{k}: {s}{at}")),
@@ -1584,7 +1608,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Some(e) => py_str(e.get("outcome").unwrap_or(&Value::Null)),
             None => match text(w, "status") {
                 "done" | "waits_owner" => "complete",
-                "failed" | "stalled" => "fail",
+                "failed" | "unmet" | "verified" | "stalled" => "fail",
                 "cancelled" => "cancel",
                 _ => "",
             }
@@ -1595,7 +1619,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     fn released(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
         let mut out = Vec::new();
         for w in self.workers(p)? {
-            if text(&w, "status") == "failed" && self.outcome_of(p, &w) == "release" {
+            if crate::result::ENDS.contains(&text(&w, "status"))
+                && self.outcome_of(p, &w) == "release"
+            {
                 let was = py_str(w.get("reason").unwrap_or(&Value::Null));
                 let why = format!("released by its worker; back in the queue (was: {was})");
                 self.back_to_queue(p, &w, "release", &why, ops)?;
@@ -2073,13 +2099,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 continue;
             }
             if !pid_of(w.get("pid")).is_some_and(|n| ops.alive(n)) {
-                self.stop_attempt(
-                    p,
-                    &w,
-                    "failed",
-                    "the worker process ended without writing its result",
-                    host,
-                )?;
+                let why = "the worker process ended without writing its result";
+                let (end, why) = crate::result::ended(&w, why, host.forge);
+                self.stop_attempt(p, &w, end, &why, host)?;
                 out.push(format!("{k}: died"));
                 continue;
             }

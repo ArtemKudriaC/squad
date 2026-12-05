@@ -15,7 +15,7 @@ pub const STEPS: [(&str, &str); 7] = [
     ("Verdict", "verdict.json"),
     ("Shipped", "SHIPPED.json"),
 ];
-const ON_OWNER: [&str; 3] = ["waits_owner", "stalled", "failed"];
+const ON_OWNER: [&str; 5] = ["waits_owner", "stalled", "failed", "unmet", "verified"];
 const ENDED: [&str; 2] = ["waits_owner", "done"];
 const ROW_FIELDS: [&str; 9] = [
     "key", "repo", "status", "session", "task_id", "mr_url", "risk", "reason", "proof",
@@ -137,6 +137,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .map(|w| (w, true))
             .chain(orphans.iter().map(|w| (w, false)))
         {
+            let w = &crate::result::read_as(w, forge);
             let key = text(w, "key");
             let st = self.step(w, forge);
             let mut r = obj();
@@ -481,7 +482,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Some(e) => text(&e, "outcome").to_string(),
             None => match text(w, "status") {
                 "done" | "waits_owner" => "complete",
-                "failed" | "stalled" => "fail",
+                "failed" | "unmet" | "verified" | "stalled" => "fail",
                 "cancelled" => "cancel",
                 _ => "",
             }

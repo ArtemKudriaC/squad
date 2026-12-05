@@ -195,7 +195,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .filter_map(|n| n.strip_suffix(".md"))
             .filter(|k| {
                 let w = fence::read(&self.store, &format!("{p}/workers/{k}.json"));
-                !matches!(text(&w, "status"), "done" | "failed" | "cancelled")
+                !matches!(
+                    text(&w, "status"),
+                    "done" | "failed" | "unmet" | "verified" | "cancelled"
+                )
             })
             .map(String::from)
             .collect()
@@ -402,7 +405,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let owner = text(ev, "actor") == "owner";
         let (f, told) = if status == "running" && !past_contract {
             ("md", "it reads them at its next step")
-        } else if owner && matches!(status, "running" | "waits_owner" | "failed" | "stalled") {
+        } else if owner
+            && matches!(
+                status,
+                "running" | "waits_owner" | "failed" | "unmet" | "verified" | "stalled"
+            )
+        {
             (
                 "rework.md",
                 "they wait for its verdict, then start a rework round",

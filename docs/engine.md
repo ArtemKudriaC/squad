@@ -30,7 +30,7 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::apply(p, actor)` | writes the snapshot and appends one `config.applied` event to `<p>/events.jsonl`; no change writes nothing | new |
 | `Engine::run(p, key, host)` | starts the card now when it can start, else puts it in `<p>/queue.json` once with its blocker | `bin/squad` `start_cards` |
 | `Engine::tick(p, host)` | `reap`, then one pass over the queue in start order: starts what may start, sets every other entry's blocker | `bin/squad` `watch`, `advance` |
-| `Engine::reap(p, host)` | a running worker whose lease ran out is stopped (`interrupted`) and its card queued again; one whose process is gone is `failed` | `bin/squad` `leases_due`, `watch` |
+| `Engine::reap(p, host)` | a running worker whose lease ran out is stopped (`interrupted`) and its card queued again; one whose process is gone ends by its run's verdict (see Run ends) | `bin/squad` `leases_due`, `watch` |
 | `Engine::tick_loop(p, host, every, rounds)` | `tick`, then `Clock::sleep(every)`, `rounds` times or forever | `bin/squad` `watch --loop` |
 | `Engine::merged(p, key, host)` | done, or its merge request merged | `bin/squad` `merged` |
 | `Engine::status(p, forge)` | the project's cards as rows, read only: running, the queue in start order, the owner's, the rest | `bin/squad` `status` |
@@ -83,6 +83,33 @@ since the worker started, else Python's default per status. `queue_id` takes the
 last digits instead of the Forge `mr-ref` call. `batch` is always `null`, and the top-level `lead`, `batch`, `batches`,
 `channel`, `threads`, `coordinator`, `schedules` and `typing` are absent: the Rust squad has no lead, batches or
 threads yet, so Cockpit reads them as absent until those cards land.
+
+## Run ends
+
+A worker run ends in one of three statuses (`squad_core::result`):
+
+| status | when | reason |
+|---|---|---|
+| `failed` | the worker crashed, timed out or left no `runs/<task_id>/verdict.json` | the worker's own reason |
+| `unmet` | the verdict's `overall` is `unmet` | `verdict unmet: <names of the UNMET criteria>` |
+| `verified` | the verdict passed (`met`, `met-with-unverified` or the `all-` names), but the run did not ship | the worker's reason, so a ship refusal or a red main stays in it |
+
+- The fence moves `running` and `stopping` to `unmet` or `verified`, and those two to `queued`, `running`,
+  `needs_owner` or `cancelled`. Every other move to or from them is refused. Neither adds to `failures`.
+- Only `failed` counts toward a restart (`retries.restartMax`, `restarts.json`) and a failure hold
+  (`retries.maxFailures`). A card that ended `unmet` or `verified` starts again only when someone queues it, as a
+  fresh session.
+- The Python squad (`bin/drain`) writes `failed` for all three. A `failed` record whose run has a verdict reads as
+  `unmet` or `verified` in `squad status` and in the restart and hold decisions. The file keeps `failed`; nothing
+  rewrites it. Its `failures` count drops by the one the Python fence added.
+- A run whose verdict passed and whose `SHIPPED.json` names a merge request never reads `verified`: it stays `failed`,
+  as before. A lead's or the owner's `end <p> <card> fail` drops `task_id`, so the explicit fail is never judged by a
+  verdict. A restart resumes the session only when the run has no verdict with an `overall`.
+- A start drops the record's `task_id`, so a crash in the new attempt is never judged by the last run's verdict.
+- The lead's digests list `unmet` and `verified` beside `failed`; with no outcome event the three read as outcome
+  `fail`, and a worker's `release` outcome sends any of them back to the queue.
+- `squad status` prints the other rows first, then a `failed:`, `unmet:` and `verified:` group, each only when it has
+  rows. `--json` gives each row's `status` by these names. `waiting_on_owner` counts all three.
 
 ## Queue
 
