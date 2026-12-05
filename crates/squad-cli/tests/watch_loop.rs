@@ -1,3 +1,5 @@
+mod common;
+
 use squad_core::json::{parse, Value};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -122,6 +124,7 @@ fn pid_of(root: &Path, key: &str) -> String {
 #[test]
 fn the_watcher_run_starts_starts_the_next_queued_card_once_the_hold_frees() {
     let root = tmp("run");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     project(&root);
     let o = squad(&root, &["run", "p", "a"]);
     assert!(
@@ -184,6 +187,7 @@ fn lines(child: &mut Child) -> mpsc::Receiver<String> {
 #[test]
 fn a_new_install_replaces_the_running_loop_in_place_with_the_same_arguments() {
     let root = tmp("exec");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     put(
         &root,
         ".claude/squad/p/SQUAD.md",
@@ -245,6 +249,7 @@ fn a_new_install_replaces_the_running_loop_in_place_with_the_same_arguments() {
 #[test]
 fn a_bad_tick_setting_in_the_loop_prints_the_tick_exit_and_still_watches() {
     let root = tmp("bad");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     let o = command(
         Path::new(env!("CARGO_BIN_EXE_squad")),
         &root,
@@ -257,4 +262,18 @@ fn a_bad_tick_setting_in_the_loop_prints_the_tick_exit_and_still_watches() {
     assert_eq!(o.status.code(), Some(0));
     assert_eq!(out(&o), "squad tick p: exit 1\n");
     assert!(root.join(".claude/squad/p/watch.json").is_file());
+}
+
+#[test]
+fn the_watcher_squad_run_starts_is_gone_when_its_test_ends() {
+    let root = tmp("leak");
+    project(&root);
+    let watchers = common::StopsWatchersOnDrop(root.clone());
+    let o = squad(&root, &["run", "p", "a"]);
+    assert!(out(&o).contains("\nwatcher "), "{}", out(&o));
+    let seen = until(10, || !common::watchers_under(&root).is_empty());
+    drop(watchers);
+    kill(&pid_of(&root, "a"));
+    assert!(seen, "the count sees the watcher squad run started");
+    assert_eq!(common::watchers_under(&root), Vec::<u32>::new());
 }

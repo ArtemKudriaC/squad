@@ -1,3 +1,5 @@
+mod common;
+
 use squad_adapters::pid_alive;
 use squad_core::json::{parse, Value};
 use std::fs;
@@ -116,6 +118,7 @@ fn main_health_on_every_pass(root: &Path, health_tail: &str) {
 #[test]
 fn two_watch_passes_start_main_health_twice_and_leave_no_zombie() {
     let root = tmp("twice");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     main_health_on_every_pass(&root, "");
     let child = watch(Path::new(env!("CARGO_BIN_EXE_squad")), &root);
     let pid = child.id();
@@ -130,6 +133,7 @@ fn two_watch_passes_start_main_health_twice_and_leave_no_zombie() {
 #[test]
 fn a_watch_that_replaced_itself_with_a_new_build_still_reaps_and_restarts_main_health() {
     let root = tmp("exec");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     main_health_on_every_pass(&root, "sleep 3");
     let exe = root.join("installed/squad");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
@@ -217,6 +221,7 @@ fn last_pass(root: &Path) -> Option<f64> {
 #[test]
 fn a_main_health_that_still_runs_blocks_a_second_start() {
     let root = tmp("busy");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     main_health_on_every_pass(&root, "exec sleep 30");
     let child = watch(Path::new(env!("CARGO_BIN_EXE_squad")), &root);
     let started = until(10, || health_runs(&root) == 1);
@@ -253,6 +258,7 @@ fn status(root: &Path, key: &str) -> String {
 #[test]
 fn a_worker_the_tick_started_is_reaped_and_judged_by_its_result() {
     let root = tmp("worker");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     main_health_on_every_pass(&root, "");
     for k in ["gone", "done"] {
         put(
