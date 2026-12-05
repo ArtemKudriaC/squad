@@ -338,11 +338,11 @@ Not yet through the pipeline: the owner's rework round, the board, the lead desk
   the bytes are the same.
 - The lock is a BSD `flock` on `<record>.lock`, the same lock Python's `fcntl.flock` takes, so Python and Rust
   writers exclude each other.
-- `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py <the Python squad checkout> tests/py` until
-  squad-contract-recorder lands. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
+- `tests/py/` holds the fixtures, recorded once from the retired Python squad; they are the oracle and are never
+  re-recorded or edited. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
   lease cases.
-- `tests/py/owner.json` holds the owner queue cases, recorded from Python with
-  `python3 -I tests/py/record-owner.py <the Python squad checkout> tests/py`: one world (shipped merge requests, proposals, stub
+- `tests/py/owner.json` holds the owner queue cases, recorded once from the retired Python squad
+  and kept as the oracle: one world (shipped merge requests, proposals, stub
   `glab`, `gh` and a stub Forge adapter), then `queue --json`, `queue` and each `decide` verb in order.
   `crates/squad-cli/tests/owner_queue.rs` replays them on the binary: same exit and stderr, same JSON keys and types,
   same stdout bytes.
@@ -409,7 +409,7 @@ cards, stalled workers and blocked runs stay in Python until a later card. A rew
 of the project's `spec.worker.command`; with none, `decide` refuses and names where to set it.
 
 The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
-`squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,
+`squad: <name>: not supported by this binary` and exits 2. The ported ones (`lease`,
 `run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`, and the board thread calls `post`, `read`,
 `react`, `resolve`, `settle`, and the lead desk's `context`, `propose` and `commands` in `squad_adapters::lead`) and
 the Rust-only ones (`tick`, `setup`,
@@ -434,13 +434,12 @@ The lead desk's helpers answer as Python's do. `context <p> [--json]` gives squa
 SQUAD.md and LEAD.md at HEAD, the skill SQUAD.md names, memory.md without expired lines and secrets), cut to 24 KB.
 `propose <p> <slug> <title>` writes `<p>/proposals/<date>-<slug>.md`; a `lead-md-` or `squad-md-` slug takes the
 new file on stdin and puts a one-hunk diff in it. `commands --json` reads the project's and the user's skill and
-command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the Python output that
-`tests/py/record-lead-helpers.py` records. A fake token the redaction cases need sits in a fixture as a placeholder,
+command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the output in
+`tests/py/`, recorded once from the retired Python squad and kept as the oracle. A fake token the redaction cases need sits in a fixture as a placeholder,
 with its parts in the fixture's `fake` table; the test joins the parts at run time, so no file holds a token shape.
 
 The board thread calls write the journals and files of the Cockpit compatibility notes, section 5. Each case in
-`tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <the Python squad checkout>`, on its
-`bin/squad-contract-record` clock shim) and replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
+`tests/board/` was recorded once from the retired Python squad (on a fixed clock), is the oracle, and is replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
 an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.rs` covers them by shape. `post`
 refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,
 the owner's reply that would rework a waiting decision, and the owner's message to a free channel's thread session.

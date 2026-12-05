@@ -237,7 +237,7 @@ impl Parser<'_> {
                         self.i = save;
                     }
                 }
-                // ponytail: Python keeps a lone surrogate; a Rust String cannot, so it becomes U+FFFD.
+                // ponytail: a lone surrogate becomes U+FFFD; a Rust String cannot hold it.
                 char::from_u32(cp).unwrap_or('\u{fffd}')
             }
             _ => return self.err("invalid \\escape"),
@@ -465,7 +465,7 @@ fn repr_str(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            // ponytail: escapes C0, DEL and C1 only; Python also escapes other non-printable code points.
+            // ponytail: escapes C0, DEL and C1 only; other non-printable code points pass through raw.
             c if (c as u32) < 0x20 || (0x7f..0xa0).contains(&(c as u32)) => {
                 out.push_str(&format!("\\x{:02x}", c as u32))
             }

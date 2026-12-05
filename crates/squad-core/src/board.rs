@@ -13,7 +13,7 @@ pub const POST_USAGE: &str =
 const HEADS: [&str; 4] = ["✅", "⏳", "❓", "🔴"];
 const NEEDS_YOU: [&str; 3] = ["needs you", "нужно от тебя", "потрібно від тебе"];
 const ASIDES: [&str; 4] = ["approve", "reject", "rework", "defer"];
-const UNPORTED: &str = "not in the Rust squad yet; the Python squad runs it";
+const UNPORTED: &str = "not supported by this binary";
 
 fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -397,7 +397,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let w = fence::read(&self.store, &format!("{p}/workers/{key}.json"));
         let status = text(&w, "status");
         let task = text(&w, "task_id");
-        // ponytail: a worker with no task_id has no step here; Python asks the AgentRunner adapter's find-run.
+        // ponytail: a worker with no task_id has no step; no adapter is asked to find its run.
         let past_contract = !task.is_empty()
             && STEPS[1..]
                 .iter()
@@ -701,7 +701,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             for flag in ["--schema", "--data", "--as"] {
                 if a.iter().any(|x| x == flag) && (flag != "--as" || named) {
                     return Err(Exit(format!(
-                        "squad: post {flag}: not in the Rust squad yet; the Python squad runs it"
+                        "squad: post {flag}: not supported by this binary"
                     )));
                 }
             }

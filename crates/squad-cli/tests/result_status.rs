@@ -238,8 +238,8 @@ fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
     for (name, status, verdict_body, resumes) in [
         ("retry-unmet", "unmet", None, false),
         ("retry-verified", "verified", None, false),
-        ("retry-python-unmet", "failed", Some(UNMET), false),
-        ("retry-python-verified", "failed", Some(MET), true),
+        ("retry-failed-unmet", "failed", Some(UNMET), false),
+        ("retry-failed-verified", "failed", Some(MET), true),
     ] {
         let root = tmp(name);
         let _watchers = common::StopsWatchersOnDrop(root.clone());
@@ -410,8 +410,8 @@ fn status_shows_failed_unmet_and_verified_in_separate_groups() {
 }
 
 #[test]
-fn a_python_failed_record_with_a_verdict_reads_as_unmet_or_verified_and_stays_unwritten() {
-    let root = tmp("python");
+fn a_failed_record_with_a_verdict_reads_as_unmet_or_verified_and_stays_unwritten() {
+    let root = tmp("failed-with-verdict");
     verdict(&root, "t-1", UNMET);
     verdict(&root, "t-2", MET);
     let unmet = r#"{"key": "u", "status": "failed", "reason": "verdict unmet", "task_id": "t-1", "failures": 1}"#;
