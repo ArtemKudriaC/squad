@@ -158,7 +158,7 @@ fn paths(dir: &Path, out: &mut Vec<String>, base: &Path) {
 }
 
 #[test]
-fn a_repo_with_no_ai_core_runs_a_card_to_a_pull_request() {
+fn a_bare_repo_runs_a_card_to_a_pull_request() {
     let fx = fixture_with_path_of("pr", PASSES, &["claude", "gh"]);
     let w = run_card_and_stop_the_watcher(&fx);
     assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
@@ -387,7 +387,7 @@ fn setup(home: &Path) -> Output {
 }
 
 #[test]
-fn setup_offers_pipeline_builtin_to_a_checkout_with_no_ai_core() {
+fn setup_offers_pipeline_builtin_to_a_checkout_with_no_squad_state() {
     let home = setup_home("offer");
     let out = ok(&setup(&home));
     let file = home.join("blog/.claude/squad/blog/squad.yaml");

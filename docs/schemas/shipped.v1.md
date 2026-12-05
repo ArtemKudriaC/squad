@@ -13,7 +13,7 @@ The check is `squad_core::schema::shipped_mr_url`; in this release only the test
 | `mr_url` | text | not empty: the merge request URL |
 | `ts` | text | UTC time `YYYY-MM-DDTHH:MM:SSZ`: when the run shipped |
 
-Any other field is allowed and kept. ai-core's `bin/ship-run` writes this shape today, with more fields
+Any other field is allowed and kept. The default pipeline's `bin/ship-run` writes this shape today, with more fields
 (`repo`, `base`, `merge_state`, `risk`, ...).
 
 ## Examples

@@ -220,12 +220,12 @@ fn every_row_of_the_docs_error_table_is_what_validate_prints() {
         .collect();
     assert_eq!(rows.len(), 19);
     for (text, want) in rows {
-        assert_eq!(validate("ai-core", &text), want, "{text}");
+        assert_eq!(validate("acme", &text), want, "{text}");
     }
 }
 
 #[test]
-fn no_squad_yaml_gives_ai_cores_defaults() {
+fn no_squad_yaml_gives_the_default_pipeline_values() {
     let e = engine();
     let cfg = e.config_with("p", &no_env).unwrap();
     assert_eq!(cfg, Config::default());
@@ -343,10 +343,10 @@ fn the_docs_plan_example_is_what_plan_prints() {
         .next()
         .unwrap();
     let e = engine();
-    e.store.put("ai-core/squad.yaml", yaml);
-    e.apply("ai-core", "owner").unwrap();
+    e.store.put("acme/squad.yaml", yaml);
+    e.apply("acme", "owner").unwrap();
     e.store.put(
-        "ai-core/workers/fix-login.json",
+        "acme/workers/fix-login.json",
         r#"{"key": "fix-login", "status": "running"}"#,
     );
     let edited = yaml
@@ -358,8 +358,8 @@ fn the_docs_plan_example_is_what_plan_prints() {
             "seconds: 300                    #",
             "seconds: 600                    #",
         );
-    e.store.put("ai-core/squad.yaml", edited);
-    let got = e.plan("ai-core").unwrap().lines().join("\n") + "\n";
+    e.store.put("acme/squad.yaml", edited);
+    let got = e.plan("acme").unwrap().lines().join("\n") + "\n";
     assert_eq!(got, want);
 }
 
@@ -524,18 +524,18 @@ fn the_docs_config_example_is_what_config_prints() {
         .unwrap();
     let want = DOC
         .split("```text\n")
-        .find(|b| b.starts_with("name: ai-core  # applied"))
+        .find(|b| b.starts_with("name: acme  # applied"))
         .unwrap()
         .split("```")
         .next()
         .unwrap();
     let e = engine();
-    e.store.put("ai-core/squad.yaml", yaml);
-    e.apply("ai-core", "owner").unwrap();
+    e.store.put("acme/squad.yaml", yaml);
+    e.apply("acme", "owner").unwrap();
     let env = env_of(&[("SQUAD_WATCH_SEC", "120")]);
-    let project = e.project("ai-core").unwrap();
+    let project = e.project("acme").unwrap();
     let set = e
-        .settings("ai-core", &project, &Machine::default(), None, &env, 8)
+        .settings("acme", &project, &Machine::default(), None, &env, 8)
         .unwrap();
     let got = render(&set, false, "/s");
     for line in want.lines() {

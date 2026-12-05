@@ -68,17 +68,17 @@ def shipped(n, url, task, risk, reason, merge):
 
 
 PROPOSAL = "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n{diff}\n```\n"
-S = "ai-core/.claude/squad"
+S = "acme/.claude/squad"
 BEFORE = {
     f"{S}/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
     f"{S}/app/proposals/2026-12-02-tidy.md": PROPOSAL.format(diff="-a\n+b"),
     f"{S}/app/proposals/2026-12-02-empty.md": PROPOSAL.format(diff="(the exact change; the owner approves this text)"),
-    "ai-core/merge-policy.json": '{"personal_owners": ["me"]}\n',
-    "ai-core/runs/2026-12-01-app-1/SHIPPED.json": shipped(1, GL7, "2026-12-01-app-1", "high", "touches auth",
+    "acme/merge-policy.json": '{"personal_owners": ["me"]}\n',
+    "acme/runs/2026-12-01-app-1/SHIPPED.json": shipped(1, GL7, "2026-12-01-app-1", "high", "touches auth",
                                                           "held: risk high: touches auth"),
-    "ai-core/runs/2026-12-01-app-1/REQUEST.md": "# Fix the auth check\n",
-    "ai-core/runs/2026-12-01-app-2/SHIPPED.json": shipped(2, GL9, "2026-12-01-app-2", "low", "docs", "held"),
-    "ai-core/runs/2026-12-01-app-3/SHIPPED.json": shipped(1, GH12, "2026-12-01-app-3", "medium", "wide",
+    "acme/runs/2026-12-01-app-1/REQUEST.md": "# Fix the auth check\n",
+    "acme/runs/2026-12-01-app-2/SHIPPED.json": shipped(2, GL9, "2026-12-01-app-2", "low", "docs", "held"),
+    "acme/runs/2026-12-01-app-3/SHIPPED.json": shipped(1, GH12, "2026-12-01-app-3", "medium", "wide",
                                                           "AI review used all 3 rounds"),
     "home/.keep": "",
     "stub/glab": GLAB,
@@ -103,7 +103,7 @@ CASES = [
 
 
 def env(root):
-    return {"HOME": f"{root}/home", "PATH": f"{root}/stub:/usr/bin:/bin", "SQUAD_ROOT": f"{root}/ai-core",
+    return {"HOME": f"{root}/home", "PATH": f"{root}/stub:/usr/bin:/bin", "SQUAD_ROOT": f"{root}/acme",
             "SQUAD_NOW": NOW, "SQUAD_PID": "4242", "TZ": "UTC", "SQUAD_FORGE_COMMAND": f"{root}/stub/forge"}
 
 
@@ -116,7 +116,7 @@ def run(root, argv):
     cmd = [sys.executable, "-c", SHIM, str(AI / "bin" / "squad"), *argv]
     script = '(/usr/bin/env -i "$@" >"$T/out" 2>"$T/err" </dev/null; echo $? >"$T/rc.t"; mv "$T/rc.t" "$T/rc") &'
     subprocess.run(["/bin/sh", "-c", script, "sh", *vars_, *cmd], env={"T": str(t), "PATH": "/usr/bin:/bin"},
-                   cwd=f"{root}/ai-core", check=True)
+                   cwd=f"{root}/acme", check=True)
     while not (t / "rc").is_file():
         time.sleep(0.05)
     tok = lambda s: s.replace(os.path.realpath(root), TOKEN).replace(root, TOKEN)

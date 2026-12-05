@@ -1,8 +1,8 @@
 {
  "name": {
-  "value": "ai-core",
+  "value": "acme",
   "source": "applied",
-  "at": "@ROOT@/.claude/squad/ai-core/applied/squad.yaml:4"
+  "at": "@ROOT@/.claude/squad/acme/applied/squad.yaml:4"
  },
  "lead": {
   "value": "",
@@ -35,7 +35,7 @@
    "{key}"
   ],
   "source": "applied",
-  "at": "@ROOT@/.claude/squad/ai-core/applied/squad.yaml:7"
+  "at": "@ROOT@/.claude/squad/acme/applied/squad.yaml:7"
  },
  "worker.resume": {
   "value": [
@@ -48,7 +48,7 @@
  "rust": {
   "value": true,
   "source": "applied",
-  "at": "@ROOT@/.claude/squad/ai-core/applied/squad.yaml:8"
+  "at": "@ROOT@/.claude/squad/acme/applied/squad.yaml:8"
  },
  "watch.passSeconds": {
   "value": 300,

@@ -13,3 +13,7 @@ edition = "2021"
 # File::lock (flock on Unix) is stable from 1.89.
 rust-version = "1.89"
 publish = false
+description = "Declarative software-factory engine: cards, workers, leases and adapters"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ArtemKudriaC/squad"
+readme = "README.md"
