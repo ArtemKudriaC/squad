@@ -221,6 +221,8 @@ pub struct Machine {
     pub projects: Vec<Project>,
     pub secrets: Vec<(String, String)>,
     pub path: String,
+    pub chief_every: Option<(u32, usize)>,
+    pub chief_notify: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -806,6 +808,25 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
             }
             "secrets" => m.secrets = secrets(v, no)?,
             "path" => m.path = filled(v, no, "spec.path")?,
+            "chief" => {
+                for (no, k, v) in fields(v, no, "spec.chief")? {
+                    match k.as_str() {
+                        "everyMinutes" => {
+                            let t = bare(v, no, "spec.chief.everyMinutes")?;
+                            let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+                            m.chief_every = match t.parse() {
+                                Ok(n) if digits && (1..=1440).contains(&n) => Some((n, no)),
+                                _ => {
+                                    let why = format!("spec.chief.everyMinutes is {t}, not a whole number from 1 to 1440");
+                                    return fail(no, why);
+                                }
+                            };
+                        }
+                        "notify" => m.chief_notify = argv(v, no, "spec.chief.notify")?,
+                        _ => return fail(no, format!("unknown key spec.chief.{k}")),
+                    }
+                }
+            }
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }
@@ -1076,6 +1097,18 @@ pub fn render_machine(m: &Machine) -> String {
     }
     if !m.path.is_empty() {
         o += &format!("  path: {}\n", quoted(&m.path));
+    }
+    if m.chief_every.is_some() || !m.chief_notify.is_empty() {
+        o += "  chief:\n";
+    }
+    if let Some((n, _)) = m.chief_every {
+        o += &format!("    everyMinutes: {n}\n");
+    }
+    if !m.chief_notify.is_empty() {
+        o += "    notify:\n";
+        m.chief_notify
+            .iter()
+            .for_each(|a| o += &format!("    - {}\n", quoted(a)));
     }
     if !m.schedules.is_empty() {
         o += "  schedules:\n";

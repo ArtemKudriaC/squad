@@ -70,7 +70,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(line)
     }
 
-    fn append_feed(&self, line: &Value) -> io::Result<()> {
+    pub(crate) fn append_feed(&self, line: &Value) -> io::Result<()> {
         let row = dumps(line, None);
         self.store.append(FEED, &mut |had| {
             let torn = !had.is_empty() && !had.ends_with(b"\n");
@@ -136,7 +136,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(line)
     }
 
-    fn feed(&self) -> io::Result<Vec<Value>> {
+    pub(crate) fn feed(&self) -> io::Result<Vec<Value>> {
         match self.store.read(FEED) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             r => Ok(jsonl_lines(&r?)),

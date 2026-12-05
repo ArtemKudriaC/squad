@@ -2,6 +2,8 @@ use crate::config::ChiefRule;
 use crate::fence::{self, FenceError, Want};
 use crate::journal::{get_or_null, jsonl_lines, obj};
 use crate::json::{dumps, parse, Value};
+use crate::model::Source;
+use crate::ports::Notifier;
 use crate::queue::{after, text, Forge};
 use crate::{iso, slug, Clock, Engine, Store};
 use std::io;
@@ -412,5 +414,145 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         self.store.write(&cf, join(&lines, &raw).as_bytes())?;
         Ok(format!("`{old}` is back in {cf}"))
+    }
+}
+
+pub const OWNER_LIST: &str = "chief-owner.txt";
+pub const EVERY_MIN: u32 = 15;
+pub const NOTHING: &str = "needs-you: nothing open";
+
+pub struct Chief<'a> {
+    pub rules: &'a [ChiefRule],
+    pub forge: &'a dyn Fn(&str) -> Box<dyn Forge>,
+    pub notify: &'a dyn Notifier,
+    pub to: Source,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Pass {
+    pub applied: Vec<String>,
+    pub list: String,
+    pub sent: bool,
+    pub errors: Vec<String>,
+}
+
+pub fn owner_line(i: &Value) -> String {
+    let card = match text(i, "card") {
+        "" => String::new(),
+        c => format!(" {c}"),
+    };
+    let rec = match text(i, "default") {
+        "" => "no recommendation",
+        d => d,
+    };
+    let (id, p, q) = (text(i, "id"), text(i, "project"), text(i, "question"));
+    let (q, rec) = (one_line(q), one_line(rec));
+    format!("{id} {p}{card}: {q} | lead recommends: {rec}")
+}
+
+pub fn one_line(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+impl<S: Store, C: Clock> Engine<S, C> {
+    pub fn chief_pass(&self, c: &Chief) -> io::Result<Pass> {
+        let mut pass = Pass::default();
+        let mut left = Vec::new();
+        let groups = match self.needs_you()? {
+            Value::Arr(g) => g,
+            _ => Vec::new(),
+        };
+        let items = groups.iter().filter_map(|g| match g.get("items") {
+            Some(Value::Arr(items)) => Some(items),
+            _ => None,
+        });
+        for i in items.flatten() {
+            let forge = (c.forge)(text(i, "project"));
+            match self.chief_act(c.rules, i, &*forge) {
+                Ok(Some(id)) => {
+                    if let Err(e) = self.chief_close(i, &id) {
+                        pass.errors.push(format!(
+                            "{}: {id} applied, item not closed: {e}",
+                            text(i, "id")
+                        ));
+                    }
+                    pass.applied.push(id);
+                }
+                Ok(None) => left.push(owner_line(i)),
+                Err(e) => {
+                    pass.errors.push(format!("{}: {e}", text(i, "id")));
+                    left.push(owner_line(i));
+                }
+            }
+        }
+        pass.list = match left.is_empty() {
+            true => NOTHING.to_string(),
+            false => left.join("\n"),
+        };
+        let last = match self.store.read(OWNER_LIST) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            r => Some(r?),
+        };
+        let fresh = match &last {
+            Some(b) => b.as_slice() != pass.list.as_bytes(),
+            None => !left.is_empty(),
+        };
+        if fresh {
+            match c.notify.reply(&c.to, &pass.list) {
+                Ok(()) => {
+                    self.store.write(OWNER_LIST, pass.list.as_bytes())?;
+                    pass.sent = true;
+                }
+                Err(e) => pass.errors.push(format!("owner list not sent: {e}")),
+            }
+        }
+        Ok(pass)
+    }
+
+    fn chief_close(&self, i: &Value, id: &str) -> io::Result<()> {
+        let _lock = self.store.lock(crate::feed::FEED)?;
+        let since = text(i, "ts");
+        let lines = self.feed()?;
+        let last = lines
+            .iter()
+            .rev()
+            .filter(|l| text(l, "ts").is_empty() || text(l, "ts") >= since)
+            .find(|l| text(l, "id") == text(i, "id") && l.get("status").is_some());
+        if last.is_some_and(|l| text(l, "status") != "open") {
+            return Ok(());
+        }
+        let mut line = obj();
+        for (k, s) in [
+            ("id", text(i, "id")),
+            ("ts", &iso(self.clock.now())),
+            ("project", text(i, "project")),
+            ("card", text(i, "card")),
+            ("status", "resolved"),
+            ("surface", "chief"),
+            ("chief", id),
+        ] {
+            line.set(k, Value::str(s));
+        }
+        self.append_feed(&line)
+    }
+
+    pub fn chief_loop(
+        &self,
+        c: &Chief,
+        every_min: u32,
+        rounds: Option<u64>,
+        out: &mut dyn FnMut(io::Result<Pass>),
+    ) {
+        let mut n = 0;
+        loop {
+            out(self.chief_pass(c));
+            n += 1;
+            if rounds.is_some_and(|r| n >= r) {
+                return;
+            }
+            self.clock.sleep(f64::from(every_min) * 60.0);
+        }
     }
 }

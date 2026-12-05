@@ -39,6 +39,8 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::needs_you()` | the open owner questions, grouped by project, oldest first; read only (see Needs-you feed) | new |
 | `Engine::chief_act(rules, item, forge)` | applies the first rule whose match is exact for one feed item, logs one line to `chief.jsonl`, returns its id (see Chief) | new |
 | `Engine::chief_undo(id)` | reverses one logged chief action and logs the undo (see Chief) | new |
+| `Engine::chief_pass(chief)` | one chief pass: `chief_act` on every open feed item, then one owner list of the rest, sent when it changed (see Chief) | new |
+| `Engine::chief_loop(chief, every, rounds, out)` | `chief_pass`, then `Clock::sleep(every` minutes`)`, `rounds` times or for ever | new |
 | `Engine::answer(id, text, surface)` | writes the owner's text unchanged to the item's lead `inbox/` and closes the item `answered` | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
@@ -153,6 +155,31 @@ and takes the card out of `queue.json`, or puts the old `after:` line back at it
 `squad: undo: <why>`, and changes nothing when the id is unknown (`no chief action <id>`) or already undone
 (`<id> is already undone (<ts>)`). It does the same when the state moved on since: the card left the queue or
 started, or someone edited the `after:` line.
+
+### The chief pass
+
+`squad chief [--once]` runs the chief: one pass, then a pause of machine.yaml `spec.chief.everyMinutes` (default 15)
+and the next, until it is stopped; `--once` does one pass and exits. A pass (`Engine::chief_pass`):
+
+1. reads the open items as `squad needs-you` lists them;
+2. runs `chief_act` on each with the rules of chief-rules.yaml. An item a rule fixed gets a feed line
+   `{"id", "ts", "project", "card", "status": "resolved", "surface": "chief", "chief": "c<n>"}`, so it leaves the list.
+   `squad undo` does not open it again. An item whose fix fails stays for the owner, and the pass goes on;
+3. makes the owner list, one message with one line per item left, in feed order:
+   `<feed id> <project>[ <card>]: <question> | lead recommends: <default>` (`no recommendation` when the lead set no
+   default). The question and the default keep the lead's bytes; in the list only `\` becomes `\\`, a line feed `\n` and
+a carriage return `\r`, so each item stays one line and reads back as it was. The feed only grows. An empty list is
+   `needs-you: nothing open`;
+4. sends the list through the `Notifier` port only when it differs from the last one sent (`chief-owner.txt` in the
+   state root), and writes that file after a send. An empty list goes only after a list that was not empty. The CLI's
+   notifier runs `spec.chief.notify` with the list on stdin (docs/config.md), else prints it on stdout. A failed send
+   is retried at the next pass.
+
+The pass prints `squad: chief: applied c<n>` and each failure on stderr. `--once` exits 1 when the pass had a failure
+(a send, a rule action or a close); the loop goes on to its next pass. The chief holds `chief.run.lock` in the state
+root for its life: a second `squad chief` exits 1 with `squad: chief: another chief runs on this machine`. The OS frees
+the lock when the chief dies. Nothing waits on the chief: `squad ask`, `squad needs-you` and `squad answer` read and
+write the feed files without it, and a lead that asks gets its line at once.
 
 ## Run ends
 
