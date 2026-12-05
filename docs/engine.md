@@ -196,6 +196,27 @@ Each blocker is also written to the worker record (`status: queued`, `hold`, `re
 does, so `bin/squad status` shows it. A start reserves the record (`running`, `reserved`, `dispatch`, `attempt`,
 `retry_of`, `prior_status`) by compare-and-set on its status, then calls `Launch::start`.
 
+### Board hygiene
+
+- **A merged replacement closes the cards it replaced.** When the watch sees card `<k>-N` merged in the forge, it
+  cancels `<k>` and every `<k>-M` (M < N) of the same project whose record is `failed`, `unmet` or `stopped`, or that
+  has a card file and no record (`waiting`). The record gets `status: cancelled`, `reason: superseded: <k>-N, <merge
+  request url>` and `finished`; the card's thread gets an `outcome` event `cancel` by actor `squad`. A running card, a
+  card in another status, and a card whose merge request is open or that this pass did not read stay as they are.
+  `forge_end`'s `done` record for `<k>-N` does not change.
+- **The watch asks the owner about an orphan and a dead wait, once a day.** An orphan is a card file with no worker
+  record and nothing to wait for (`squad status` shows `orphaned`). A dead wait is a card with no record, or a
+  `queued` one, whose `after:` names an orphaned, `failed` or `cancelled` card. The first watch pass of each 24 hours
+  (`_asked` in `watch.json`) posts one `decision@1` message to the owner in the card's thread: id
+  `<p>:orphan-<key>` or `<p>:after-<key>`, actions `[restart, cancel]`, actor `squad`. A dead wait gets that question
+  only, not the orphan one. The watch asks again only after the owner answered the last question (a `decisions.jsonl`
+  row or a `decision` event with that id) and the state is still there. The watch never restarts or cancels such a
+  card: the owner's answer does. `squad decide <p>:orphan-<key>|<p>:after-<key> restart|cancel` takes only an open
+  question on a card with no record or a `queued` one. `restart` queues the card (hold `owner`, reason `restarted by
+  <actor>`), and its `after:` still holds it. `cancel` makes the record `cancelled` with an `outcome` event by the
+  actor. Either answer adds a `decisions.jsonl` row and a `decision` event in the card's thread. An agent session
+  gets the same refusal as for any owner item.
+
 ## squad.yaml
 
 A project's `<p>/squad.yaml` and the machine's `machine.yaml`, their keys, defaults, errors and sources:

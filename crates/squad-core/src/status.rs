@@ -1,7 +1,7 @@
 use crate::fence;
 use crate::journal::{chars, first_line, get_or_null, jsonl, obj, or_empty};
 use crate::json::{py_str, Value};
-use crate::queue::{after, text, whole, Forge, DEAD_ENDS, PROJECT_CAP};
+use crate::queue::{after, k_project, text, whole, Forge, DEAD_ENDS, PROJECT_CAP};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::BTreeMap;
 use std::io;
@@ -25,6 +25,8 @@ const NO_REPORT: &str = "finished without a report";
 const ORPHANED: &str = "orphaned";
 const WAITING: &str = "waiting";
 const NO_RECORD: &str = "the card file has no worker record";
+const ASKED: &str = "_asked";
+const ASK_EVERY_SEC: f64 = 86_400.0;
 
 fn or_null(s: &str) -> Value {
     if s.is_empty() {
@@ -278,6 +280,124 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ])
             })
             .collect())
+    }
+
+    fn dead_after(
+        &self,
+        p: &str,
+        k: &str,
+        orphaned: &mut dyn FnMut(&str, &str) -> io::Result<bool>,
+    ) -> io::Result<Option<String>> {
+        let Ok(w) = self.after_record(p, k) else {
+            return Ok(None);
+        };
+        if w.truthy() {
+            let s = text(&w, "status");
+            return Ok(matches!(s, "failed" | "cancelled").then(|| s.to_string()));
+        }
+        let (q, key) = (k_project(p, k), k.rsplit('/').next().unwrap_or(k));
+        let gone = self.carded(q, key) && orphaned(q, key)?;
+        Ok(gone.then(|| ORPHANED.to_string()))
+    }
+
+    pub(crate) fn unanswered(&self, p: &str, key: &str, id: &str, decided: &[Value]) -> bool {
+        let evs = self.events(p, key);
+        let Some(i) = evs.iter().rposition(|e| {
+            text(e, "schema") == "decision@1" && e.get("data").is_some_and(|d| text(d, "id") == id)
+        }) else {
+            return false;
+        };
+        let asked = epoch(text(&evs[i], "ts")).unwrap_or(0.0);
+        let in_thread = evs[i..]
+            .iter()
+            .any(|e| text(e, "type") == "decision" && text(e, "id") == id);
+        let in_log = decided
+            .iter()
+            .any(|d| text(d, "id") == id && epoch(text(d, "ts")).unwrap_or(0.0) >= asked);
+        !in_thread && !in_log
+    }
+
+    pub(crate) fn ask_dead(
+        &self,
+        p: &str,
+        seen: &mut Value,
+        now: f64,
+        forge: &dyn Forge,
+    ) -> io::Result<Vec<String>> {
+        let last = seen.get(ASKED).and_then(Value::as_f64);
+        if last.is_some_and(|t| (0.0..ASK_EVERY_SEC).contains(&(now - t))) {
+            return Ok(Vec::new());
+        }
+        let decided = jsonl(&self.store.read("decisions.jsonl").unwrap_or_default());
+        let mut keys: Vec<String> = self
+            .store
+            .list(&format!("{p}/cards"))?
+            .iter()
+            .filter_map(|f| f.strip_suffix(".md"))
+            .filter(|k| slug(k, 81))
+            .map(String::from)
+            .collect();
+        keys.sort();
+        let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut orphaned = |q: &str, key: &str| -> io::Result<bool> {
+            if !found.contains_key(q) {
+                let keys = self
+                    .orphans(q, forge)?
+                    .iter()
+                    .filter(|o| text(o, "status") == ORPHANED)
+                    .map(|o| text(o, "key").to_string())
+                    .collect();
+                found.insert(q.to_string(), keys);
+            }
+            Ok(found[q].iter().any(|k| k == key))
+        };
+        let mut out = Vec::new();
+        for key in keys {
+            let w = self.record(p, &key);
+            if w.truthy() && text(&w, "status") != "queued" {
+                continue;
+            }
+            let Some(card) = self.card(p, &key) else {
+                continue;
+            };
+            let mut dead = None;
+            for k in after(&card) {
+                if let Some(s) = self.dead_after(p, k, &mut orphaned)? {
+                    dead = Some(format!("{key} waits after {k}, which is {s}"));
+                    break;
+                }
+            }
+            let (id, said) = match dead {
+                Some(why) => (format!("{p}:after-{key}"), why),
+                None if !w.truthy() && orphaned(p, &key)? => (
+                    format!("{p}:orphan-{key}"),
+                    format!("{key} is orphaned: {NO_RECORD}"),
+                ),
+                None => continue,
+            };
+            if self.unanswered(p, &key, &id, &decided) {
+                continue;
+            }
+            let ask = format!("{said}. Restart it or cancel it?");
+            let actions = Value::Arr(vec![Value::str("restart"), Value::str("cancel")]);
+            let data = vec![
+                ("mentions", Value::Arr(vec![Value::str("owner")])),
+                ("schema", Value::str("decision@1")),
+                (
+                    "data",
+                    Value::Obj(vec![
+                        ("id".into(), Value::str(&id)),
+                        ("actions".into(), actions),
+                    ]),
+                ),
+            ];
+            self.journal_event(p, &key, "message", "squad", Value::str(&ask), data)?;
+            out.push(format!("{key}: asked the owner: {said}"));
+        }
+        if !out.is_empty() {
+            seen.set(ASKED, Value::Num(crate::json::py_float(now)));
+        }
+        Ok(out)
     }
 
     pub fn batches(&self, p: &str) -> io::Result<Vec<Value>> {
