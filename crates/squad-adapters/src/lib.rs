@@ -854,6 +854,55 @@ impl Store for Held<'_> {
     }
 }
 
+pub fn forge_for(root: &Path, command: Option<String>) -> Box<dyn Forge> {
+    Box::new(AdapterForge {
+        root: root.to_path_buf(),
+        command,
+        timeout: FORGE_TIMEOUT,
+    })
+}
+
+pub struct CommandNotifier {
+    pub argv: Vec<String>,
+}
+
+// ponytail: no timeout on the notify command; a hung one holds only the chief, never a lead.
+impl squad_core::ports::Notifier for CommandNotifier {
+    fn reply(&self, _to: &squad_core::model::Source, text: &str) -> Result<(), String> {
+        let Some((cmd, args)) = self.argv.split_first() else {
+            println!("{text}");
+            return Ok(());
+        };
+        let mut child = Command::new(cmd)
+            .args(args)
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{cmd}: {e}"))?;
+        let wrote = match child.stdin.take() {
+            Some(mut stdin) => stdin.write_all(text.as_bytes()),
+            None => Ok(()),
+        };
+        match child.wait() {
+            Ok(s) if s.success() => wrote.map_err(|e| format!("{cmd}: {e}")),
+            Ok(s) => Err(format!("{cmd} exited {}", s.code().unwrap_or(-1))),
+            Err(e) => Err(format!("{cmd}: {e}")),
+        }
+    }
+}
+
+pub fn chief_lock(state: &Path) -> io::Result<Option<File>> {
+    fs::create_dir_all(state)?;
+    let f = OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(state.join("chief.run.lock"))?;
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

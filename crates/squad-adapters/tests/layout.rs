@@ -113,6 +113,8 @@ fn a_good_machine_yaml_parses() {
             }],
             secrets: vec![("SLACK_TOKEN".into(), "keychain:squad-slack".into())],
             path: "/opt/homebrew/bin:/usr/bin:/bin".into(),
+            chief_every: Some((15, 26)),
+            chief_notify: s(&["bin/tell-owner"]),
         }
     );
 }
@@ -380,6 +382,7 @@ fn a_reference_that_looks_like_a_token_is_allowed() {
 fn no_lines(mut m: Machine) -> Machine {
     m.workers_max = m.workers_max.map(|(n, _)| (n, 0));
     m.load_max = m.load_max.map(|(n, _)| (n, 0));
+    m.chief_every = m.chief_every.map(|(n, _)| (n, 0));
     m.schedules.iter_mut().for_each(|s| s.line = 0);
     m.projects.iter_mut().for_each(|p| p.line = 0);
     m

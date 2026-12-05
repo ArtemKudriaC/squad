@@ -230,7 +230,13 @@ spec:
   secrets:
     SLACK_TOKEN: keychain:squad-slack
   path: /opt/homebrew/bin:/usr/bin:/bin   # the PATH every unit gets; default: the PATH of the shell
+  chief:
+    everyMinutes: 15                # 1 to 1440, minutes between chief passes; default 15
+    notify: [bin/tell-owner]        # gets the owner list on stdin; default none: the list goes to stdout
 ```
+
+`spec.chief` sets the chief (docs/engine.md, Chief): `everyMinutes` is the pause between two passes of `squad chief`,
+and `notify` is the owner's channel, a command that gets the owner list on stdin and must exit 0.
 
 `spec.schedules` and `spec.projects` are checked here; `squad setup` writes them and `squad apply` installs the
 schedules (below). A schedule's `project` must be one of `spec.projects`. With no `log`, a Mac unit logs to

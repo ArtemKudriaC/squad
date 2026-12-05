@@ -8,17 +8,19 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    builtin, forge_command, home, lease_hook_output, load_machine, machine_file, wall_now,
-    AdapterForge, CommandLaunch, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT,
-    STATE_DIR,
+    builtin, chief_lock, chief_rules_file, forge_command, forge_for, home, lease_hook_output,
+    load_chief_rules, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
+    CommandNotifier, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
 use squad_core::applied::render;
+use squad_core::chief::{Chief, EVERY_MIN};
 use squad_core::cmds::Exit;
 use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
 use squad_core::feed::{needs_you_text, Ask, SURFACES};
 use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
+use squad_core::model::Source;
 use squad_core::owner::Front;
 use squad_core::queue::{Host, Load, TICK_SEC};
 use squad_core::{iso, slug, Engine, Store};
@@ -63,10 +65,11 @@ fn main() -> ExitCode {
             needs_you(a.len() == 2)
         }
         Some("undo") if a.len() == 2 => undo(&a[1]),
+        Some("chief") if a.len() == 1 || a.len() == 2 && a[1] == "--once" => chief(a.len() == 2),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once]"
             );
             ExitCode::from(2)
         }
@@ -640,6 +643,66 @@ fn undo(id: &str) -> ExitCode {
         Err(e) => return fail(Exit(format!("squad: undo: {e}"))),
     }
     ExitCode::SUCCESS
+}
+
+fn chief(once: bool) -> ExitCode {
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let _lock = match chief_lock(&root.join(STATE_DIR)) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            return fail(Exit(
+                "squad: chief: another chief runs on this machine".into(),
+            ))
+        }
+        Err(e) => return fail(Exit(format!("squad: chief: {e}"))),
+    };
+    let m = match machine() {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
+    let rules = match load_chief_rules(&chief_rules_file()) {
+        Ok(r) => r,
+        Err(e) => return fail(Exit(e.to_string())),
+    };
+    let forge = |p: &str| forge_for(&root, forge_command(&engine, p));
+    let notify = CommandNotifier {
+        argv: m.chief_notify.clone(),
+    };
+    let c = Chief {
+        rules: &rules,
+        forge: &forge,
+        notify: &notify,
+        to: Source {
+            adapter: "owner".into(),
+            external_id: "owner".into(),
+            link: None,
+        },
+    };
+    let every = m.chief_every.map_or(EVERY_MIN, |(n, _)| n);
+    let mut failed = false;
+    engine.chief_loop(&c, every, once.then_some(1), &mut |r| match r {
+        Ok(pass) => {
+            for id in &pass.applied {
+                eprintln!("squad: chief: applied {id}");
+            }
+            for e in &pass.errors {
+                eprintln!("squad: chief: {e}");
+            }
+            failed |= !pass.errors.is_empty();
+        }
+        Err(e) => {
+            eprintln!("squad: chief: {e}");
+            failed = true;
+        }
+    });
+    if failed {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn refused(state: &std::path::Path, e: ConfigError) -> ExitCode {
