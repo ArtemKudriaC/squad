@@ -153,6 +153,25 @@ A card counts as merged when its record is `done`, or its merge request merged: 
 its run's shipped record (`Forge::shipped_mr`). A forge read that fails is asked up to 3 times (30 s each at most) before the card counts
 as unmerged. Run and tick ask the forge before they take the locks, so a slow forge never holds another project's start.
 
+### Gap pass
+
+Each watch pass runs `spec.watch.passCommand` when set, then the watch, then the gap pass (`squad_adapters::gaps::pass`),
+as `bin/squad gaps` did:
+
+- The owner's words in `news/<key>.rework.md` start one rework round (`Engine::card_reworks`) once the card's worker
+  left running and holds no lock: the run's `card.md` becomes the card as it is now, the session resumes, and a
+  `decisions.jsonl` row and a `rework` event record it. A worker with no session or in another status gets a
+  `rework` event, and its words wait in the card.
+- A due schedule is posted (by the watch, else by the gap pass). Its message goes to the inbox of each lead or
+  coordinator it mentions (a reminder also mentions its author); an owner's message with no mention goes to the
+  project's partner (its lead, else its coordinator). A worker, a free channel and the one-off coordinator are not
+  woken here.
+- A sleeping lead (`lead.asleep`) is woken (`Lead::rouse`) once a worker record left running or queued, or a task reached
+  its `inbox/`, after the lead fell asleep.
+
+`revive`, `schedule <p> add|list|rm` and `snooze <p> <thread> [until]` run in the binary; their recorded Python output
+is in `tests/contract/gaps-*.json`.
+
 ### Forge budget
 
 A watch pass reads the forge once, before its tick: one `mr-states` request with the url of every `waits_owner`

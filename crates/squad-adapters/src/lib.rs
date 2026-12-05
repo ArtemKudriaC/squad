@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod board;
 pub mod desk;
 pub mod doctor;
+pub mod gaps;
 pub mod lead;
 pub mod ops;
 pub mod secrets;
