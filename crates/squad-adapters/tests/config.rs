@@ -1,5 +1,5 @@
 use squad_adapters::yaml::parse;
-use squad_core::config::{Config, ConfigError, Limits, Merge};
+use squad_core::config::{Config, ConfigError, Limits};
 
 fn err(text: &str) -> String {
     parse(text).unwrap_err().to_string()
@@ -46,11 +46,6 @@ fn defaults_are_todays_python_values() {
             rust: false,
             name: String::new(),
             lead: String::new(),
-            merge: Merge {
-                max_risk: "none".into(),
-                hold: vec![],
-                ci: "none".into(),
-            },
             test_command: vec![],
             secrets: vec![],
             limits: Limits::default(),

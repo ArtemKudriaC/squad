@@ -9,21 +9,6 @@
   "source": "default",
   "at": ""
  },
- "merge.max_risk": {
-  "value": "none",
-  "source": "default",
-  "at": ""
- },
- "merge.hold": {
-  "value": [],
-  "source": "default",
-  "at": ""
- },
- "merge.ci": {
-  "value": "none",
-  "source": "default",
-  "at": ""
- },
  "test.command": {
   "value": [],
   "source": "default",
