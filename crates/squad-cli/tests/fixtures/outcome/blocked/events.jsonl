@@ -1,0 +1,2 @@
+{"n":3,"ts":"2026-12-05T15:55:21Z","thread":"squad-one-review-low-risk-2","actor":"worker-squad-one-review-low-risk-2","type":"outcome","text":"5","outcome":"block","mentions":["owner"]}
+{"n":6,"ts":"2026-12-05T16:29:23Z","thread":"squad-one-review-low-risk-2","actor":"owner","type":"outcome","text":"count: 5 /code-review-only findings on low risk; keep both reviews","outcome":"cancel"}

@@ -176,6 +176,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             r.set("queued_at", get_or_null(w, "queued_at"));
             r.set("thread", Value::str(&self.thread(p, key)));
             r.set("outcome", or_null(&self.outcome(p, key, w)));
+            if crate::result::finished(w) && slug(key, 81) {
+                if let Some(l) = crate::result::label_of(w, &self.events(p, key)) {
+                    r.set("outcome_label", Value::str(&l));
+                }
+            }
             r.set("lease_until", self.lease_until(p, key, w));
             rows.push(r);
             if recorded {

@@ -1,0 +1,14 @@
+{
+  "key": "squad-board-hygiene",
+  "repo": "squad",
+  "status": "done",
+  "task_id": "2026-12-05-squad-21",
+  "dispatch": "1162f99fa9cc",
+  "attempt": 3,
+  "session": "0629bfa1-dfcb-43d3-a256-3ba214e82574",
+  "started": "2026-12-05T17:54:35Z",
+  "finished": "2026-12-05T17:59:48Z",
+  "reason": "approved by the owner: merged in the forge",
+  "failures": 0,
+  "pid": null
+}

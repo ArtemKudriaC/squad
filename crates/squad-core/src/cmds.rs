@@ -82,6 +82,9 @@ pub trait Ops {
     fn head_ref(&self) -> String {
         String::new()
     }
+    fn changed(&self, _worktree: &str) -> Option<bool> {
+        None
+    }
 }
 
 #[derive(Debug)]
@@ -2267,14 +2270,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     }
                 }
             }
+            self.label(p, &w, host.forge, ops, false)?;
             if text(&w, "status") != "running" {
                 seen = without(&seen, &[&k]);
                 continue;
             }
             if !pid_of(w.get("pid")).is_some_and(|n| ops.alive(n)) {
-                let why = "the worker process ended without writing its result";
+                let why = crate::result::DIED;
                 let (end, why) = crate::result::ended(&w, why, &self.in_runs(p, host.forge));
-                self.stop_attempt(p, &w, end, &why, host)?;
+                if self.stop_attempt(p, &w, end, &why, host)? {
+                    self.label(p, &self.record(p, &k), host.forge, ops, true)?;
+                }
                 out.push(format!("{k}: died"));
                 continue;
             }
@@ -2310,6 +2316,35 @@ impl<S: Store, C: Clock> Engine<S, C> {
         out.extend(self.coordinator_done(p, ops)?);
         self.status(p, host.forge, lead)?;
         Ok(out)
+    }
+
+    fn label(
+        &self,
+        p: &str,
+        w: &Value,
+        forge: &dyn crate::queue::Forge,
+        ops: &dyn Ops,
+        reaped: bool,
+    ) -> io::Result<()> {
+        let key = text(w, "key");
+        if !crate::result::finished(w) || !slug(key, 81) {
+            return Ok(());
+        }
+        let events = self.events(p, key);
+        if crate::result::label_of(w, &events).is_some() {
+            return Ok(());
+        }
+        let (label, why) =
+            crate::result::outcome_label(w, &self.in_runs(p, forge), &events, ops, reaped);
+        let data = vec![
+            ("label", Value::str(label)),
+            ("why", Value::str(&why)),
+            ("task_id", get_or_null(w, "task_id")),
+            ("dispatch", get_or_null(w, "dispatch")),
+            ("attempt", get_or_null(w, "attempt")),
+        ];
+        self.journal_event(p, key, "outcome_label", "squad", Value::Null, data)?;
+        Ok(())
     }
 
     fn slept(&self, p: &str, seen: &mut Value, now: f64) -> io::Result<()> {

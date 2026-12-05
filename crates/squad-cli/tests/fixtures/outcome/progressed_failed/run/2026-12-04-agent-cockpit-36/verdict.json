@@ -1,0 +1,31 @@
+{
+ "task_id": "2026-12-04-agent-cockpit-36",
+ "repo": "agent-cockpit",
+ "overall": "unmet",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "7 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 1)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "UNMET",
+   "why": "open: High docs/perf-baseline.md: the full measurement (measure.sh x3) was not run, so 12 of 17 metrics have no new value and no \"over\" mark; it needs the owner's installed app closed; real set-aside 1: the full measurement (measure.sh x3) was not run"
+  }
+ ],
+ "not_verified": [],
+ "classes": [],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "a5f8b190c0ed87b6554877ad8dd0cbdb808db105",
+  "diff": "cd529bf0cfe4"
+ },
+ "done_condition": "The owner sees the app's real speed on 0.5.1 next to the earlier baseline, in the repo, with each limit marked. These pass: the measurement script's guard passes (temp data dir, its own scratch copy on the port); the full measurement and the action timing run 3 times each on a bundle from current main; a new doc holds, per metric, the run 2026-12-03-agent-cockpit-55 median and worst, the new median and worst, the limit, and \"over\" yes or no; the diff is that one doc.. Evidence: default. Not verified: none.",
+ "judge": "bin/verdict-json"
+}

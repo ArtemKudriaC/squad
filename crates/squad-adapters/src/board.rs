@@ -60,7 +60,11 @@ pub fn status_text(st: &Value) -> String {
             .find_map(|k| w.get(k).filter(|v| v.truthy()))
             .map_or(String::new(), py_str);
         let (key, status) = (get_or_null(w, "key"), get_or_null(w, "status"));
-        format!("{}: {} {why}", py_str(&key), py_str(&status))
+        let label = match w.get("outcome_label").and_then(Value::as_str) {
+            Some(l) => format!(" [{l}]"),
+            None => String::new(),
+        };
+        format!("{}: {}{label} {why}", py_str(&key), py_str(&status))
             .trim_end()
             .to_string()
     };

@@ -1,0 +1,14 @@
+{
+  "key": "squad-cutover-flag",
+  "repo": "brain",
+  "status": "cancelled",
+  "task_id": "2026-12-04-brain-3",
+  "dispatch": "11b56d8d40cc",
+  "attempt": 3,
+  "session": "b657ebcc-6fa5-4efb-9190-6bfff66523ff",
+  "started": "2026-12-04T09:53:44Z",
+  "finished": "2026-12-04T09:56:25Z",
+  "reason": "superseded: squad-cutover-flag-2",
+  "failures": 3,
+  "pid": null
+}
