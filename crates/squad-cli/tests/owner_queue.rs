@@ -515,3 +515,155 @@ fn rework_with_no_worker_command_says_where_to_set_it_and_takes_no_lock() {
     assert!(!ai.join(".claude/squad/app/locks/k").exists());
     assert!(!ai.join(".claude/squad/decisions.jsonl").exists());
 }
+
+fn workers(root: &Path, p: &str, records: &[&str]) {
+    let d = root.join(format!("ai-core/.claude/squad/{p}/workers"));
+    fs::create_dir_all(&d).unwrap();
+    for r in records {
+        let key = parse(r)
+            .unwrap()
+            .get("key")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        fs::write(d.join(format!("{key}.json")), r).unwrap();
+    }
+}
+
+fn stuck(out: &Out) -> Vec<Value> {
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    items(out)
+        .into_iter()
+        .filter(|i| {
+            i.get("id")
+                .and_then(Value::as_str)
+                .unwrap()
+                .contains(":worker-")
+        })
+        .collect()
+}
+
+const NEEDS_OWNER: &str = r#"{"key": "n", "repo": "canary", "card": "cards/n.md", "status": "needs_owner", "reason": "verdict unmet", "dispatch": "d3", "attempt": 3, "failures": 3, "session": "s-n", "finished": "2026-12-03T10:00:00Z"}"#;
+
+#[test]
+fn stuck_worker_that_failed_three_times_is_one_high_item_in_the_queue() {
+    let root = world("stuck-n");
+    workers(&root, "e2e", &[NEEDS_OWNER]);
+    let got = stuck(&squad(&root, &["queue", "--json"], &[]));
+    assert_eq!(got.len(), 1, "{got:?}");
+    let i = &got[0];
+    let str_of = |f: &str| field(i, f).and_then(Value::as_str).map(str::to_string);
+    assert_eq!(str_of("id").as_deref(), Some("e2e:worker-n"));
+    assert_eq!(str_of("kind").as_deref(), Some("stuck"));
+    assert_eq!(str_of("risk").as_deref(), Some("high"));
+    assert_eq!(field(i, "priority").and_then(Value::as_f64), Some(0.0));
+    assert_eq!(str_of("detail").as_deref(), Some("verdict unmet"));
+    assert_eq!(
+        str_of("title").as_deref(),
+        Some("squad e2e: worker n needs_owner")
+    );
+    assert_eq!(str_of("project").as_deref(), Some("canary"));
+    assert_eq!(
+        str_of("created_at").as_deref(),
+        Some("2026-12-03T10:00:00Z")
+    );
+    assert_eq!(str_of("source.type").as_deref(), Some("session"));
+    assert_eq!(str_of("source.session_id").as_deref(), Some("s-n"));
+    assert_eq!(field(i, "source.task_id"), Some(&Value::Null));
+    let acts: Vec<&str> = match i.get("actions") {
+        Some(Value::Arr(a)) => a.iter().map(|x| x.as_str().unwrap()).collect(),
+        _ => panic!("no actions"),
+    };
+    assert_eq!(acts, ["rework", "reject", "defer"]);
+}
+
+#[test]
+fn stuck_worker_items_come_only_from_stalled_needs_owner_or_failed_with_no_run() {
+    let root = world("stuck-mix");
+    workers(
+        &root,
+        "mix",
+        &[
+            r#"{"key": "s", "status": "stalled", "started": "2026-12-03T09:00:00Z"}"#,
+            r#"{"key": "f", "status": "failed", "reason": "crashed"}"#,
+            r#"{"key": "ft", "status": "failed", "task_id": "2026-12-03-app-1"}"#,
+            r#"{"key": "q", "status": "queued"}"#,
+            r#"{"key": "r", "status": "running"}"#,
+            r#"{"key": "d", "status": "done"}"#,
+            r#"{"key": "c", "status": "cancelled"}"#,
+        ],
+    );
+    let got = stuck(&squad(&root, &["queue", "--json"], &[]));
+    let mut ids: Vec<&str> = got
+        .iter()
+        .map(|i| i.get("id").unwrap().as_str().unwrap())
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["mix:worker-f", "mix:worker-s"], "{got:?}");
+    for i in &got {
+        assert_eq!(field(i, "kind").and_then(Value::as_str), Some("stuck"));
+        assert_eq!(field(i, "risk").and_then(Value::as_str), Some("high"));
+        assert_eq!(field(i, "project").and_then(Value::as_str), Some("mix"));
+    }
+    let s = got
+        .iter()
+        .find(|i| field(i, "id").and_then(Value::as_str) == Some("mix:worker-s"))
+        .unwrap();
+    assert_eq!(
+        field(s, "created_at").and_then(Value::as_str),
+        Some("2026-12-03T09:00:00Z")
+    );
+    let f = got
+        .iter()
+        .find(|i| field(i, "id").and_then(Value::as_str) == Some("mix:worker-f"))
+        .unwrap();
+    assert_eq!(field(f, "detail").and_then(Value::as_str), Some("crashed"));
+    assert!(
+        field(f, "created_at")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.ends_with('Z')),
+        "{f:?}"
+    );
+}
+
+#[test]
+fn stuck_worker_shows_in_the_text_queue_and_a_decision_hides_it() {
+    let root = world("stuck-text");
+    workers(&root, "e2e", &[NEEDS_OWNER]);
+    let text = squad(&root, &["queue"], &[]);
+    assert_eq!(text.exit, 0, "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains(". [high] e2e:worker-n stuck, 0d: squad e2e: worker n needs_owner\n"),
+        "{}",
+        text.stdout
+    );
+    let reject = squad(
+        &root,
+        &["decide", "e2e:worker-n", "reject", "drop", "it"],
+        &[],
+    );
+    assert_eq!(reject.exit, 0, "{}", reject.stderr);
+    assert!(stuck(&squad(&root, &["queue", "--json"], &[])).is_empty());
+    assert!(!squad(&root, &["queue"], &[])
+        .stdout
+        .contains("e2e:worker-n"));
+}
+
+#[test]
+fn stuck_worker_rework_resumes_the_worker_s_session_as_python_does() {
+    let root = world("stuck-rework");
+    workers(&root, "e2e", &[NEEDS_OWNER]);
+    let out = squad(
+        &root,
+        &["decide", "e2e:worker-n", "rework", "try", "again"],
+        &[],
+    );
+    assert_eq!(out.exit, 1, "{}", out.stdout);
+    assert_eq!(
+        out.stderr,
+        "squad: no worker command; set spec.worker.command in e2e/squad.yaml, then run squad apply e2e\n"
+    );
+    assert!(!root.join("ai-core/.claude/squad/decisions.jsonl").exists());
+}
