@@ -223,6 +223,7 @@ pub struct Machine {
     pub path: String,
     pub chief_every: Option<(u32, usize)>,
     pub chief_notify: Vec<String>,
+    pub wake: Wake,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,7 +387,7 @@ fn schedules(v: Node, no: usize) -> Result<Vec<Schedule>, ConfigError> {
 
 pub fn parse_machine(text: &str) -> Result<Machine, ConfigError> {
     machine(text)
-        .map(|(m, _)| m)
+        .map(|(m, wake)| Machine { wake, ..m })
         .map_err(|e| e.in_file("machine.yaml"))
 }
 
@@ -1163,19 +1164,7 @@ pub fn render_machine(m: &Machine) -> String {
             .iter()
             .for_each(|a| o += &format!("    - {}\n", quoted(a)));
     }
-    // ponytail: Machine carries no Wake (an exhaustive Machine literal in a test), so render reads it back from m.file.
-    let file = match std::env::var("SQUAD_MACHINE") {
-        _ if m.file.starts_with('/') => m.file.clone(),
-        Ok(f) if !f.is_empty() => f,
-        _ => format!(
-            "{}/.config/squad/machine.yaml",
-            std::env::var("HOME").unwrap_or_default()
-        ),
-    };
-    let wake = std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| parse_wake(&t).ok())
-        .unwrap_or_default();
+    let wake = &m.wake;
     if !wake.notify.is_empty() || wake.max_per_hour != crate::wake::PER_HOUR {
         o += "  notify:\n";
     }

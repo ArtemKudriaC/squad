@@ -1,7 +1,7 @@
 use squad_adapters::yaml::{lines, parse};
 use squad_core::config::{
     check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Project,
-    Schedule,
+    Schedule, Wake,
 };
 use std::fs;
 use std::path::Path;
@@ -115,6 +115,11 @@ fn a_good_machine_yaml_parses() {
             path: "/opt/homebrew/bin:/usr/bin:/bin".into(),
             chief_every: Some((15, 26)),
             chief_notify: s(&["bin/tell-owner"]),
+            wake: Wake {
+                notify: s(&["bin/tell-owner", "{text}"]),
+                max_per_hour: 6,
+                coordinator: s(&["claude", "-p"]),
+            },
         }
     );
 }
