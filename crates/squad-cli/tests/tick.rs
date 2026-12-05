@@ -125,7 +125,8 @@ fn the_worker_command_gets_the_card_and_key() {
     let o = squad(&root, &["tick", "p"], &[("SQUAD_LOAD_MAX", "1000")]);
     assert_eq!(out(&o), "started k\n");
     let t = Instant::now();
-    while !seen.exists() && t.elapsed() < Duration::from_secs(5) {
+    let line_done = || fs::read_to_string(&seen).is_ok_and(|s| s.ends_with('\n'));
+    while !line_done() && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(20));
     }
     let card = root.join(".claude/squad/p/cards/k.md");
