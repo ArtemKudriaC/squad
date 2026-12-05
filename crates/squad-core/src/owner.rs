@@ -650,7 +650,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         desk: &dyn Desk,
     ) -> io::Result<Option<String>> {
         let id = text(i, "id");
-        // ponytail: bash-guard's apply_ordered (a bare OK to a LEAD.md proposal) is Python-only; such an approve is refused.
+        // ponytail: a bare OK to a LEAD.md proposal (bash-guard's apply_ordered) is not applied; such an approve is refused.
         if self.owner_record(id, verb, feedback, desk)? {
             return Ok(None);
         }
@@ -958,7 +958,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ),
             ]);
             let task = text(&w, "task_id");
-            // ponytail: a worker with no task_id has no run here; Python asks the AgentRunner adapter's find-run.
+            // ponytail: a worker with no task_id has no run; no adapter is asked to find it.
             if !task.is_empty()
                 && !repo.is_empty()
                 && self.exists(&card)

@@ -52,7 +52,12 @@ pub const LIMIT_ENV: [(&str, &str); 4] = [
 ];
 
 pub const RESERVED_KINDS: [&str; 5] = ["Blueprint", "Worker", "Automation", "Runner", "Scorer"];
-const KINDS: [&str; 3] = ["Squad", "Machine", "Jobs"];
+const KINDS: [&str; 4] = ["Squad", "Machine", "Jobs", "ChiefRules"];
+pub const CHIEF_KINDS: [&str; 3] = [
+    "requeue-after-merged",
+    "drop-after-cancelled",
+    "retry-flaky",
+];
 
 impl Default for Limits {
     fn default() -> Self {
@@ -216,6 +221,8 @@ pub struct Machine {
     pub projects: Vec<Project>,
     pub secrets: Vec<(String, String)>,
     pub path: String,
+    pub chief_every: Option<(u32, usize)>,
+    pub chief_notify: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -801,6 +808,25 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
             }
             "secrets" => m.secrets = secrets(v, no)?,
             "path" => m.path = filled(v, no, "spec.path")?,
+            "chief" => {
+                for (no, k, v) in fields(v, no, "spec.chief")? {
+                    match k.as_str() {
+                        "everyMinutes" => {
+                            let t = bare(v, no, "spec.chief.everyMinutes")?;
+                            let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+                            m.chief_every = match t.parse() {
+                                Ok(n) if digits && (1..=1440).contains(&n) => Some((n, no)),
+                                _ => {
+                                    let why = format!("spec.chief.everyMinutes is {t}, not a whole number from 1 to 1440");
+                                    return fail(no, why);
+                                }
+                            };
+                        }
+                        "notify" => m.chief_notify = argv(v, no, "spec.chief.notify")?,
+                        _ => return fail(no, format!("unknown key spec.chief.{k}")),
+                    }
+                }
+            }
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }
@@ -814,6 +840,71 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
         }
     }
     Ok(m)
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChiefRule {
+    pub id: String,
+    pub kind: String,
+    pub project: String,
+    pub card: String,
+    pub line: usize,
+}
+
+pub fn parse_chief_rules(text: &str) -> Result<Vec<ChiefRule>, ConfigError> {
+    chief_rules(text).map_err(|e| e.in_file("chief-rules.yaml"))
+}
+
+fn chief_rules(text: &str) -> Result<Vec<ChiefRule>, ConfigError> {
+    let (_, spec) = resource(doc(text)?, "ChiefRules")?;
+    let mut out: Vec<ChiefRule> = Vec::new();
+    for (no, k, v) in spec {
+        if k != "rules" {
+            return fail(no, format!("unknown key spec.{k}"));
+        }
+        for (no, item) in items(v, no, "spec.rules")? {
+            let r = chief_rule(item, no)?;
+            if let Some(first) = out.iter().find(|o| o.id == r.id) {
+                let why = format!("rule {} is set twice (first at line {})", r.id, first.line);
+                return fail(no, why);
+            }
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+fn chief_rule(item: Node, no: usize) -> Result<ChiefRule, ConfigError> {
+    let mut r = ChiefRule {
+        line: no,
+        ..ChiefRule::default()
+    };
+    for (no, k, v) in fields(item, no, "a rule")? {
+        match k.as_str() {
+            "id" => r.id = filled(v, no, "rule id")?,
+            "kind" => {
+                r.kind = filled(v, no, "rule kind")?;
+                if !CHIEF_KINDS.contains(&r.kind.as_str()) {
+                    let known = CHIEF_KINDS.join(", ");
+                    return fail(no, format!("unknown rule kind {}; known: {known}", r.kind));
+                }
+            }
+            "match" => {
+                for (no, k, v) in fields(v, no, "rule match")? {
+                    match k.as_str() {
+                        "project" => r.project = filled(v, no, "match.project")?,
+                        "card" => r.card = filled(v, no, "match.card")?,
+                        _ => return fail(no, format!("unknown key match.{k}")),
+                    }
+                }
+            }
+            _ => return fail(no, format!("unknown key spec.rules.{k}")),
+        }
+    }
+    if r.id.is_empty() || r.kind.is_empty() || r.project.is_empty() {
+        return fail(no, "a rule needs an id, a kind and match.project");
+    }
+    Ok(r)
 }
 
 fn project(item: Node, no: usize) -> Result<Project, ConfigError> {
@@ -1006,6 +1097,18 @@ pub fn render_machine(m: &Machine) -> String {
     }
     if !m.path.is_empty() {
         o += &format!("  path: {}\n", quoted(&m.path));
+    }
+    if m.chief_every.is_some() || !m.chief_notify.is_empty() {
+        o += "  chief:\n";
+    }
+    if let Some((n, _)) = m.chief_every {
+        o += &format!("    everyMinutes: {n}\n");
+    }
+    if !m.chief_notify.is_empty() {
+        o += "    notify:\n";
+        m.chief_notify
+            .iter()
+            .for_each(|a| o += &format!("    - {}\n", quoted(a)));
     }
     if !m.schedules.is_empty() {
         o += "  schedules:\n";

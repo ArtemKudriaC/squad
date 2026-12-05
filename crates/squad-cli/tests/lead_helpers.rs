@@ -239,7 +239,11 @@ fn same_shape(want: &Value, got: &Value) {
         k.dedup();
         k
     };
-    assert_eq!(shapes(g), shapes(w), "keys and types differ from Python's");
+    assert_eq!(
+        shapes(g),
+        shapes(w),
+        "keys and types differ from the recording"
+    );
 }
 
 fn wanted_writes(case: &Value) -> Vec<(String, String)> {
@@ -252,7 +256,7 @@ fn wanted_writes(case: &Value) -> Vec<(String, String)> {
 }
 
 #[test]
-fn context_prints_what_python_prints_byte_for_byte() {
+fn context_prints_the_recorded_bytes() {
     for name in ["context", "context-capped", "context-text"] {
         let (case, out, made) = replay(name, "bytes");
         assert_eq!(out.status.code(), Some(0), "{name}");
@@ -264,13 +268,13 @@ fn context_prints_what_python_prints_byte_for_byte() {
         assert_eq!(
             made,
             wanted_writes(&case),
-            "{name}: memory.md as Python rewrote it"
+            "{name}: memory.md as the recording rewrote it"
         );
     }
 }
 
 #[test]
-fn context_json_matches_pythons_keys_and_types_and_holds_the_24_kb_cap() {
+fn context_json_matches_the_recorded_keys_and_types_and_holds_the_24_kb_cap() {
     for name in ["context", "context-capped"] {
         let (case, out, _) = replay(name, "shape");
         let got = parse(&String::from_utf8_lossy(&out.stdout)).unwrap();
@@ -298,7 +302,7 @@ fn context_refuses_a_project_that_is_not_a_slug() {
 }
 
 #[test]
-fn propose_writes_and_refuses_as_python_does() {
+fn propose_writes_and_refuses_as_recorded() {
     for name in ["propose", "propose-new-file", "propose-bad-slug"] {
         let (case, out, made) = replay(name, "propose");
         let want_exit = case.get("exit").and_then(Value::as_f64).unwrap() as i32;
@@ -391,7 +395,7 @@ fn put(root: &Path, rel: &str, text: &str) {
 }
 
 #[test]
-fn commands_lists_the_project_and_user_skill_and_command_folders_in_pythons_shape() {
+fn commands_lists_the_project_and_user_skill_and_command_folders_in_the_recorded_shape() {
     let root = tmp("commands");
     put(
         &root,
@@ -519,13 +523,13 @@ fn commands_survives_a_symlink_loop_in_a_command_folder() {
 }
 
 #[test]
-fn context_removes_each_secret_and_expired_line_as_python_does() {
+fn context_removes_each_secret_and_expired_line_as_recorded() {
     let (case, out, made) = replay("context-secrets", "secrets");
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout), s(&case, "stdout"));
     let want = wanted_writes(&case);
     assert_eq!(want.len(), 1);
-    assert_eq!(made, want, "memory.md as Python rewrote it");
+    assert_eq!(made, want, "memory.md as the recording rewrote it");
 }
 
 fn no_secret_shape(text: &str) -> bool {
@@ -545,17 +549,11 @@ fn strings(v: &Value, out: &mut Vec<String>) {
 }
 
 #[test]
-fn no_fixture_or_recorder_holds_a_secret_shape_but_each_fake_token_is_one() {
-    let mut texts = vec![
-        (
-            "record-lead-helpers.py".to_string(),
-            include_str!("../../../tests/py/record-lead-helpers.py").to_string(),
-        ),
-        (
-            "lead_helpers.rs".to_string(),
-            include_str!("lead_helpers.rs").to_string(),
-        ),
-    ];
+fn no_fixture_holds_a_secret_shape_but_each_fake_token_is_one() {
+    let mut texts = vec![(
+        "lead_helpers.rs".to_string(),
+        include_str!("lead_helpers.rs").to_string(),
+    )];
     let mut tokens = Vec::new();
     for e in fs::read_dir(fixtures_dir()).unwrap() {
         let p = e.unwrap().path();

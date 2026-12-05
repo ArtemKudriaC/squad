@@ -283,7 +283,7 @@ impl Ops for SystemOps {
         }
         let sid = var("CLAUDE_CODE_SESSION_ID");
         if !var("CLAUDE_JOB_DIR").is_empty() {
-            // ponytail: no wait for a lead that is still starting (Python's session_record waits up to 15 s).
+            // ponytail: no wait for a lead that is still starting; its session record may be missing for a few seconds.
             if let Some((p, role)) = session_record(&self.state, &sid) {
                 return format!("{role}-{p}");
             }
@@ -534,7 +534,7 @@ impl Ops for SystemOps {
             ("prompt".to_string(), Value::str(ASK)),
             ("sim_udid".to_string(), field("sim_udid")),
         ];
-        // ponytail: an adapter that fails asks nothing, where Python's watcher pass stops on the error.
+        // ponytail: an adapter that fails asks nothing; the watch pass goes on past the error.
         let Some(prep) = self.adapter(runner, "AgentRunner", "prepare-worker", args) else {
             return rel;
         };

@@ -653,7 +653,7 @@ fn a_worker_that_does_not_start_keeps_its_entry_and_frees_the_slot() {
 }
 
 #[test]
-fn run_refuses_what_python_refuses() {
+fn run_refuses_what_the_recording_refuses() {
     let w = World::new("refuse");
     w.card("p", "self", "after: self");
     w.card("p", "fin", "");

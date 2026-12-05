@@ -95,13 +95,13 @@ pub fn read_as(w: &Value, forge: &dyn Forge) -> Value {
 
 pub fn failures(w: &Value, forge: &dyn Forge) -> f64 {
     let n = w.get("failures").and_then(Value::as_f64).unwrap_or(0.0);
-    let python_failed_with_verdict = match text(w, "status") {
+    let failed_with_verdict = match text(w, "status") {
         "queued" => text(w, "prior_status"),
         st => st,
     } == "failed"
         && ended(w, "", forge).0 != "failed";
-    // ponytail: only the last attempt is judged again; an earlier Python attempt that ended unmet still counts.
-    match python_failed_with_verdict {
+    // ponytail: only the last attempt is judged again; an earlier attempt that ended unmet still counts.
+    match failed_with_verdict {
         true => (n - 1.0).max(0.0),
         false => n,
     }

@@ -247,7 +247,7 @@ fn print(cmd: &str, r: Result<Reply, ApiError>) -> ExitCode {
             ExitCode::from(reply.exit)
         }
         Err(ApiError::Unimplemented(name)) => {
-            eprintln!("squad: {name}: not in the Rust squad yet; the Python squad runs it");
+            eprintln!("squad: {name}: not supported by this binary");
             ExitCode::from(2)
         }
         Err(ApiError::Usage(text)) => {

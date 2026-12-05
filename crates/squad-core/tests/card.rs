@@ -1,7 +1,7 @@
 use squad_core::card::{Card, KEYS};
 
 #[test]
-fn every_named_key_and_the_body_split_like_python() {
+fn every_named_key_and_the_body_split_as_recorded() {
     let mut text = String::from("---\n");
     for k in KEYS {
         text.push_str(&format!("{k}:  value of {k} : with colon \n"));

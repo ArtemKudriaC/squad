@@ -91,7 +91,7 @@ fn applied_values_show_their_source_and_env_wins_for_load() {
 }
 
 #[test]
-fn python_state_files_count_until_the_cutover() {
+fn model_json_and_config_json_state_files_still_count() {
     let root = tmp("state");
     let state = root.join(".claude/squad");
     fs::write(state.join("p/model.json"), r#"{"workers": 5}"#).unwrap();

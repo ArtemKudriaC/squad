@@ -637,7 +637,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
 pub(crate) fn queue_id(p: &str, w: &Value) -> String {
     let status = text(w, "status");
     let mr = text(w, "mr_url");
-    // ponytail: the merge request number is the URL's last digits; Python asks the Forge adapter's mr-ref.
+    // ponytail: the merge request number is the URL's last digits; the Forge adapter is not asked.
     let number: String = mr
         .trim_end_matches('/')
         .rsplit('/')

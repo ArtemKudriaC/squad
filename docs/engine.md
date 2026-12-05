@@ -37,6 +37,11 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::digest(p)` | the dead ends and the cards queued over 2 hours, for the needs-you feed | new |
 | `Engine::ask(ask)` | appends one open question to `needs-you.jsonl` under its lock; the id is the next `q<n>` | new |
 | `Engine::needs_you()` | the open owner questions, grouped by project, oldest first; read only (see Needs-you feed) | new |
+| `Engine::chief_act(rules, item, forge)` | applies the first rule whose match is exact for one feed item, logs one line to `chief.jsonl`, returns its id (see Chief) | new |
+| `Engine::chief_undo(id)` | reverses one logged chief action and logs the undo (see Chief) | new |
+| `Engine::chief_pass(chief)` | one chief pass: `chief_act` on every open feed item, then one owner list of the rest, sent when it changed (see Chief) | new |
+| `Engine::chief_loop(chief, every, rounds, out)` | `chief_pass`, then `Clock::sleep(every` minutes`)`, `rounds` times or for ever | new |
+| `Engine::answer(id, text, surface)` | writes the owner's text unchanged to the item's lead `inbox/` and closes the item `answered` | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
 ## CLI
@@ -99,7 +104,17 @@ question exits 1 and writes nothing, as does a flag with no value. A last line w
 stays whole.
 
 A status change is a new line with the same id and a `status` (`answered`, `resolved`); the last line per id sets it.
-So a closed question drops out of the list and stays in the file. `squad answer` (a later card) writes those lines.
+So a closed question drops out of the list and stays in the file. `squad answer` writes the `answered` line.
+
+`squad answer <feed-id> <text> [--via cli|cockpit|chief]` sends the owner's words, unchanged, to the lead of the item's
+project. Under `needs-you.jsonl.lock` it finds the open item by its id (a `q<n>` question, or a mapped `thread:` or
+`queue:` item), writes the text as it is, with no trim and no added newline, to
+`<project>/inbox/<stamp>-answer-<id>.md` (the path `squad tell` uses; `/` and `:` in the id become `-`), then appends
+`{"id", "ts", "project", "card", "status": "answered", "surface", "answer"}` to the feed and prints it with `inbox`.
+Only a trailing `--via <surface>` is the flag (default `cli`); other words, `--via` among them, are the text, joined by one space. The command reads no actor and no chief state, so the chief's
+process delivers the same bytes and no chief has to run. An unknown id (`squad: answer: no feed item <id>`) or a
+closed one (`squad: answer: <id> is already <status>`) exits 1 and writes nothing; an empty text or another `--via`
+exits 2. A sleeping lead is not woken: it reads the answer from `inbox/` at its next wake.
 
 `squad needs-you [--json]` lists the open items, grouped by project; the groups and the items in each go oldest
 first. Two older sources map onto items in place, with no rewrite of their files:
@@ -111,10 +126,60 @@ first. Two older sources map onto items in place, with no rewrite of their files
 - the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours): id `queue:<p>/<key>`, `ts`
   = `queued_at`, question the tick's `waiting <key>: <kind>: <text>` line. A card that already has an open feed or thread item does not show again.
 
-A status line in the feed closes a mapped item too. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
+A status line in the feed closes a mapped item too, but only one at or after the item's `ts`: a thread with a newer event or a card queued again opens again under the same id. A status line with no `ts` closes it for good. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
 `tell`), not owner questions, so it does not map. Text prints `<project>`, then `  <id> <ts>[ <card>:] <question>`,
 `    options: <a> | <b>[ (default: <d>)]` and `    <link>` when set; an empty feed prints `needs-you: nothing open`.
 `--json` prints `[{"project", "items": [<line>...]}]`.
+
+## Chief
+
+The chief makes only the fixes the owner's `chief-rules.yaml` lists (docs/config.md). `load_chief_rules(path)` in
+squad-adapters reads it: a missing file is no rules, and with no rules `Engine::chief_act` changes nothing.
+
+`Engine::chief_act(rules, item, forge)` takes one needs-you item (`project`, `card`, `id`). It tries the rules whose
+`match.project` equals the item's project and whose `match.card` is unset or equals its card, in file order, and
+applies the first whose kind's facts hold; it reads them with the queue's own `after:`, merged and record rules.
+It holds the `chief.jsonl` lock and the project's run lock, so it never races a tick. It appends one line to
+`chief.jsonl` in the state root and returns its id, `c<n>`:
+`{"id", "ts", "rule", "kind", "item", "card": "<p>/<key>", "changed", "undo"}`. `changed` and `undo` are one sentence each,
+for the owner. The line also keeps what undo needs: `queued_at` and `before` (the record's old bytes, or `null`) for a
+requeue or retry, plus `suite` for a retry; `line`, `old` and `new` (`null` when the line went) for an `after:` edit.
+
+- A requeue or retry sets the record to `queued` (hold `chief`, `prior_status`, `prior_reason`, `queued_at`, no
+  `finished`), or adds a `queue.json` entry with blocker kind `chief` when the card has no record.
+- A dropped `after:` name rewrites that front-matter line of `<p>/cards/<key>.md` in place.
+
+`squad undo <id>` (`Engine::chief_undo`) reverses one action under the same locks: it writes the record's old bytes back
+and takes the card out of `queue.json`, or puts the old `after:` line back at its place. It appends
+`{"id", "ts", "undone": "<what it did>"}`, prints `undone <id>: <what it did>` and exits 0. It exits 1 with one line,
+`squad: undo: <why>`, and changes nothing when the id is unknown (`no chief action <id>`) or already undone
+(`<id> is already undone (<ts>)`). It does the same when the state moved on since: the card left the queue or
+started, or someone edited the `after:` line.
+
+### The chief pass
+
+`squad chief [--once]` runs the chief: one pass, then a pause of machine.yaml `spec.chief.everyMinutes` (default 15)
+and the next, until it is stopped; `--once` does one pass and exits. A pass (`Engine::chief_pass`):
+
+1. reads the open items as `squad needs-you` lists them;
+2. runs `chief_act` on each with the rules of chief-rules.yaml. An item a rule fixed gets a feed line
+   `{"id", "ts", "project", "card", "status": "resolved", "surface": "chief", "chief": "c<n>"}`, so it leaves the list.
+   `squad undo` does not open it again. An item whose fix fails stays for the owner, and the pass goes on;
+3. makes the owner list, one message with one line per item left, in feed order:
+   `<feed id> <project>[ <card>]: <question> | lead recommends: <default>` (`no recommendation` when the lead set no
+   default). The question and the default keep the lead's bytes; in the list only `\` becomes `\\`, a line feed `\n` and
+a carriage return `\r`, so each item stays one line and reads back as it was. The feed only grows. An empty list is
+   `needs-you: nothing open`;
+4. sends the list through the `Notifier` port only when it differs from the last one sent (`chief-owner.txt` in the
+   state root), and writes that file after a send. An empty list goes only after a list that was not empty. The CLI's
+   notifier runs `spec.chief.notify` with the list on stdin (docs/config.md), else prints it on stdout. A failed send
+   is retried at the next pass.
+
+The pass prints `squad: chief: applied c<n>` and each failure on stderr. `--once` exits 1 when the pass had a failure
+(a send, a rule action or a close); the loop goes on to its next pass. The chief holds `chief.run.lock` in the state
+root for its life: a second `squad chief` exits 1 with `squad: chief: another chief runs on this machine`. The OS frees
+the lock when the chief dies. Nothing waits on the chief: `squad ask`, `squad needs-you` and `squad answer` read and
+write the feed files without it, and a lead that asks gets its line at once.
 
 ## Run ends
 
@@ -367,11 +432,11 @@ Not yet through the pipeline: the owner's rework round, the board, the lead desk
   the bytes are the same.
 - The lock is a BSD `flock` on `<record>.lock`, the same lock Python's `fcntl.flock` takes, so Python and Rust
   writers exclude each other.
-- `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py <the Python squad checkout> tests/py` until
-  squad-contract-recorder lands. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
+- `tests/py/` holds the fixtures, recorded once from the retired Python squad; they are the oracle and are never
+  re-recorded or edited. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
   lease cases.
-- `tests/py/owner.json` holds the owner queue cases, recorded from Python with
-  `python3 -I tests/py/record-owner.py <the Python squad checkout> tests/py`: one world (shipped merge requests, proposals, stub
+- `tests/py/owner.json` holds the owner queue cases, recorded once from the retired Python squad
+  and kept as the oracle: one world (shipped merge requests, proposals, stub
   `glab`, `gh` and a stub Forge adapter), then `queue --json`, `queue` and each `decide` verb in order.
   `crates/squad-cli/tests/owner_queue.rs` replays them on the binary: same exit and stderr, same JSON keys and types,
   same stdout bytes.
@@ -438,7 +503,7 @@ cards, stalled workers and blocked runs stay in Python until a later card. A rew
 of the project's `spec.worker.command`; with none, `decide` refuses and names where to set it.
 
 The CLI sends every listed subcommand that Rust has not ported to its `Api` method; it prints
-`squad: <name>: not in the Rust squad yet; the Python squad runs it` and exits 2. The ported ones (`lease`,
+`squad: <name>: not supported by this binary` and exits 2. The ported ones (`lease`,
 `run`, `end`, `tell`, `inbox`, `watch`, `status`, `config <project>`, and the board thread calls `post`, `read`,
 `react`, `resolve`, `settle`, and the lead desk's `context`, `propose` and `commands` in `squad_adapters::lead`) and
 the Rust-only ones (`tick`, `setup`,
@@ -463,13 +528,12 @@ The lead desk's helpers answer as Python's do. `context <p> [--json]` gives squa
 SQUAD.md and LEAD.md at HEAD, the skill SQUAD.md names, memory.md without expired lines and secrets), cut to 24 KB.
 `propose <p> <slug> <title>` writes `<p>/proposals/<date>-<slug>.md`; a `lead-md-` or `squad-md-` slug takes the
 new file on stdin and puts a one-hunk diff in it. `commands --json` reads the project's and the user's skill and
-command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the Python output that
-`tests/py/record-lead-helpers.py` records. A fake token the redaction cases need sits in a fixture as a placeholder,
+command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the output in
+`tests/py/`, recorded once from the retired Python squad and kept as the oracle. A fake token the redaction cases need sits in a fixture as a placeholder,
 with its parts in the fixture's `fake` table; the test joins the parts at run time, so no file holds a token shape.
 
 The board thread calls write the journals and files of the Cockpit compatibility notes, section 5. Each case in
-`tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <the Python squad checkout>`, on its
-`bin/squad-contract-record` clock shim) and replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
+`tests/board/` was recorded once from the retired Python squad (on a fixed clock), is the oracle, and is replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
 an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.rs` covers them by shape. `post`
 refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,
 the owner's reply that would rework a waiting decision, and the owner's message to a free channel's thread session.
