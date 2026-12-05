@@ -406,3 +406,117 @@ fn the_loop_ends_when_every_queued_card_waits_on_a_person() {
     }
     assert!(!w.engine().watch_more("p").unwrap());
 }
+
+extern "C" {
+    fn getsid(pid: i32) -> i32;
+    fn kill(pid: i32, sig: i32) -> i32;
+}
+
+static EXE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn squad_that_prints_two_lines_then_sleeps() -> &'static std::path::Path {
+    EXE.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("squad-watcher-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("squad");
+        fs::write(
+            &f,
+            "#!/bin/sh\necho \"out $2 $3\"\necho \"err $2\" >&2\nexec sleep 30\n",
+        )
+        .unwrap();
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+        f
+    })
+}
+
+fn watch_ops(name: &str) -> squad_adapters::ops::SystemOps {
+    let root = std::env::temp_dir().join(format!("squad-watcher-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("state/p")).unwrap();
+    squad_adapters::ops::SystemOps {
+        state: root.join("state"),
+        root,
+    }
+}
+
+struct KilledOnDrop(u32);
+
+impl Drop for KilledOnDrop {
+    fn drop(&mut self) {
+        let pid = self.0 as i32;
+        unsafe { kill(pid, 9) };
+        for _ in 0..200 {
+            if unsafe { kill(pid, 0) } != 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+}
+
+fn start(ops: &squad_adapters::ops::SystemOps) -> Option<KilledOnDrop> {
+    ops.watcher_of("p", squad_that_prints_two_lines_then_sleeps())
+        .map(KilledOnDrop)
+}
+
+fn log_with(f: &std::path::Path, want: usize) -> String {
+    for _ in 0..100 {
+        let t = fs::read_to_string(f).unwrap_or_default();
+        if t.lines().count() >= want {
+            return t;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    fs::read_to_string(f).unwrap_or_default()
+}
+
+#[test]
+fn the_watcher_appends_its_stdout_and_stderr_to_the_watch_log_and_makes_the_logs_folder() {
+    let ops = watch_ops("log");
+    let log = ops.state.join("p/logs/watch.log");
+    assert!(!log.parent().unwrap().exists());
+    let first = start(&ops).expect("a watcher starts");
+    let t = log_with(&log, 2);
+    drop(first);
+    assert!(t.contains("out p --loop\n"), "{t:?}");
+    assert!(t.contains("err p\n"), "{t:?}");
+    fs::remove_file(ops.state.join("p/watch.pid")).unwrap();
+    let _second = start(&ops).expect("a second watcher starts");
+    let t = log_with(&log, 4);
+    assert_eq!(t.matches("out p --loop\n").count(), 2, "{t:?}");
+    assert_eq!(t.matches("err p\n").count(), 2, "{t:?}");
+}
+
+#[test]
+fn the_watcher_is_a_session_leader_so_the_callers_hang_up_does_not_stop_it() {
+    let ops = watch_ops("session");
+    let w = start(&ops).expect("a watcher starts");
+    assert_eq!(unsafe { getsid(w.0 as i32) }, w.0 as i32);
+}
+
+#[test]
+fn a_watcher_whose_pid_file_names_a_live_pid_starts_nothing() {
+    let ops = watch_ops("live");
+    fs::write(
+        ops.state.join("p/watch.pid"),
+        format!("{}\n", std::process::id()),
+    )
+    .unwrap();
+    assert_eq!(ops.watcher("p"), None);
+    assert!(start(&ops).is_none());
+    assert!(!ops.state.join("p/logs").exists());
+}
+
+#[test]
+fn an_unwritable_watch_log_still_starts_the_watcher_and_returns_its_pid() {
+    let ops = watch_ops("nolog");
+    fs::write(ops.state.join("p/logs"), "a file, not a folder").unwrap();
+    let w = start(&ops).expect("a watcher starts without its log");
+    assert!(unsafe { getsid(w.0 as i32) } > 0);
+    let had = fs::read_to_string(ops.state.join("p/watch.pid")).unwrap();
+    assert_eq!(had, format!("{}\n", w.0));
+    let left = fs::read_to_string(ops.state.join("p/logs")).unwrap();
+    assert_eq!(left, "a file, not a folder");
+    assert_eq!(fs::read_dir(ops.state.join("p")).unwrap().count(), 2);
+}
