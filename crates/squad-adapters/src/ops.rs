@@ -35,6 +35,10 @@ pub struct SystemOps {
     pub state: PathBuf,
 }
 
+extern "C" {
+    fn setsid() -> i32;
+}
+
 fn var(k: &str) -> String {
     env::var(k).unwrap_or_default()
 }
@@ -113,6 +117,45 @@ fn session_record(state: &Path, sid: &str) -> Option<(String, &'static str)> {
 }
 
 impl SystemOps {
+    pub fn watcher_of(&self, p: &str, exe: &Path) -> Option<u32> {
+        let pidf = self.state.join(p).join("watch.pid");
+        let had = fs::read_to_string(&pidf)
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok());
+        if had.is_some_and(pid_alive) {
+            return None;
+        }
+        let log = self.state.join(p).join("logs/watch.log");
+        let out = fs::create_dir_all(log.parent().unwrap_or(&self.state))
+            .and_then(|()| OpenOptions::new().append(true).create(true).open(&log))
+            .and_then(|f| Ok((f.try_clone()?, f)));
+        let (out, err) = match out {
+            Ok((o, e)) => (Stdio::from(o), Stdio::from(e)),
+            Err(_) => (Stdio::null(), Stdio::null()),
+        };
+        let mut cmd = Command::new(exe);
+        cmd.args(["watch", p, "--loop"])
+            .current_dir(&self.root)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err);
+        unsafe {
+            cmd.pre_exec(|| match setsid() {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+        let mut child = cmd.spawn().ok()?;
+        let pid = child.id();
+        if fs::write(pidf, format!("{pid}\n")).is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::spawn(move || child.wait());
+        Some(pid)
+    }
+
     fn repo_dir(&self, repo: &str) -> PathBuf {
         let pf = self.root.join("repos").join(repo).join("PATH");
         let first = fs::read_to_string(pf).unwrap_or_default();
@@ -407,27 +450,7 @@ impl Ops for SystemOps {
     }
 
     fn watcher(&self, p: &str) -> Option<u32> {
-        let pidf = self.state.join(p).join("watch.pid");
-        let had = fs::read_to_string(&pidf)
-            .ok()
-            .and_then(|t| t.trim().parse::<i64>().ok());
-        if had.is_some_and(pid_alive) {
-            return None;
-        }
-        let exe = env::current_exe().ok()?;
-        let mut child = Command::new(exe)
-            .args(["watch", p, "--loop"])
-            .current_dir(&self.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .ok()?;
-        let pid = child.id();
-        std::thread::spawn(move || child.wait());
-        fs::write(pidf, format!("{pid}\n")).ok()?;
-        Some(pid)
+        self.watcher_of(p, &env::current_exe().ok()?)
     }
 
     fn listening(&self, p: &str) -> bool {
