@@ -1,0 +1,76 @@
+diff --git a/docs/perf-baseline.md b/docs/perf-baseline.md
+new file mode 100644
+index 0000000..c7001fd
+--- /dev/null
++++ b/docs/perf-baseline.md
+@@ -0,0 +1,70 @@
++# Speed baseline
++
++The app's measured speed per release, so a slower change shows up. Compare a new run against the latest table.
++
++## Runs
++
++| | earlier baseline | this run |
++|---|---|---|
++| run | 2026-12-03-agent-cockpit-55 | 2026-12-04-agent-cockpit-36 |
++| commit | main 4a30a29 (0.4.x) | main 47bf6c5 (release 0.5.1) |
++| bundle | `scripts/bundle.sh`, ad-hoc | `scripts/bundle.sh`, ad-hoc |
++| load average (1 min, 16 cores) | 4.0 to 6.8; runs above 10 dropped | 10.2 to 15.8 (other test runs on the machine) |
++| measure.sh (full) | 3 runs | not run (see `## not measured`) |
++| measure.sh (size only) | 3 runs | 3 runs |
++| action-timing.sh | 3 runs, 3 clicks each | 3 runs, 3 clicks each |
++| Board open | 3 launches, 3 presses each | 3 launches, 3 presses each |
++
++The guard of the measurement script passes on 47bf6c5: `scripts/test-measure-guard.sh`, all four cases ok.
++
++## Numbers
++
++Median and worst of 9 samples per click. Limits: brain `docs/agent-cockpit-plan.md` section 3 for the
++measure.sh rows; each click has the 1 s limit that run 55 used. "over" compares this run's worst with the limit.
++
++| metric | run 55 median | run 55 worst | new median | new worst | limit | over |
++|---|---|---|---|---|---|---|
++| send (#sermon, message shows) | 117 ms | 201 ms | 263 ms | 311 ms | < 1 s | no |
++| resolve (thread, Resolve gone) | 62 ms | 67 ms | 79 ms | 86 ms | < 1 s | no |
++| create (New Channel, channel shows) | 338 ms | 346 ms | 354 ms | 358 ms | < 1 s | no |
++| Board open, Inbox to Board | 72 ms | 164 ms | 92 ms | 218 ms | < 1 s | no |
++| Board open, first press per launch (cold) | 159 ms | 164 ms | 210 ms | 218 ms | < 1 s | no |
++| app size | 10.2 MB | 10.2 MB | 10.7 MB | 10.7 MB | <= 11 MB | no |
++| launch to first window | 832 ms | 849 ms | not measured | | < 1200 ms | |
++| 5,000-line diff open, main thread longest busy | 69.6 ms | 75.9 ms | not measured | | <= 100 ms | |
++| idle CPU, window open, median of 60 s | 0.1 % | 2.4 % | not measured | | <= 0.3 % | |
++| idle wakeups, window open | 3.19 /s | 6.25 /s | not measured | | <= 1 /s | |
++| idle memory after 60 s | 101 MB | 113 MB | not measured | | | |
++| idle CPU, window closed | 0.0 % | 0.0 % | not measured | | 0.0 % | |
++| idle wakeups, window closed | 2.98 /s | 5.68 /s | not measured | | <= 1 /s | |
++| wakeups, window closed, one request held | 0.31 /s | 3.1 /s | not measured | | <= 1 /s | |
++| CPU under 8 fake sessions | 15.4 % | 18.3 % | not measured | | | |
++| hook round trip p95 | 12.6 ms | 18.8 ms | not measured | | | |
++| memory after 8 sessions | 125 MB | 131 MB | not measured | | <= 150 MB | |
++
++Every click stays under 1 s. Each click is slower than in run 55 (send by 146 ms at the median). In each run, send
++gets slower from the first to the third message. The load average was about two times higher in this run, so the
++difference may come from the machine and not from the app. Run the clicks again at a load under 10 before a card is filed. The app grew by 0.5 MB and has 0.3 MB left under its limit.
++
++## not measured
++
++- measure.sh, every row above marked not measured: the owner's installed app held port 7421 before and after the
++  run. The app starts its hook server on 7421 only. measure.sh quits the installed app (line 55) before its port
++  check (line 101). This run must not quit the owner's app. Run it when the installed app is closed.
++- sermon channel scroll (the owner called it slow on 2026-12-04): the scripts have no scroll step. `scripts/ax.swift`
++  and `scripts/window.swift` can read texts, press, set, time a click and ping the main thread, but cannot scroll.
++  The nearest number is a unit test, not the app: `ChannelScrollTests` scrolls a channel timeline and needs every
++  frame under 16 ms. In this run it failed twice at load about 20 (worst frame 24.6 ms, then 19.4 ms alone)
++  and passed once at a lower load. The channel code is the same in 0.5.1.
++- the signpost rows (event to model, chunk to screen, start to event): they need `log show` and a real Claude session,
++  as in run 55.
++
++## How this run measured
++
++- `open --env` dropped the variables in this run (a probe app got an empty `COCKPIT_DATA`), so a scratch copy would
++  read the owner's real data. A stand-in for `open` on PATH started the bundle's executable with the variables and
++  refused a start without `COCKPIT_DATA`.
++- 0.5.x shows a first-run screen ("Connect brain") on fresh data, and action-timing.sh does not pass it (each
++  click run stopped with "no composer"). The stand-in set `firstRunDone` in the scratch data, as for a user who
++  finished the first run.
++- Raw output and receipts: brain `runs/2026-12-04-agent-cockpit-36/measure/v051/`; the runs at load 19 to 20 are in `v051-hiload/`.

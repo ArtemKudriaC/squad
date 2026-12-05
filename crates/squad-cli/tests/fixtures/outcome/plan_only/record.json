@@ -1,0 +1,14 @@
+{
+  "key": "test-load-flakes",
+  "repo": "agent-cockpit",
+  "status": "failed",
+  "task_id": "2026-12-04-agent-cockpit-46",
+  "dispatch": "d04dc17e9a79",
+  "attempt": 1,
+  "session": "4439ae1f-76af-447c-943d-4eee3ac684cc",
+  "started": "2026-12-04T20:48:37Z",
+  "finished": "2026-12-04T20:49:20Z",
+  "reason": "2026-12-04-agent-cockpit-46: verdict missing",
+  "failures": 1,
+  "pid": null
+}

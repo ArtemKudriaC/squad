@@ -1,0 +1,14 @@
+{
+  "key": "squad-one-review-low-risk-2",
+  "repo": "brain",
+  "status": "cancelled",
+  "task_id": "2026-12-05-brain-5",
+  "dispatch": "635df00178a4",
+  "attempt": 1,
+  "session": "f38a6552-8187-4723-8354-33987cb53d28",
+  "started": "2026-12-05T15:53:28Z",
+  "finished": "2026-12-05T16:29:23Z",
+  "reason": "count: 5 /code-review-only findings on low risk; keep both reviews",
+  "failures": 1,
+  "pid": null
+}

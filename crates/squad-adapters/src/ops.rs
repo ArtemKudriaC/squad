@@ -796,6 +796,16 @@ impl Ops for SystemOps {
         ".claude/skills/squad-lead/SKILL.md section 3a".into()
     }
 
+    fn changed(&self, worktree: &str) -> Option<bool> {
+        let d = self.root.join(worktree);
+        let own_checkout = !worktree.is_empty() && d.join(".git").exists();
+        if !own_checkout {
+            return None;
+        }
+        let o = git(&d, &["status", "--porcelain"]);
+        ok(&o).then(|| !out_text(&o).is_empty())
+    }
+
     fn request_add(&self, task: &str, said: &str) -> io::Result<()> {
         let run = self.root.join("runs").join(task);
         if task.contains('/') || task.starts_with('.') || !run.is_dir() {

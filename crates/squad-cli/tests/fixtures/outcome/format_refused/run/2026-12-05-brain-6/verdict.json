@@ -1,0 +1,44 @@
+{
+ "task_id": "2026-12-05-brain-6",
+ "repo": "brain",
+ "overall": "all-met-with-unverified",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "2 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 1)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "MET",
+   "why": "the latest captured answer (20261205T162343332352Z-adversarial-review-a8cdb4aa8fe7c680e.md) says `open: none`"
+  },
+  {
+   "name": "gate:tests",
+   "status": "not-verified",
+   "why": "FLAG: test file deleted",
+   "class": "owner-taste:gate-tests"
+  }
+ ],
+ "not_verified": [
+  "gate:tests [owner-taste:gate-tests]: FLAG: test file deleted"
+ ],
+ "classes": [
+  {
+   "name": "gate:tests",
+   "class": "owner-taste:gate-tests"
+  }
+ ],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "41ff6b81f799e44df00373049a69820859be1ae5",
+  "diff": "2d9bc3dc0d72"
+ },
+ "done_condition": "Today brain still holds 40 fixtures of the deleted Python squad and live docs that point readers at deleted scripts or a retired contract. After this change the docs point at the squad binary's own format docs, and the dead fixtures are gone. These pass: (1) tests/squad-contract/ is gone (40 JSON fixtures recorded from the deleted Python squad; nothing reads them); (2) `git grep -nE 'bin/squad\\b|bin/squad-|squad_fence|squad-contract-record|squad-report|test-squad|tests/squad-contract' -- bin .claude/skills .claude/hooks .claude/rules CLAUDE.md docs repos .gitignore tests` finds only docs/squad-contract.md and docs/CHANGELOG.md entries dated before 2026-12-05; (3) docs/squad-contract.md keeps its \"Retired on 2026-12-05 ... History only below\" line and is not deleted; every live doc that cites it as the format (docs/agent-cockpit-plan.md, docs/bots.md, docs/squad-cockpit-compat.md, docs/squad-plan.md, repos/squad/squad.md) names instead the squad binary's own source of the format (the squad repo's docs/schemas or docs/engine.md, whichever holds that call), or says the line is history; (4) repos/squad/squad.md:67 no longer names bin/test-squad-contract; (5) .gitignore:59 no longer names bin/squad-migrate (the rule it comments stays if a path still needs it, else it goes); (6) bin/test-all --pr origin/main green.. Evidence: cmd bin/test-all --pr origin/main. Not verified: none.",
+ "judge": "bin/verdict-json"
+}

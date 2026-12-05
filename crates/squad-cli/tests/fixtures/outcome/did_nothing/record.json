@@ -1,0 +1,14 @@
+{
+  "key": "polish-mascot-ok",
+  "repo": "agent-cockpit",
+  "status": "failed",
+  "task_id": "2026-12-04-agent-cockpit-23",
+  "dispatch": "595708bbbfce",
+  "attempt": 1,
+  "session": null,
+  "started": "2026-12-04T12:26:59Z",
+  "finished": "2026-12-04T12:28:55Z",
+  "reason": "2026-12-04-agent-cockpit-23: verdict missing",
+  "failures": 0,
+  "pid": null
+}

@@ -1,0 +1,100 @@
+{
+  "task_id": "2026-12-05-squad-21",
+  "repo": "squad",
+  "branch": "feat/close-superseded-cards-and-ask-about-orphans",
+  "commit": "9f19e2dffaa316da46133da1f5d2ef1983f01ffc",
+  "base": "66688689600232118e3dfcdfac082cd93f3d0ed8",
+  "diff": "7af0df114998",
+  "target": "main",
+  "worktree": "../.wt/squad/2026-12-05-squad-21",
+  "mr_url": "https://github.com/ArtemKudriaC/squad/pull/53",
+  "merge_state": "merged",
+  "draft": false,
+  "hold": false,
+  "risk": {
+    "level": "medium",
+    "reason": "the watch now cancels cards and posts questions to the owner on its own; a revert undoes it."
+  },
+  "review_rounds": 2,
+  "review_max": 3,
+  "ui": null,
+  "proof": {
+    "tests_added": [
+      {
+        "file": "crates/squad-cli/tests/board_answer.rs",
+        "name": "the_owner_answer_restarts_or_cancels_the_card"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_answer.rs",
+        "name": "a_merge_whose_pass_stopped_before_its_done_record_closes_the_rest_on_the_next_pass"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case1_a_merged_replacement_closes_the_failed_unmet_stopped_and_waiting_cards_it_replaced"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case2_a_running_card_or_one_with_an_open_merge_request_is_not_closed"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case3_a_merged_card_with_no_original_and_no_sibling_closes_nothing"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case4_a_base_key_that_belongs_to_another_project_is_not_touched"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case5_a_dead_wait_is_asked_once_a_day_and_again_only_after_the_answer"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case6_the_watch_never_restarts_or_cancels_an_orphan_or_a_dead_wait"
+      },
+      {
+        "file": "crates/squad-cli/tests/board_hygiene.rs",
+        "name": "case7_an_orphan_and_the_three_cards_waiting_on_it_get_one_question_each_and_no_action"
+      }
+    ],
+    "steps": [
+      {
+        "label": "fmt",
+        "tests": null
+      },
+      {
+        "label": "clippy",
+        "tests": null
+      },
+      {
+        "label": "test",
+        "tests": 456
+      },
+      {
+        "label": "card-1",
+        "tests": 456
+      }
+    ],
+    "check": {
+      "command": "cargo test -p squad-cli --test board_hygiene",
+      "red_before": true,
+      "green_after": true
+    },
+    "finding_checks": [
+      {
+        "finding": "## Pass 2: adversarial-review (fresh) Verdict: block. (1) High: `_asked` in watch.json made 4 contract replay cases FAIL",
+        "command": "bin/mutate crates/squad-core/src/status.rs '        if !out.is_empty() {' '        if true {' -- cargo test -p squad-cli --test contract",
+        "tag": "test-proves-nothing"
+      }
+    ],
+    "ui_test": null
+  },
+  "session_id": "8b4c3544-b09a-4686-88c4-bb05db465d41",
+  "ts": "2026-12-05T17:55:25Z",
+  "merge": "set to merge when its checks pass (ci: required)",
+  "merged_by": "ship-run",
+  "merged_at": "2026-12-05T17:57:38Z",
+  "dogfood": "skipped: no features.md",
+  "closed_at": "2026-12-05T17:57:38Z",
+  "merge_checked": "2026-12-05T18:06:08Z"
+}

@@ -1,0 +1,14 @@
+{
+  "key": "brain-python-squad-leftovers",
+  "repo": "brain",
+  "status": "verified",
+  "task_id": "2026-12-05-brain-6",
+  "dispatch": "e0e08d67a070",
+  "attempt": 1,
+  "session": "aaa5d178-4573-43a2-b88f-05e58ce90e1e",
+  "started": "2026-12-05T16:20:36Z",
+  "finished": "2026-12-05T16:28:02Z",
+  "reason": "bin/ship-run exit 1: ship-run: refused: the index holds staged changes; 2026-12-05-brain-6: verdict all-met-with-unverified, but not shipped",
+  "failures": 0,
+  "pid": null
+}

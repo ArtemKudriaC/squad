@@ -208,6 +208,35 @@ A worker run ends in one of three statuses (`squad_core::result`):
 - `squad status` prints the other rows first, then a `failed:`, `unmet:` and `verified:` group, each only when it has
   rows. `--json` gives each row's `status` by these names. `waiting_on_owner` counts all three.
 
+### Outcome label
+
+Beside its status, every finished attempt that has a run (`task_id` set) gets one outcome label, taken from files on
+disk and never from the worker's report or reason prose (`squad_core::result::outcome_label`). The first rule that holds wins:
+
+| label | when |
+|---|---|
+| `done` | `runs/<id>/SHIPPED.json` names a merge request (`mr_url`), the same test `ended` uses |
+| `format_refused` | the record's reason starts `bin/ship-run exit` and holds `refused:` |
+| `blocked` | the attempt has an `outcome` event `block`, or a worker's `decision@1` to the owner |
+| `interrupted` | the reaper ended the worker (its process died before its result; the reaper writes this label at once, so a verdict's reason cannot hide it), the attempt lost its lease, the status is `interrupted`, `stalled` or `stopped`, or the verdict passed and no ship ran |
+| `progressed_failed` | the run has a diff, and its verdict is unmet or missing |
+| `plan_only` | no diff, and `STATE.md` has a section past the claim's `## worktree`, or the session's transcript exists |
+| `did_nothing` | no diff, no plan, no transcript |
+
+- The diff comes from the worktree named in `STATE.md` `## worktree` (relative to the squad root, or absolute)
+  through `Ops::changed`: `git -C <worktree> status --porcelain` lists a tracked or untracked change, or lists none.
+  When the worktree is gone, is not its own checkout, or git fails, the diff is `runs/<id>/diff.patch`.
+- The watch pass appends one `outcome_label` event per finished attempt to the card's thread, actor `squad`:
+  `{"type": "outcome_label", "label", "why", "task_id", "dispatch", "attempt"}`. A pass that finds an event for the
+  record's `task_id`, `dispatch` and `attempt` writes nothing. An attempt that waits (`waits_owner`, `needs_owner`)
+  is not finished: it gets its label when it ends.
+- `squad status <p> --json` gives a finished row `outcome_label` from that event; a running row, or one with no event
+  for its current attempt, has no such key, which a JSON reader reads as null. The text form shows
+  `<key>: <status> [<label>] <reason>`. A reaped worker gets its label in the same pass that ends it.
+- The names are `outcome_label`, not `outcome`: a row's `outcome` and the `outcome` event already carry the end verb
+  (`complete`, `fail`, `block`, `release`, `cancel`) that Agent Cockpit, the owner board and the queue's block check
+  read. Both stay as they were.
+
 ## Queue
 
 `<project>/queue.json` holds one entry per card that cannot start yet:

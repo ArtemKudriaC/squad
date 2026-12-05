@@ -1,0 +1,36 @@
+{
+ "task_id": "2026-12-05-squad-21",
+ "repo": "squad",
+ "overall": "all-met",
+ "criteria": [
+  {
+   "name": "verify",
+   "status": "MET",
+   "why": "4 step(s), every one exit 0"
+  },
+  {
+   "name": "check",
+   "status": "MET",
+   "why": "green on the tree, red on HEAD (exit 101)"
+  },
+  {
+   "name": "adversarial-review",
+   "status": "MET",
+   "why": "the latest captured answer (20261205T172715858007Z-adversarial-review-a304dec22e8322276.md) says `open: none`"
+  },
+  {
+   "name": "runtime",
+   "status": "MET",
+   "why": "the repo boots nothing: no-runtime: an engine library and a CLI with no server to boot; the contract fixtures drive the binary in `test`."
+  }
+ ],
+ "not_verified": [],
+ "classes": [],
+ "suggested_checks": [],
+ "tested_sha": {
+  "base": "66688689600232118e3dfcdfac082cd93f3d0ed8",
+  "diff": "7af0df114998"
+ },
+ "done_condition": "Today a card that a newer -N card replaced stays failed or unmet on the board until the owner closes it by hand, and an orphaned card and the cards that wait on it sit there with no question to the owner. After this change the watch closes replaced cards when the replacement merges, and asks the owner restart or cancel once a day for each orphan and dead wait. These pass: cargo test --workspace, with a fixture per case: (1) when card <k>-N merges in the forge, the watch pass closes <k> and every <k>-M (M < N) whose status is failed, unmet, stopped or waiting, as cancelled with reason \"superseded: <k>-N, <PR link>\" and actor \"squad\"; (2) a replaced card that is running, or has an open PR, is not closed; (3) a card <k>-N that merges with no original or siblings closes nothing; (4) a card named like <k>-2 whose base key <k> belongs to another project is not touched; (5) once a day, for each card that is orphaned (card file, no worker record) and for each card whose after: names an orphaned, failed or cancelled card, the watch posts one decision@1 to the owner with actions [restart, cancel]; it posts it again only after that decision is answered and the state comes back; (6) the watch never restarts or cancels such a card itself; the owner's answer does it; (7) fixture: squad-needs-you-feed orphaned, with squad-chief-rules, squad-chief-dispatcher and squad-owner-answer-routing waiting on it: one question for the orphan, one for each dead wait, no action taken. docs/engine.md states both rules. CI green.. Evidence: cmd cargo test --workspace. Not verified: none.",
+ "judge": "bin/verdict-json"
+}

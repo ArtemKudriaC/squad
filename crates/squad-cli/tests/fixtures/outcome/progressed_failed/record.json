@@ -1,0 +1,14 @@
+{
+  "key": "perf-baseline-0-5-1",
+  "repo": "agent-cockpit",
+  "status": "failed",
+  "task_id": "2026-12-04-agent-cockpit-36",
+  "dispatch": "3da1b1da895d",
+  "attempt": 1,
+  "session": "00ddee6b-c631-4a54-9f04-662748e3d284",
+  "started": "2026-12-04T18:19:48Z",
+  "finished": "2026-12-04T19:54:06Z",
+  "reason": "2026-12-04-agent-cockpit-36: verdict unmet",
+  "failures": 1,
+  "pid": null
+}

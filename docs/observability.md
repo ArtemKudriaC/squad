@@ -96,6 +96,7 @@ stop or a lease loss is one `fence.move`, not two events.
 | Config apply | `config.applied` | old / new snapshot digest | `squad apply`; `data.diff` as `squad plan` prints it |
 | Budget crossed | `budget.reached` | none | the watcher, once per window and limit (marker in § 4's spend file) |
 | Board events (`message`, `reaction`, `resolve`, `reopen`, `command`) | same names | none | unchanged |
+| Attempt finished | `outcome_label` | none | the watcher, once per `task_id`, `dispatch` and `attempt`; `label` is one of seven, `why` the file fact behind it (engine.md § Outcome label) |
 
 The heartbeat renewal stays silent: it fires every few minutes and changes no state a reader needs.
 
