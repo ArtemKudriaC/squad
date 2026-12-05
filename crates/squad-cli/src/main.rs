@@ -54,7 +54,7 @@ fn main() -> ExitCode {
         Some("doctor") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => doctor(a.len() == 2),
         Some(
             "start" | "stop" | "rename" | "model" | "archive" | "channel" | "lead" | "wait"
-            | "report" | "unread" | "unarchive",
+            | "report" | "unread" | "unarchive" | "revive" | "snooze" | "schedule",
         ) => lead(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
@@ -1011,6 +1011,9 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                     Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
                     Err(e) => return io_fail(e),
                 }
+                squad_adapters::gaps::pass(&root, &p)
+                    .iter()
+                    .for_each(|l| println!("{l}"));
                 let more = looping && engine.watch_more(&p).unwrap_or(false);
                 if !more {
                     break;

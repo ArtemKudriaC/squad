@@ -853,6 +853,97 @@ impl<S: Store, C: Clock> Engine<S, C> {
         })
     }
 
+    pub fn card_reworks(&self, p: &str, desk: &dyn Desk, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut names = self.store.list(&format!("{p}/news"))?;
+        names.sort();
+        for key in names.iter().filter_map(|n| n.strip_suffix(".rework.md")) {
+            let w = self.record(p, key);
+            let status = text(&w, "status");
+            if matches!(status, "queued" | "running") || self.holder(p, key, ops)?.is_some() {
+                continue;
+            }
+            let Some(words) = self.store.take(&format!("{p}/news/{key}.rework.md"))? else {
+                continue;
+            };
+            let session = text(&w, "session");
+            if !matches!(status, "waits_owner" | "failed" | "stalled") || session.is_empty() {
+                let shown = |k: &str| match w.get(k).filter(|v| v.truthy()) {
+                    Some(v) => py_str(v),
+                    None if k == "session" => "none".into(),
+                    None => py_str(w.get(k).unwrap_or(&Value::Null)),
+                };
+                let why = format!(
+                    "no round to resume (status {}, session {}); the words wait in the card for its next run",
+                    shown("status"),
+                    shown("session")
+                );
+                self.journal_event(p, key, "rework", "squad", s(&why), Vec::new())?;
+                continue;
+            }
+            let said = String::from_utf8_lossy(&words)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let card = format!("{p}/cards/{key}.md");
+            let id = match queue_id(p, &w) {
+                q if q.is_empty() => format!("{p}:worker-{key}"),
+                q => q,
+            };
+            let repo = text(&w, "repo");
+            let i = o(vec![
+                ("id", s(&id)),
+                ("project", s(if repo.is_empty() { p } else { repo })),
+                (
+                    "source",
+                    o(vec![
+                        ("session_id", s(session)),
+                        ("task_id", get_or_null(&w, "task_id")),
+                        ("url", get_or_null(&w, "mr_url")),
+                    ]),
+                ),
+            ]);
+            let task = text(&w, "task_id");
+            // ponytail: a worker with no task_id has no run here; Python asks the AgentRunner adapter's find-run.
+            if !task.is_empty()
+                && !repo.is_empty()
+                && self.exists(&card)
+                && desk.runs().iter().any(|r| r == task)
+            {
+                desk.write(&format!("runs/{task}/card.md"), &self.text_of(&card))?;
+            }
+            let feedback = format!(
+                "the owner added words to the card {} after its contract froze; re-read the card and do a rework \
+                 round from it. The words: {said}",
+                ops.shown(&card)
+            );
+            let found = self
+                .rework(&i, &feedback, desk, ops)
+                .unwrap_or_else(|e| Found {
+                    status: "failed".into(),
+                    message: e.0,
+                });
+            let row = o(vec![
+                ("ts", s(&iso(self.clock.now()))),
+                ("id", s(&id)),
+                ("verb", s("rework")),
+                ("feedback", s(&said)),
+                ("kind", s("card")),
+                ("project", s(p)),
+                ("status", s(&found.status)),
+                ("message", s(&found.message)),
+                ("actor", s("owner")),
+            ]);
+            self.store.append(DECISIONS, &mut |_| line(&row))?;
+            self.journal_event(p, key, "rework", "squad", s(&found.message), Vec::new())?;
+            out.push(format!(
+                "{key}: a rework round from its card ({})",
+                found.message
+            ));
+        }
+        Ok(out)
+    }
+
     fn screenshots_kept(&self, i: &Value, ui: &Value, desk: &dyn Desk) -> Result<(), Exit> {
         let id = text(i, "id");
         let shots: Vec<String> = match ui.get("links") {

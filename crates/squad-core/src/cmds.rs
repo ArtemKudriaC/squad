@@ -361,7 +361,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(out)
     }
 
-    fn holder(&self, p: &str, key: &str, ops: &dyn Ops) -> io::Result<Option<Value>> {
+    pub(crate) fn holder(&self, p: &str, key: &str, ops: &dyn Ops) -> io::Result<Option<Value>> {
         let f = format!("{p}/locks/{key}");
         if !self.exists(&f) {
             return Ok(None);
@@ -1806,7 +1806,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(out)
     }
 
-    fn schedules_due(&self, p: &str, now: f64) -> io::Result<Vec<String>> {
+    pub fn schedules_due(&self, p: &str, now: f64, ops: &dyn Ops) -> io::Result<Vec<String>> {
         let f = format!("{p}/schedules.json");
         if !self.exists(&f) {
             return Ok(Vec::new());
@@ -1842,7 +1842,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         })?;
         let mut out = Vec::new();
         for e in fire {
-            // ponytail: a due schedule's message lands in its thread (else a new one) and wakes no session (Python's route).
             let id = py_str(e.get("id").unwrap_or(&Value::Null));
             let mut t = text(&e, "thread").to_string();
             if t.is_empty() || !self.exists(&self.journal(p, &t)) {
@@ -1859,12 +1858,60 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 text(&e, "text").to_string()
             };
             let who = if remind { "squad" } else { text(&e, "actor") };
-            let mentions = Value::Arr(e.get("actor").into_iter().cloned().collect());
-            let data = vec![("mentions", mentions), ("schedule", Value::str(&id))];
-            self.journal_event(p, &t, "message", who, Value::Str(said), data)?;
+            let mut named: Vec<String> = remind
+                .then(|| text(&e, "actor").to_string())
+                .into_iter()
+                .collect();
+            for m in Self::mention_names(&said) {
+                let m = if m == "you" { "owner".to_string() } else { m };
+                if !named.contains(&m) {
+                    named.push(m);
+                }
+            }
+            let mentions = Value::Arr(named.iter().map(|m| Value::str(m)).collect());
+            let schedule = if remind { Value::str(&id) } else { Value::Null };
+            let data = vec![("mentions", mentions), ("schedule", schedule)];
+            let n = self.journal_event(p, &t, "message", who, Value::Str(said.clone()), data)?;
+            // ponytail: a worker, a free channel's thread session and the one-off coordinator are not woken; Python's route does.
+            let mut to: Vec<String> = named
+                .into_iter()
+                .filter(|m| m != who && m != "owner")
+                .collect();
+            if who == "owner" && to.is_empty() {
+                to.push(self.schedule_partner(p));
+            }
+            for m in &to {
+                let Some(q) = m.strip_prefix("lead-").or(m.strip_prefix("coordinator-")) else {
+                    continue;
+                };
+                let repos = lead_repos(&self.text_of(&format!("{q}/SQUAD.md")));
+                if repos.is_empty() {
+                    continue;
+                }
+                let inbox = format!(
+                    "{q}/inbox/{}-{p}-{t}-{n}-{}.md",
+                    self.clock.stamp(now),
+                    ops.hex4()
+                );
+                let body = format!(
+                    "squad: {who} in #{p}, thread {t}, message {n}:\n\n{}\n\n\
+                     Answer in the thread: bin/squad post {p} {t} \"<reply>\"\n",
+                    said.trim()
+                );
+                self.store.write(&inbox, body.as_bytes())?;
+            }
             out.push(format!("schedule {id}: sent"));
         }
         Ok(out)
+    }
+
+    fn schedule_partner(&self, p: &str) -> String {
+        let repos = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
+        match (repos.is_empty(), self.lead_ref(p).0.is_empty()) {
+            (true, _) => String::new(),
+            (false, true) => format!("coordinator-{p}"),
+            (false, false) => format!("lead-{p}"),
+        }
     }
 
     fn coordinator_done(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
@@ -2087,7 +2134,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.slept(p, &mut seen, now)?;
         let mut out = self.leases_due(p, now, host, ops)?;
         out.extend(self.released(p, ops)?);
-        // ponytail: the owner's words in news/<key>.rework.md wait; Python's watcher starts a rework round from them.
         out.extend(self.rework_rounds(p, ops)?);
         for mut w in self.workers(p)? {
             let k = text(&w, "key").to_string();
@@ -2139,9 +2185,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let runner = self.pipeline(p).worker;
         out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
         out.extend(self.advance(p, host, ops)?);
-        out.extend(self.schedules_due(p, now)?);
+        out.extend(self.schedules_due(p, now, ops)?);
         out.extend(self.coordinator_done(p, ops)?);
-        // ponytail: a sleeping lead is not woken when a worker finishes (Python's rouse); its next start reads the news.
         self.status(p, host.forge, lead)?;
         Ok(out)
     }
@@ -2208,6 +2253,291 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .iter()
             .any(|e| !["after", "waits_owner", "start"].contains(&e.kind.as_str()));
         Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched || queued)
+    }
+
+    fn local_offset(&self, t: f64) -> f64 {
+        let st = self.clock.stamp(t);
+        let at = |r: std::ops::Range<usize>| st.get(r).unwrap_or("00");
+        let local = format!(
+            "{}-{}-{}T{}:{}:{}Z",
+            at(0..4),
+            at(4..6),
+            at(6..8),
+            at(9..11),
+            at(11..13),
+            at(13..15)
+        );
+        crate::epoch(&local).map_or(0.0, |l| l - t.floor())
+    }
+
+    fn local_epoch(&self, date: &str, hh: i64, mm: i64) -> Option<f64> {
+        let naive = crate::epoch(&format!("{date}T{hh:02}:{mm:02}:00Z"))?;
+        let before = self.local_offset(naive - 86400.0);
+        let after = self.local_offset(naive + 86400.0);
+        let holds = |o: f64| self.local_offset(naive - o) == o;
+        Some(
+            naive
+                - if !holds(before) && holds(after) {
+                    after
+                } else {
+                    before
+                },
+        )
+    }
+
+    pub fn when(&self, spec: &str, now: f64) -> Option<f64> {
+        let num = |s: &str, lo: usize, hi: usize| {
+            (s.len() >= lo && s.len() <= hi && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<i64>().ok())
+                .flatten()
+        };
+        let unit = |c: char| match c {
+            'm' => Some(60.0),
+            'h' => Some(3600.0),
+            'd' => Some(86400.0),
+            _ => None,
+        };
+        if let Some(u) = spec.chars().last().and_then(unit) {
+            if let Some(n) = num(&spec[..spec.len() - 1], 1, 18) {
+                return Some(now + n as f64 * u);
+            }
+        }
+        let clock = |s: &str| {
+            let (h, m) = s.split_once(':')?;
+            let (h, m) = (num(h, 1, 2)?, num(m, 1, 2)?);
+            (h < 24 && m < 60).then_some((h, m))
+        };
+        if let Some((h, m)) = clock(spec) {
+            let today = &crate::iso(now + self.local_offset(now))[..10];
+            let d = self.local_epoch(today, h, m)?;
+            return Some(if d > now {
+                d
+            } else {
+                self.local_epoch(&crate::iso(d + self.local_offset(d) + 86400.0)[..10], h, m)?
+            });
+        }
+        let (day, hm) = match spec.split_once('T') {
+            Some((d, t)) => (d, clock(t)?),
+            None => (spec, (0, 0)),
+        };
+        let mut parts = day.split('-');
+        let (y, mo, d) = (
+            num(parts.next()?, 4, 4)?,
+            num(parts.next()?, 1, 2)?,
+            num(parts.next()?, 1, 2)?,
+        );
+        if parts.next().is_some() || !(1..=12).contains(&mo) || d < 1 {
+            return None;
+        }
+        let date = format!("{y:04}-{mo:02}-{d:02}");
+        let t = self.local_epoch(&date, hm.0, hm.1)?;
+        (crate::iso(t + self.local_offset(t))[..10] == date).then_some(t)
+    }
+
+    fn mention_names(said: &str) -> Vec<String> {
+        // ponytail: a copy of board.rs's mention scan and member check, private to board.rs; ceiling: one shared pub(crate) check.
+        let cs: Vec<char> = said.chars().collect();
+        let name_char = |c: &&char| c.is_ascii_lowercase() || c.is_ascii_digit() || **c == '-';
+        let (mut out, mut i) = (Vec::new(), 0);
+        while i < cs.len() {
+            let free = i == 0 || !(cs[i - 1].is_alphanumeric() || "_.@/".contains(cs[i - 1]));
+            let first = cs
+                .get(i + 1)
+                .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+            if cs[i] != '@' || !free || !first {
+                i += 1;
+                continue;
+            }
+            let name: String = cs[i + 1..].iter().take(81).take_while(name_char).collect();
+            i += 1 + name.chars().count();
+            out.push(name);
+        }
+        out
+    }
+
+    fn unknown_member(&self, p: &str, said: &str) -> Option<String> {
+        Self::mention_names(said).into_iter().find(|name| {
+            let (kind, rest) = name.split_once('-').unwrap_or((name, ""));
+            let known = matches!(name.as_str(), "you" | "owner" | "reviewer" | "ci")
+                || matches!(kind, "lead" | "coordinator")
+                    && slug(rest, 81)
+                    && self.exists(&format!("{rest}/SQUAD.md"))
+                || kind == "worker"
+                    && slug(rest, 81)
+                    && self.exists(&format!("{p}/cards/{rest}.md"));
+            !known
+        })
+    }
+
+    fn project_named(&self, p: &str) -> Result<(), Exit> {
+        if self.exists(&format!("{p}/SQUAD.md")) {
+            return Ok(());
+        }
+        Err(Exit(format!(
+            "squad: no project {p}: start it with /squad {p}, bin/squad start {p} or bin/squad channel {p}"
+        )))
+    }
+
+    pub fn snooze(&self, p: &str, t: &str, until: &str, ops: &dyn Ops) -> Result<Value, Exit> {
+        self.project_named(p)?;
+        if ops.actor() != "owner" {
+            return Err(Exit(
+                "squad: snooze is the owner's: it shapes their inbox".into(),
+            ));
+        }
+        let known = slug(t, 81)
+            && (self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md")));
+        if !known {
+            return Err(Exit(format!("squad: no thread {t} in #{p}")));
+        }
+        let t = self.thread(p, t);
+        let Some(at) = self.when(until, self.clock.now()) else {
+            return Err(Exit(
+                "squad: snooze until <n>m|h|d, HH:MM or YYYY-MM-DD[THH:MM]".into(),
+            ));
+        };
+        self.locked(&format!("{p}/board.json"), |b| {
+            let mut snoozed = or_empty(b.get("snoozed"));
+            snoozed.set(&t, Value::str(&iso(at)));
+            b.set("snoozed", snoozed);
+            Ok(())
+        })?;
+        Ok(Value::Obj(vec![
+            ("project".into(), Value::str(p)),
+            ("thread".into(), Value::Str(t)),
+            ("snoozed".into(), Value::str(&iso(at))),
+        ]))
+    }
+
+    pub fn schedule(
+        &self,
+        p: &str,
+        action: &str,
+        args: &[String],
+        ops: &dyn Ops,
+    ) -> Result<Value, Exit> {
+        self.project_named(p)?;
+        let f = format!("{p}/schedules.json");
+        match (action, args.first()) {
+            ("list", _) => Ok(fence::read(&self.store, &f)
+                .get("items")
+                .cloned()
+                .unwrap_or(Value::Arr(Vec::new()))),
+            ("rm", Some(id)) => {
+                self.locked(&f, |s| {
+                    let mut items = match s.get("items") {
+                        Some(Value::Arr(a)) => a.clone(),
+                        _ => Vec::new(),
+                    };
+                    items.retain(|e| text(e, "id") != id);
+                    s.set("items", Value::Arr(items));
+                    Ok(())
+                })?;
+                Ok(Value::Obj(vec![
+                    ("project".into(), Value::str(p)),
+                    ("removed".into(), Value::str(id)),
+                ]))
+            }
+            ("add", _) => self.schedule_add(p, &args.join(" "), ops),
+            _ => Err(Exit(
+                "usage: bin/squad schedule <project> add <when> <text> | list | rm <id>".into(),
+            )),
+        }
+    }
+
+    fn schedule_add(&self, p: &str, spec: &str, ops: &dyn Ops) -> Result<Value, Exit> {
+        let bad = || {
+            Exit(
+                "squad: a schedule is `every <n>m|h|d [HH:MM] <text>`, `in <n>m|h|d <text>` or \
+                  `at <HH:MM|YYYY-MM-DD[THH:MM]> <text>`"
+                    .into(),
+            )
+        };
+        let spec = spec.trim();
+        let now = self.clock.now();
+        let w: Vec<&str> = spec.split_whitespace().collect();
+        let amount = |s: &str| {
+            let u = match s.chars().last()? {
+                'm' => 60.0,
+                'h' => 3600.0,
+                'd' => 86400.0,
+                _ => return None,
+            };
+            let n = &s[..s.len() - 1];
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| n.parse::<f64>().ok().map(|n| n * u))?
+        };
+        let rest = |k: usize| {
+            let mut s = spec;
+            for word in &w[..k] {
+                s = s.trim_start()[word.len()..].trim_start();
+            }
+            s.to_string()
+        };
+        let clock = |s: &str| {
+            let (h, m) = s.split_once(':')?;
+            (h.len() <= 2
+                && !h.is_empty()
+                && m.len() == 2
+                && (h.to_owned() + m).bytes().all(|b| b.is_ascii_digit()))
+            .then(|| {
+                (
+                    h.parse::<i64>().unwrap_or(99),
+                    m.parse::<i64>().unwrap_or(99),
+                )
+            })
+        };
+        let (every, first, said) = match w.as_slice() {
+            ["every", n, t, _, ..] if amount(n).is_some() && clock(t).is_some() => {
+                let (h, m) = clock(t).unwrap_or((99, 99));
+                let first = (h < 24 && m < 60)
+                    .then(|| self.when(&format!("{h:02}:{m:02}"), now))
+                    .flatten();
+                (amount(n), first, rest(3))
+            }
+            ["every", n, _, ..] if amount(n).is_some() => {
+                (amount(n), amount(n).map(|e| now + e), rest(2))
+            }
+            ["in", n, _, ..] if amount(n).is_some() => (None, amount(n).map(|e| now + e), rest(2)),
+            ["at", t, _, ..] => (None, self.when(t, now), rest(2)),
+            _ => return Err(bad()),
+        };
+        let Some(first) = first.filter(|_| every.is_none_or(|e| e >= 60.0)) else {
+            return Err(bad());
+        };
+        if let Some(name) = self.unknown_member(p, &said) {
+            return Err(Exit(format!(
+                "squad: no member @{name} in #{p}: @you, @lead-<project>, @coordinator-<project>, \
+                 @worker-<card>, @reviewer, @ci"
+            )));
+        }
+        let entry = Value::Obj(vec![
+            (
+                "id".into(),
+                Value::Str(format!("s-{}-{}", now as i64, ops.hex4())),
+            ),
+            ("spec".into(), Value::str(spec)),
+            ("text".into(), Value::Str(said)),
+            ("actor".into(), Value::Str(ops.actor())),
+            (
+                "every".into(),
+                every.map_or(Value::Null, |e| Value::int(e as i64)),
+            ),
+            ("next".into(), Value::Str(iso(first))),
+            ("thread".into(), Value::Null),
+            ("remind".into(), Value::Bool(false)),
+        ]);
+        self.locked(&format!("{p}/schedules.json"), |s| {
+            let mut items = match s.get("items") {
+                Some(Value::Arr(a)) => a.clone(),
+                _ => Vec::new(),
+            };
+            items.push(entry.clone());
+            s.set("items", Value::Arr(items));
+            Ok(())
+        })?;
+        ops.watcher(p);
+        Ok(entry)
     }
 
     pub fn next_schedule(&self, p: &str) -> f64 {
