@@ -176,6 +176,41 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
     }
 
+    pub fn pipeline(&self, p: &str) -> Pipeline {
+        let (cfg, lines, mut pl) = self.project(p).unwrap_or_default();
+        let named = |k: &str| lines.iter().any(|(l, _)| l == k);
+        if !named("spec.pipeline.worker") {
+            pl.worker = cfg.worker_command;
+        }
+        if !named("spec.pipeline.forge") {
+            pl.forge = Vec::new();
+        }
+        if !named("spec.pipeline.hooks.lease") {
+            pl.hooks_lease = Vec::new();
+        }
+        pl
+    }
+
+    pub fn in_runs<'a>(
+        &self,
+        p: &str,
+        forge: &'a dyn crate::queue::Forge,
+    ) -> crate::queue::InRuns<'a> {
+        crate::queue::InRuns {
+            inner: forge,
+            runs: self.pipeline(p).runs,
+        }
+    }
+
+    pub fn lease_hook_env(&self, p: &str, key: &str) -> Option<(String, String)> {
+        let words = self.pipeline(p).hooks_lease;
+        let filled: Vec<String> = words
+            .iter()
+            .map(|w| w.replace("{project}", p).replace("{key}", key))
+            .collect();
+        (!filled.is_empty()).then(|| ("SQUAD_LEASE_HOOK".to_string(), filled.join(" ")))
+    }
+
     pub fn settings(
         &self,
         p: &str,

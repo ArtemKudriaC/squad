@@ -28,6 +28,9 @@ pub trait Forge {
         out
     }
     fn shipped_mr(&self, task_id: &str) -> Option<String>;
+    fn shipped_mr_in(&self, _runs: &str, task_id: &str) -> Option<String> {
+        self.shipped_mr(task_id)
+    }
     fn run_file(&self, _task_id: &str, _file: &str) -> Value {
         Value::Obj(Vec::new())
     }
@@ -36,6 +39,53 @@ pub trait Forge {
     }
     fn run_text(&self, _task_id: &str, _file: &str) -> String {
         String::new()
+    }
+    fn run_file_in(&self, _runs: &str, task_id: &str, file: &str) -> Value {
+        self.run_file(task_id, file)
+    }
+    fn run_has_in(&self, _runs: &str, task_id: &str, file: &str) -> bool {
+        self.run_has(task_id, file)
+    }
+    fn run_text_in(&self, _runs: &str, task_id: &str, file: &str) -> String {
+        self.run_text(task_id, file)
+    }
+}
+
+pub struct InRuns<'a> {
+    pub inner: &'a dyn Forge,
+    pub runs: String,
+}
+
+impl Forge for InRuns<'_> {
+    fn mr_state(&self, repo: &str, url: &str) -> Option<String> {
+        self.inner.mr_state(repo, url)
+    }
+    fn mr_states(&self, asks: &[(String, String)], limit: usize) -> MrStates {
+        self.inner.mr_states(asks, limit)
+    }
+    fn shipped_mr(&self, task_id: &str) -> Option<String> {
+        self.inner.shipped_mr_in(&self.runs, task_id)
+    }
+    fn run_file(&self, task_id: &str, file: &str) -> Value {
+        self.inner.run_file_in(&self.runs, task_id, file)
+    }
+    fn run_has(&self, task_id: &str, file: &str) -> bool {
+        self.inner.run_has_in(&self.runs, task_id, file)
+    }
+    fn run_text(&self, task_id: &str, file: &str) -> String {
+        self.inner.run_text_in(&self.runs, task_id, file)
+    }
+    fn shipped_mr_in(&self, runs: &str, task_id: &str) -> Option<String> {
+        self.inner.shipped_mr_in(runs, task_id)
+    }
+    fn run_file_in(&self, runs: &str, task_id: &str, file: &str) -> Value {
+        self.inner.run_file_in(runs, task_id, file)
+    }
+    fn run_has_in(&self, runs: &str, task_id: &str, file: &str) -> bool {
+        self.inner.run_has_in(runs, task_id, file)
+    }
+    fn run_text_in(&self, runs: &str, task_id: &str, file: &str) -> String {
+        self.inner.run_text_in(runs, task_id, file)
     }
 }
 
@@ -256,6 +306,10 @@ pub(crate) fn unmerged(k: &str, status: &str) -> String {
     format!("after {k}, which has not merged ({shown})")
 }
 
+pub(crate) fn k_project<'a>(p: &'a str, k: &'a str) -> &'a str {
+    k.split_once('/').map_or(p, |(q, _)| q)
+}
+
 pub(crate) fn after_url(w: &Value, forge: &dyn Forge) -> Option<String> {
     match (text(w, "mr_url"), text(w, "task_id")) {
         ("", "") => None,
@@ -463,7 +517,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             let pid = w.get("pid").and_then(Value::as_f64);
             if !pid.is_some_and(|pid| host.launch.alive(pid as i64)) {
-                let (end, why) = crate::result::ended(&w, DIED, host.forge);
+                let (end, why) = crate::result::ended(&w, DIED, &self.in_runs(p, host.forge));
                 self.stop_worker(p, &key, &w, end, &why, host)?;
                 steps.push(Step::Note(format!("{key}: died")));
             }
@@ -609,8 +663,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(())
     }
 
-    pub(crate) fn ended_early(&self, w: &Value, host: &Host) -> bool {
-        !text(w, "session").is_empty() && !crate::result::judged(w, host.forge)
+    pub(crate) fn ended_early(&self, p: &str, w: &Value, host: &Host) -> bool {
+        !text(w, "session").is_empty() && !crate::result::judged(w, &self.in_runs(p, host.forge))
     }
 
     pub fn tick_loop(
@@ -859,7 +913,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if text(&w, "status") == "done" {
             return true;
         }
-        let Some(url) = after_url(&w, forge) else {
+        let Some(url) = after_url(&w, &self.in_runs(k_project(p, key), forge)) else {
             return false;
         };
         (0..FORGE_TRIES)
@@ -888,14 +942,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
         host: &Host,
     ) -> io::Result<Result<(), String>> {
         let cfg = match self.config(p) {
-            Ok(c) if c.worker_command.is_empty() => {
-                return Ok(Err(format!(
-                    "no worker command; set spec.worker.command in {p}/squad.yaml, then run squad apply {p}"
-                )))
-            }
             Ok(c) => c,
             Err(e) => return Ok(Err(e.to_string())),
         };
+        let worker = self.pipeline(p).worker;
+        if worker.is_empty() {
+            return Ok(Err(format!(
+                    "no worker command; set spec.worker.command in {p}/squad.yaml, then run squad apply {p}"
+                )));
+        }
         let wf = format!("{p}/workers/{key}.json");
         let field = |k: &str| old.get(k).cloned().unwrap_or(Value::Null);
         let queued = text(old, "status") == "queued";
@@ -907,10 +962,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let mut as_prior = old.clone();
         as_prior.set("status", prior.clone());
         let cut = prior.as_str() == Some("interrupted")
-            || prior.as_str() == Some("failed") && self.ended_early(&as_prior, host);
+            || prior.as_str() == Some("failed") && self.ended_early(p, &as_prior, host);
         let again = cut && (n as f64) < cfg.limits.restart_max;
         let session = text(old, "session");
-        let mut argv = cfg.worker_command.clone();
+        let mut argv = worker;
         // ponytail: no check that the session's transcript exists before a resume, as Python's transcript_id.
         if again && !session.is_empty() {
             argv.extend(
@@ -925,7 +980,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
             RandomState::new().hash_one((p, key, now.to_bits())) & 0xffff_ffff_ffff
         );
         let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
-        let spent = crate::result::failures(old, host.forge) >= cfg.limits.max_failures;
+        let spent =
+            crate::result::failures(old, &self.in_runs(p, host.forge)) >= cfg.limits.max_failures;
         let mut data = without(
             old,
             &["hold", "reason", "finished", "sim", "sim_udid", "task_id"],
@@ -980,6 +1036,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
+        env.extend(self.lease_hook_env(p, key));
         for k in ["model", "effort", "runner"] {
             if let Some(v) = model
                 .get(k)

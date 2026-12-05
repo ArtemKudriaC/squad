@@ -1,7 +1,8 @@
-use squad_core::config::{check_paths, parse_machine, ConfigError, Machine};
+use squad_core::config::{check_paths, parse_machine, ConfigError, Machine, Pipeline};
 use squad_core::json::{dumps, parse, Value};
+use squad_core::ports::WorkerLiveness;
 use squad_core::queue::{Forge, Launch, Load, MrStates};
-use squad_core::{slug, Clock, Store};
+use squad_core::{slug, Clock, Engine, Store};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -258,18 +259,84 @@ extern "C" {
 }
 
 pub fn lease_hook_output(p: &str, key: &str, words: &str) -> String {
-    let context = format!(
-        "squad: words were added to your card {STATE_DIR}/{p}/cards/{key}.md since your last step, and your \
-         contract is not frozen yet: re-read the card and follow them.\n{words}"
-    );
-    let inner = Value::Obj(vec![
-        ("hookEventName".into(), Value::str("PostToolUse")),
-        ("additionalContext".into(), Value::Str(context)),
-    ]);
-    dumps(
-        &Value::Obj(vec![("hookSpecificOutput".into(), inner)]),
-        None,
-    )
+    lease_hook_output_by(&ClaudeCode::from_env(), p, key, words)
+}
+
+pub fn lease_hook_output_by(live: &dyn WorkerLiveness, p: &str, key: &str, words: &str) -> String {
+    live.lease_note(&format!("{STATE_DIR}/{p}/cards/{key}.md"), words)
+}
+
+pub struct ClaudeCode {
+    pub home: PathBuf,
+}
+
+impl ClaudeCode {
+    pub fn from_env() -> Self {
+        ClaudeCode {
+            home: home().unwrap_or_default(),
+        }
+    }
+
+    fn projects(&self) -> Vec<PathBuf> {
+        if self.home.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        fs::read_dir(self.home.join(".claude/projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|d| d.path())
+            .collect()
+    }
+}
+
+impl WorkerLiveness for ClaudeCode {
+    fn lease_note(&self, card: &str, words: &str) -> String {
+        let context = format!(
+            "squad: words were added to your card {card} since your last step, and your \
+             contract is not frozen yet: re-read the card and follow them.\n{words}"
+        );
+        let inner = Value::Obj(vec![
+            ("hookEventName".into(), Value::str("PostToolUse")),
+            ("additionalContext".into(), Value::Str(context)),
+        ]);
+        dumps(
+            &Value::Obj(vec![("hookSpecificOutput".into(), inner)]),
+            None,
+        )
+    }
+
+    fn transcript_since(&self, session: &str, since: f64) -> bool {
+        self.projects().iter().any(|dir| {
+            let subs = fs::read_dir(dir.join(session).join("subagents"))
+                .map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            newer(&dir.join(format!("{session}.jsonl")), since)
+                || subs.iter().any(|f| newer(f, since))
+        })
+    }
+
+    fn transcript_bytes(&self, session: &str) -> u64 {
+        self.projects()
+            .iter()
+            .map(|d| file_size(&d.join(format!("{session}.jsonl"))))
+            .sum()
+    }
+}
+
+fn newer(f: &Path, since: f64) -> bool {
+    fs::metadata(f)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .is_some_and(|d| d.as_secs_f64() > since)
+}
+
+pub fn file_size(f: &Path) -> u64 {
+    fs::metadata(f)
+        .ok()
+        .filter(|m| m.is_file())
+        .map_or(0, |m| m.len())
 }
 
 pub struct SystemLoad;
@@ -333,9 +400,14 @@ impl Launch for CommandLaunch {
             .state
             .join(p)
             .join("logs")
-            .join(format!("{key}.drain.log"));
+            .join(format!("{key}.worker.log"));
         let open = || -> io::Result<File> {
             fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
+            let old_name = log.with_file_name(format!("{key}.drain.log"));
+            if !log.exists() && fs::symlink_metadata(&old_name).is_ok_and(|m| m.is_file()) {
+                fs::rename(&old_name, &log)?;
+            }
+            let _ = std::os::unix::fs::symlink(format!("{key}.worker.log"), old_name);
             OpenOptions::new().append(true).create(true).open(&log)
         };
         let (out, err) = match open().and_then(|f| Ok((f.try_clone()?, f))) {
@@ -368,7 +440,7 @@ impl Launch for CommandLaunch {
     }
 
     fn working(&self, w: &Value, since: f64) -> bool {
-        self.busy(w) || grew(&self.root, w, since)
+        self.working_with(&ClaudeCode::from_env(), w, since)
     }
 
     fn busy(&self, w: &Value) -> bool {
@@ -409,41 +481,24 @@ pub fn live_child(ps: &str, pid: i64) -> bool {
     false
 }
 
-fn grew(root: &Path, w: &Value, since: f64) -> bool {
-    let newer = |f: &Path| {
-        fs::metadata(f)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .is_some_and(|d| d.as_secs_f64() > since)
-    };
+impl CommandLaunch {
+    pub fn working_with(&self, live: &dyn WorkerLiveness, w: &Value, since: f64) -> bool {
+        self.busy(w) || grew(live, &self.root, w, since)
+    }
+}
+
+fn grew(live: &dyn WorkerLiveness, root: &Path, w: &Value, since: f64) -> bool {
     let log = w
         .get("log")
         .and_then(Value::as_str)
         .filter(|l| !l.is_empty());
-    if log.is_some_and(|l| newer(&root.join(l))) {
+    if log.is_some_and(|l| newer(&root.join(l), since)) {
         return true;
     }
-    let Some(session) = w
-        .get("session")
+    w.get("session")
         .and_then(Value::as_str)
         .filter(|s| slug_id(s))
-    else {
-        return false;
-    };
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let Ok(projects) = fs::read_dir(home.join(".claude/projects")) else {
-        return false;
-    };
-    projects.flatten().any(|d| {
-        let dir = d.path();
-        let subs = fs::read_dir(dir.join(session).join("subagents"))
-            .map(|r| r.flatten().map(|e| e.path()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        newer(&dir.join(format!("{session}.jsonl"))) || subs.iter().any(|f| newer(f))
-    })
+        .is_some_and(|s| live.transcript_since(s, since))
 }
 
 fn slug_id(s: &str) -> bool {
@@ -561,6 +616,12 @@ pub fn pass_command(
 }
 
 pub const FORGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub fn forge_command<S: Store, C: Clock>(engine: &Engine<S, C>, p: &str) -> Option<String> {
+    std::env::var("SQUAD_FORGE_COMMAND")
+        .ok()
+        .or_else(|| Some(engine.pipeline(p).forge.join(" ")).filter(|c| !c.is_empty()))
+}
 
 pub struct AdapterForge {
     pub root: PathBuf,
@@ -696,7 +757,11 @@ impl Forge for AdapterForge {
     }
 
     fn shipped_mr(&self, task_id: &str) -> Option<String> {
-        self.run_file(task_id, "SHIPPED.json")
+        self.shipped_mr_in(&Pipeline::default().runs, task_id)
+    }
+
+    fn shipped_mr_in(&self, runs: &str, task_id: &str) -> Option<String> {
+        self.run_file_in(runs, task_id, "SHIPPED.json")
             .get("mr_url")?
             .as_str()
             .filter(|u| !u.is_empty())
@@ -704,23 +769,35 @@ impl Forge for AdapterForge {
     }
 
     fn run_file(&self, task_id: &str, file: &str) -> Value {
-        let f = self.root.join("runs").join(task_id).join(file);
+        self.run_file_in(&Pipeline::default().runs, task_id, file)
+    }
+
+    fn run_text(&self, task_id: &str, file: &str) -> String {
+        self.run_text_in(&Pipeline::default().runs, task_id, file)
+    }
+
+    fn run_has(&self, task_id: &str, file: &str) -> bool {
+        self.run_has_in(&Pipeline::default().runs, task_id, file)
+    }
+
+    fn run_file_in(&self, runs: &str, task_id: &str, file: &str) -> Value {
+        let f = self.root.join(runs).join(task_id).join(file);
         match fs::read_to_string(f).map(|t| parse(&t)) {
             Ok(Ok(v @ Value::Obj(_))) if slug(task_id, 120) => v,
             _ => Value::Obj(Vec::new()),
         }
     }
 
-    fn run_text(&self, task_id: &str, file: &str) -> String {
-        let f = self.root.join("runs").join(task_id).join(file);
+    fn run_text_in(&self, runs: &str, task_id: &str, file: &str) -> String {
+        let f = self.root.join(runs).join(task_id).join(file);
         match fs::read(f) {
             Ok(b) if slug(task_id, 120) => String::from_utf8_lossy(&b).into_owned(),
             _ => String::new(),
         }
     }
 
-    fn run_has(&self, task_id: &str, file: &str) -> bool {
-        slug(task_id, 120) && self.root.join("runs").join(task_id).join(file).is_file()
+    fn run_has_in(&self, runs: &str, task_id: &str, file: &str) -> bool {
+        slug(task_id, 120) && self.root.join(runs).join(task_id).join(file).is_file()
     }
 }
 
