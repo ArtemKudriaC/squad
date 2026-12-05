@@ -1,0 +1,3 @@
+{"n": 2, "ts": "2026-12-03T09:29:23Z", "thread": "compaction-diff-check-2", "actor": "worker-compaction-diff-check-2", "type": "state", "status": "running"}
+{"n": 5, "ts": "2026-12-03T10:09:26Z", "thread": "compaction-diff-check-2", "actor": "worker-compaction-diff-check-2", "type": "state", "text": "2026-12-03-app-3: verdict unmet", "status": "failed"}
+{"n": 8, "ts": "2026-12-03T11:54:34Z", "thread": "compaction-diff-check-2", "actor": "worker-compaction-diff-check-2", "type": "mr", "text": "https://forge.example/app/pull/134"}
