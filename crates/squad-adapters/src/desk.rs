@@ -26,7 +26,7 @@ fn on_path(prog: &str) -> bool {
 }
 
 impl SystemDesk {
-    // ponytail: no 120 s timeout on a forge command (Python's forge_run has one); a hung gh or glab hangs decide.
+    // ponytail: no timeout on a forge command; a hung gh or glab hangs decide.
     fn forge_run(&self, repo: &str, argv: &[&str]) -> Result<(), String> {
         let mut cmd = Command::new(argv[0]);
         cmd.args(&argv[1..]);

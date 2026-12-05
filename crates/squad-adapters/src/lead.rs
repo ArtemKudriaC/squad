@@ -277,7 +277,7 @@ impl Lead {
                 term(pid as i64);
             }
         }
-        // ponytail: Python's revive marks dead workers interrupted at once; here the watcher's lease reap (Engine::reap) requeues them once their lease runs out.
+        // ponytail: revive does not mark dead workers interrupted; the watcher's lease reap (Engine::reap) requeues them once their lease runs out.
         let Some(full) = transcript_id(sid) else {
             return Ok(format!(
                 "{p}: the lead {sid} is gone and has no transcript to continue; bin/squad start {p} starts a new one"
@@ -464,7 +464,7 @@ fn alive_in(listed: &Option<Vec<Value>>, sid: &str) -> Option<bool> {
             .iter()
             .any(|k| x.get(k).and_then(Value::as_str) == Some(sid))
     });
-    // ponytail: a live process whose login expired counts as alive here; Python's session() reads its transcript too.
+    // ponytail: a live process whose login expired counts as alive; its transcript is not read.
     Some(
         a.and_then(|a| a.get("pid"))
             .and_then(Value::as_f64)
@@ -627,12 +627,12 @@ impl Lead {
             return Err(Exit("usage: bin/squad tell <project> <text>".into()));
         }
         if said.starts_with('/') {
-            // ponytail: Python's post runs a slash command sent to a free channel; here it goes through bin/squad post.
+            // ponytail: a slash command sent to a free channel is not run; it goes through bin/squad post.
             return Err(Exit(format!(
                 "squad: a command in #{p} goes through bin/squad post {p} - {said}"
             )));
         }
-        // ponytail: @mentions and the owner's file paths are not parsed as Python's post does; the thread's session reads them.
+        // ponytail: @mentions and the owner's file paths are not parsed; the thread's session reads them.
         let owner = !self.ops.agent();
         let who = if owner {
             "owner".to_string()
@@ -745,7 +745,7 @@ impl Lead {
             }
             Some(false) => {}
         }
-        // ponytail: dead workers are not marked interrupted as Python's revive_one does; the watch's lease reap requeues them.
+        // ponytail: dead workers are not marked interrupted; the watch's lease reap requeues them.
         let Some(full) = transcript_id(&sid) else {
             return format!("{p}: the lead {sid} is gone and has no transcript to continue; bin/squad start {p} starts a new one");
         };
@@ -1457,7 +1457,7 @@ pub struct Part {
     pub text: String,
 }
 
-// ponytail: no timeout on `git show`; Python gives it 10 s. A local HEAD read does not hang.
+// ponytail: no timeout on `git show`; a local HEAD read does not hang.
 pub fn head_text(root: &Path, rel: &str) -> Option<String> {
     let o = Command::new("git")
         .arg("-C")

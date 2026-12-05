@@ -968,7 +968,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let again = cut && (n as f64) < cfg.limits.restart_max;
         let session = text(old, "session");
         let mut argv = worker;
-        // ponytail: no check that the session's transcript exists before a resume, as Python's transcript_id.
+        // ponytail: no check that the session's transcript exists before a resume.
         if again && !session.is_empty() {
             argv.extend(
                 cfg.worker_resume

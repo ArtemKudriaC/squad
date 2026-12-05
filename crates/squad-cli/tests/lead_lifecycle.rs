@@ -137,7 +137,7 @@ fn one_line_refusal(r: &Run) {
 }
 
 #[test]
-fn start_records_the_lead_as_python_does_and_a_second_start_on_a_live_lead_changes_nothing() {
+fn start_records_the_lead_as_recorded_and_a_second_start_on_a_live_lead_changes_nothing() {
     let root = tmp("start");
     put(&root, "p/SQUAD.md", SQUAD_MD);
     put(

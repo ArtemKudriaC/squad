@@ -162,7 +162,7 @@ fn plus_one(v: Option<&Value>) -> Value {
             Ok(n) => Value::Num((n + 1).to_string()),
             Err(_) => Value::Num(py_float(v.and_then(Value::as_f64).unwrap_or(0.0) + 1.0)),
         },
-        // ponytail: Python raises TypeError on a non-number count; here it restarts at 1.
+        // ponytail: a non-number count restarts at 1 instead of failing.
         Some(_) => Value::int(1),
     }
 }

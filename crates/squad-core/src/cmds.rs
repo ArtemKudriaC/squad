@@ -753,7 +753,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 }
                 self.save(&format!("{p}/restarts.json"), &restarts)?;
             }
-            // ponytail: no simulator clone per worker (Python's sim_slot); an iOS worker uses the shared simulator.
+            // ponytail: no simulator clone per worker; an iOS worker uses the shared simulator.
             let cfg = self.config_or_default(p);
             let mut argv = self.pipeline(p).worker;
             if resume {
@@ -1159,7 +1159,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             )));
         }
         if lead_repos(&self.text_of(&format!("{p}/SQUAD.md"))).is_empty() {
-            // ponytail: a free channel (no repos:) opens a thread in Python's squad; this one refuses it.
+            // ponytail: a free channel (no repos:) cannot open a thread here; this refuses it.
             return Err(Exit(format!(
                 "squad: {p} is a free channel with no lead to read inbox/; post in it with bin/squad post {p} - <text>"
             )));
@@ -1170,7 +1170,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.store
             .write(&format!("{p}/inbox/{name}"), format!("{said}\n").as_bytes())?;
         let rel = ops.shown(&format!("{p}/inbox/{name}"));
-        // ponytail: an agent's tell never counts as the owner's words; Python also reads the owner's turn in its transcript.
+        // ponytail: an agent's tell never counts as the owner's words; the owner's turn in its transcript is not read.
         if !ops.agent() {
             let row = Value::Obj(vec![
                 ("ts".into(), Value::str(&iso(now))),
@@ -1181,7 +1181,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ]);
             ops.root_append(&format!("runs/.turns/squad-tell-{p}.jsonl"), &row)?;
         }
-        // ponytail: a sleeping lead is not woken here (Python's rouse); the task waits in inbox/ for its next start.
+        // ponytail: a sleeping lead is not woken here; the task waits in inbox/ for its next start.
         let message = if on {
             "the lead got it".to_string()
         } else {
@@ -1878,7 +1878,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let schedule = if remind { Value::str(&id) } else { Value::Null };
             let data = vec![("mentions", mentions), ("schedule", schedule)];
             let n = self.journal_event(p, &t, "message", who, Value::Str(said.clone()), data)?;
-            // ponytail: a worker, a free channel's thread session and the one-off coordinator are not woken; Python's route does.
+            // ponytail: a worker, a free channel's thread session and the one-off coordinator are not woken.
             let mut to: Vec<String> = named
                 .into_iter()
                 .filter(|m| m != who && m != "owner")

@@ -5,7 +5,8 @@ Status: plan only. No code in this repo writes these events or enforces these bu
 
 The event log, cost and budget below grow from the Python squad that squad replaced. Where each piece lives in that
 squad, with citations, is in the integration doc ([docs/integrations/](integrations/)); this plan names only the
-function, as `emit()` or `cost()`.
+function, as `emit()` or `cost()`. The JSON fixtures under `tests/py/`, `tests/board/` and `tests/contract/` were recorded
+once from that retired Python squad; they are the oracle for the binary and are never re-recorded or edited.
 
 ## 0. Today
 

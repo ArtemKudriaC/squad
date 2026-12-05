@@ -189,7 +189,7 @@ fn on_attempt(dispatch: &str, attempt: i64) -> [(&'static str, Want); 3] {
 }
 
 #[test]
-fn start_runs_the_worker_command_and_writes_pythons_record_fields_in_pythons_order() {
+fn start_runs_the_worker_command_and_writes_the_record_fields_in_the_recorded_order() {
     let w = World::new("start");
     w.stub("");
     fs::write(w.state.join("p/model.json"), r#"{"model": "m1"}"#).unwrap();

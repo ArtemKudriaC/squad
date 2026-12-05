@@ -36,7 +36,7 @@ fn feed(mut child: Child, stdin: &str) -> Output {
     child.wait_with_output().unwrap()
 }
 
-fn python_case(name: &str) -> Value {
+fn recorded_case(name: &str) -> Value {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/py/lease.json");
     let doc = parse(&fs::read_to_string(p).unwrap()).unwrap();
     let Some(Value::Arr(cases)) = doc.get("cases") else {
@@ -54,8 +54,8 @@ fn field(v: &Value, k: &str) -> String {
 }
 
 #[test]
-fn squad_lease_prints_the_python_hook_output_and_consumes_the_news() {
-    let case = python_case("post-news");
+fn squad_lease_prints_the_recorded_hook_output_and_consumes_the_news() {
+    let case = recorded_case("post-news");
     let root = tmp("news");
     let state = root.join(".claude/squad/p1");
     fs::create_dir_all(state.join("news")).unwrap();
@@ -101,7 +101,7 @@ fn squad_lease_is_silent_without_news_or_for_a_bad_key() {
 }
 
 #[test]
-fn squad_lease_without_a_project_prints_pythons_usage() {
+fn squad_lease_without_a_project_prints_its_usage() {
     let root = tmp("usage");
     for args in [&["lease"][..], &["lease", "Bad_Project"][..]] {
         let out = squad(&root, args, "");

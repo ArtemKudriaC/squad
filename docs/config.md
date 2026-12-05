@@ -12,6 +12,8 @@ Two files set every limit the engine uses; a third, chief-rules.yaml, lists what
 A missing file gives the defaults below, except a machine file named by `$SQUAD_MACHINE`: that one must exist. Every yaml block in this document is a test fixture
 (`crates/squad-adapters/tests/layout.rs` parses each one), so an example here always parses. The plan output, the
 `squad config` output and the error table under Validation are fixtures too (`crates/squad-adapters/tests/config_code.rs`).
+The JSON fixtures under `tests/py/` and `tests/board/` were recorded once from the retired Python squad; they are the
+oracle for the binary and are never re-recorded or edited.
 
 ## Kinds
 

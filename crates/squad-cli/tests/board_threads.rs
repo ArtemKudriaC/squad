@@ -215,7 +215,7 @@ fn what_the_binary_does_not_run_yet_is_refused_before_any_write() {
     for (args, said) in [
         (
             vec!["post", "app", "t1", "/approve"],
-            "a slash command is not in the Rust squad yet",
+            "a slash command is not supported by this binary",
         ),
         (
             vec!["post", "app", "t1", "use the other column"],
@@ -223,11 +223,11 @@ fn what_the_binary_does_not_run_yet_is_refused_before_any_write() {
         ),
         (
             vec!["post", "free", "f1", "and then?"],
-            "a free channel's thread session is not in the Rust squad yet",
+            "a free channel's thread session is not supported by this binary",
         ),
         (
             vec!["post", "app", "t1", "x", "--schema", "finding@1"],
-            "post --schema: not in the Rust squad yet",
+            "post --schema: not supported by this binary",
         ),
     ] {
         let r = squad(&root, &args, &[]);
@@ -365,10 +365,7 @@ fn as_inside_the_text_is_text_and_as_at_the_end_is_refused() {
     assert_eq!(s(&json(&r), "text"), "use --as the name");
     let r = squad(&root, &["post", "app", "-", "hi", "--as", "Desk"], &[]);
     assert_eq!(r.code, "1");
-    assert_eq!(
-        r.err,
-        "squad: post --as: not in the Rust squad yet; the Python squad runs it\n"
-    );
+    assert_eq!(r.err, "squad: post --as: not supported by this binary\n");
 }
 
 #[test]
@@ -383,6 +380,9 @@ fn an_owner_reaction_in_a_free_channel_is_refused_before_any_write() {
     put(&root, "free/threads/f1.events.jsonl", said);
     let r = squad(&root, &["react", "free", "f1", "1", "👍"], &[]);
     assert_eq!(r.code, "1");
-    assert_eq!(r.err, "squad: react: a free channel's thread session is not in the Rust squad yet; the Python squad runs it\n");
+    assert_eq!(
+        r.err,
+        "squad: react: a free channel's thread session is not supported by this binary\n"
+    );
     assert_eq!(state(&root, "free/threads/f1.events.jsonl"), said);
 }
