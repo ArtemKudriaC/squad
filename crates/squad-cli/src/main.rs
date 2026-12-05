@@ -16,6 +16,7 @@ use squad_core::applied::render;
 use squad_core::cmds::Exit;
 use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
+use squad_core::feed::{needs_you_text, Ask};
 use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::owner::Front;
@@ -56,10 +57,14 @@ fn main() -> ExitCode {
             "start" | "stop" | "rename" | "model" | "archive" | "channel" | "lead" | "wait"
             | "report" | "unread" | "unarchive" | "revive" | "snooze" | "schedule",
         ) => lead(&a),
+        Some("ask") => ask(&a),
+        Some("needs-you") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => {
+            needs_you(a.len() == 2)
+        }
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project>"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json]"
             );
             ExitCode::from(2)
         }
@@ -538,6 +543,60 @@ fn state_engine() -> Result<(Engine<FileStore, SystemClock>, PathBuf), ExitCode>
         yaml: squad_adapters::yaml::node,
     };
     Ok((engine, root))
+}
+
+fn ask(a: &[String]) -> ExitCode {
+    let mut q = Ask::default();
+    let mut words = Vec::new();
+    let mut it = a.iter().skip(1);
+    while let Some(w) = it.next() {
+        let slot = match w.as_str() {
+            "--card" => &mut q.card,
+            "--session" => &mut q.session,
+            "--default" => &mut q.default,
+            "--link" => &mut q.link,
+            "--option" => {
+                q.options.push(String::new());
+                q.options.last_mut().unwrap()
+            }
+            _ => {
+                words.push(w.as_str());
+                continue;
+            }
+        };
+        let Some(v) = it.next().filter(|v| !v.starts_with("--")) else {
+            return fail(Exit(format!("squad: {w} needs a value")));
+        };
+        *slot = v.clone();
+    }
+    if words.len() < 2 {
+        eprintln!("usage: squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]");
+        return ExitCode::from(2);
+    }
+    q.project = words[0].to_string();
+    q.question = words[1..].join(" ");
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.ask(&q) {
+        Ok(line) => println!("{}", dumps(&line, None)),
+        Err(e) => return fail(Exit(format!("squad: ask: {e}"))),
+    }
+    ExitCode::SUCCESS
+}
+
+fn needs_you(json: bool) -> ExitCode {
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.needs_you() {
+        Ok(v) if json => println!("{}", dumps(&v, None)),
+        Ok(v) => println!("{}", needs_you_text(&v)),
+        Err(e) => return fail(Exit(format!("squad: needs-you: {e}"))),
+    }
+    ExitCode::SUCCESS
 }
 
 fn refused(state: &std::path::Path, e: ConfigError) -> ExitCode {
