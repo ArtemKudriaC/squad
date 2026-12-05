@@ -445,7 +445,7 @@ fn every_project_lists_its_lead_workers_and_the_owners_inbox() {
     assert_eq!(v.get("inbox"), Some(&parse(inbox).unwrap()));
     assert_eq!(leads[1].get("persistent"), Some(&Value::Bool(false)));
     fs::create_dir_all(root.join("agents")).unwrap();
-    fs::write(root.join("agents/local.ai-core.squad-revive.plist"), "").unwrap();
+    fs::write(root.join("agents/local.acme.squad-revive.plist"), "").unwrap();
     let v = json(&squad(&root, &["status", "--json"]));
     let leads = match v.get("leads") {
         Some(Value::Arr(l)) => l.clone(),

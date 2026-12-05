@@ -43,7 +43,7 @@ fn env_of(root: &Path, extra: &[(&str, &str)]) -> Vec<String> {
     let mut vars = vec![
         format!("HOME={r}/home"),
         format!("PATH={r}/stub:/usr/bin:/bin"),
-        format!("SQUAD_ROOT={r}/ai-core"),
+        format!("SQUAD_ROOT={r}/acme"),
         "SQUAD_NOW=2026-12-03T12:00:00Z".to_string(),
         "SQUAD_PID=4242".to_string(),
         "TZ=UTC".to_string(),
@@ -69,7 +69,7 @@ fn squad(root: &Path, argv: &[&str], extra: &[(&str, &str)]) -> Out {
         .env_clear()
         .env("T", &t)
         .env("PATH", "/usr/bin:/bin")
-        .current_dir(root.join("ai-core"))
+        .current_dir(root.join("acme"))
         .stdin(Stdio::null())
         .status()
         .unwrap();
@@ -93,7 +93,7 @@ fn squad(root: &Path, argv: &[&str], extra: &[(&str, &str)]) -> Out {
 }
 
 fn set_ui(root: &Path, ui: &str) {
-    let shipped = root.join("ai-core/runs/2026-12-01-app-3/SHIPPED.json");
+    let shipped = root.join("acme/runs/2026-12-01-app-3/SHIPPED.json");
     let text = fs::read_to_string(&shipped).unwrap();
     let text = format!("{}, \"ui\": {ui}}}", text.trim_end().trim_end_matches('}'));
     fs::write(&shipped, text).unwrap();
@@ -144,7 +144,7 @@ fn approve_is_refused_when_the_description_lost_a_screenshot() {
 #[test]
 fn approve_of_a_lead_md_proposal_commits_its_diff_alone() {
     let root = world("lead-md");
-    let ai = root.join("ai-core");
+    let ai = root.join("acme");
     let git = |args: &[&str]| {
         let o = Command::new("git")
             .arg("-C")

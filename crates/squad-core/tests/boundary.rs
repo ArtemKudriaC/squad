@@ -6,7 +6,7 @@ const BANNED: [&str; 7] = [
     "claude", "git", "bwrap", "github", "gitlab", "glab", "slack",
 ];
 
-// ponytail: Python-equal output text and ai-core's default pipeline name these; ceiling: they leave at cutover.
+// ponytail: Python-equal output text and the default pipeline name these; ceiling: they leave at cutover.
 const BIN_KEPT: [&str; 7] = [
     "bin/squad",
     "bin/drain",

@@ -55,7 +55,7 @@ fn a_good_squad_yaml_parses() {
         Config {
             workers_max: 3,
             cards_dir: "cards".into(),
-            repos: s(&["ai-core"]),
+            repos: s(&["acme"]),
             worker_command: s(&[
                 "bin/drain",
                 "--root",
@@ -67,7 +67,7 @@ fn a_good_squad_yaml_parses() {
             ]),
             worker_resume: s(&["--resume", "{session}"]),
             rust: false,
-            name: "ai-core".into(),
+            name: "acme".into(),
             lead: "claude-lead".into(),
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
@@ -93,7 +93,7 @@ fn a_good_machine_yaml_parses() {
                     every: "10m".into(),
                     at: String::new(),
                     command: s(&["bin/drain"]),
-                    project: "ai-core".into(),
+                    project: "acme".into(),
                     log: "queue/log/drain.log".into(),
                     line: 11,
                 },
@@ -107,8 +107,8 @@ fn a_good_machine_yaml_parses() {
                 },
             ],
             projects: vec![Project {
-                name: "ai-core".into(),
-                path: "~/IdeaProjects/ai-core".into(),
+                name: "acme".into(),
+                path: "~/src/acme".into(),
                 line: 20,
             }],
             secrets: vec![("SLACK_TOKEN".into(), "keychain:squad-slack".into())],
@@ -119,15 +119,15 @@ fn a_good_machine_yaml_parses() {
 
 #[test]
 fn the_skeleton_squad_yaml_still_parses() {
-    let skeleton = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: ai-core\nspec:\n  workers:\n    max: 3          # 1 to 10; default 3\n  cardsDir: cards   # default cards\n  repos: [ai-core]  # default []\n  worker:\n    command: [bin/drain, --root, \"{root}\", --card, \"{card}\", --name, \"{key}\"]   # default none: no card starts\n    resume: [--resume, \"{session}\"]   # default; added to command when a worker continues its session\n";
+    let skeleton = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: acme\nspec:\n  workers:\n    max: 3          # 1 to 10; default 3\n  cardsDir: cards   # default cards\n  repos: [acme]  # default []\n  worker:\n    command: [bin/drain, --root, \"{root}\", --card, \"{card}\", --name, \"{key}\"]   # default none: no card starts\n    resume: [--resume, \"{session}\"]   # default; added to command when a worker continues its session\n";
     let cfg = parse(skeleton).unwrap();
-    assert_eq!((cfg.workers_max, cfg.repos.clone()), (3, s(&["ai-core"])));
+    assert_eq!((cfg.workers_max, cfg.repos.clone()), (3, s(&["acme"])));
     let minimal = parse(&blocks("yaml")[1]).unwrap();
     assert_eq!(
         minimal,
         Config {
             workers_max: 2,
-            repos: s(&["ai-core"]),
+            repos: s(&["acme"]),
             ..Config::default()
         }
     );
@@ -224,7 +224,7 @@ fn every_machine_error_example_in_the_doc_is_a_fixture() {
 
 fn missing_path_error() -> String {
     let m = parse_machine(&format!(
-        "{MA}  projects:\n  - name: here\n    path: .\n  - name: ai-core\n    path: ~/gone\n"
+        "{MA}  projects:\n  - name: here\n    path: .\n  - name: acme\n    path: ~/gone\n"
     ))
     .unwrap();
     let home = std::env::temp_dir();
@@ -237,7 +237,7 @@ fn missing_path_error() -> String {
 fn a_project_path_must_exist() {
     assert_eq!(
         missing_path_error(),
-        "machine.yaml:9: project ai-core: path ~/gone does not exist"
+        "machine.yaml:9: project acme: path ~/gone does not exist"
     );
     let dir = std::env::temp_dir().join(format!("squad-layout-{}", std::process::id()));
     fs::create_dir_all(dir.join("p")).unwrap();

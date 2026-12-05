@@ -1,6 +1,6 @@
 # Engine (MVP core)
 
-The MVP core that the queue and the worker launch build on. It runs on ai-core's state dir (`.claude/squad/`)
+The MVP core that the queue and the worker launch build on. It runs on the default pipeline's state dir (`.claude/squad/`)
 beside the Python `bin/squad`, so every file it writes is byte-equal to what Python writes.
 
 ## Crates
@@ -12,9 +12,9 @@ beside the Python `bin/squad`, so every file it writes is byte-equal to what Pyt
 | `squad-fakes` | in-memory fakes of every target port (`MemStore`, `FakeClock`, `FakeTrigger`, `FakeExecutor`, `FakeAgentRunner`, `FakeVerifier`, `FakeForge`, `FakeNotifier`) and `MemFiles` for today's file `Store`; the contract tests in `crates/squad-fakes/tests/ports.rs` and the Engine API test in `crates/squad-fakes/tests/api.rs` |
 | `squad-cli` | the `squad` binary: parse args, call one `Engine` method, print |
 
-`squad-core` names no agent runner, forge, sandbox or ai-core path: `crates/squad-core/tests/purity.rs` checks its
+`squad-core` names no agent runner, forge, sandbox or pipeline path: `crates/squad-core/tests/purity.rs` checks its
 source. `crates/squad-core/tests/boundary.rs` adds `glab`, `.claude`, any `bin/` tool outside a short kept list
-(the Python-equal output text and ai-core's default pipeline, until cutover), and absolute paths; it also checks that
+(the Python-equal output text and the default pipeline, until cutover), and absolute paths; it also checks that
 `cargo tree -p squad-core` is squad-core alone and that squad-core builds from a copy with no other crate beside it.
 squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (see Dependencies).
 
@@ -150,7 +150,7 @@ A worker run ends in one of three statuses (`squad_core::result`):
 ```json
 [
  {
-  "project": "ai-core",
+  "project": "acme",
   "key": "squad-rs-status",
   "priority": 0,
   "queued_at": "2026-12-03T19:40:12Z",
@@ -228,6 +228,27 @@ Each blocker is also written to the worker record (`status: queued`, `hold`, `re
 does, so `bin/squad status` shows it. A start reserves the record (`running`, `reserved`, `dispatch`, `attempt`,
 `retry_of`, `prior_status`) by compare-and-set on its status, then calls `Launch::start`.
 
+### Board hygiene
+
+- **A merged replacement closes the cards it replaced.** When the watch sees card `<k>-N` merged in the forge, it
+  cancels `<k>` and every `<k>-M` (M < N) of the same project whose record is `failed`, `unmet` or `stopped`, or that
+  has a card file and no record (`waiting`). The record gets `status: cancelled`, `reason: superseded: <k>-N, <merge
+  request url>` and `finished`; the card's thread gets an `outcome` event `cancel` by actor `squad`. A running card, a
+  card in another status, and a card whose merge request is open or that this pass did not read stay as they are.
+  `forge_end`'s `done` record for `<k>-N` does not change.
+- **The watch asks the owner about an orphan and a dead wait, once a day.** An orphan is a card file with no worker
+  record and nothing to wait for (`squad status` shows `orphaned`). A dead wait is a card with no record, or a
+  `queued` one, whose `after:` names an orphaned, `failed` or `cancelled` card. The first watch pass of each 24 hours
+  (`_asked` in `watch.json`) posts one `decision@1` message to the owner in the card's thread: id
+  `<p>:orphan-<key>` or `<p>:after-<key>`, actions `[restart, cancel]`, actor `squad`. A dead wait gets that question
+  only, not the orphan one. The watch asks again only after the owner answered the last question (a `decisions.jsonl`
+  row or a `decision` event with that id) and the state is still there. The watch never restarts or cancels such a
+  card: the owner's answer does. `squad decide <p>:orphan-<key>|<p>:after-<key> restart|cancel` takes only an open
+  question on a card with no record or a `queued` one. `restart` queues the card (hold `owner`, reason `restarted by
+  <actor>`), and its `after:` still holds it. `cancel` makes the record `cancelled` with an `outcome` event by the
+  actor. Either answer adds a `decisions.jsonl` row and a `decision` event in the card's thread. An agent session
+  gets the same refusal as for any owner item.
+
 ## squad.yaml
 
 A project's `<p>/squad.yaml` and the machine's `machine.yaml`, their keys, defaults, errors and sources:
@@ -238,11 +259,11 @@ each pass; the quiet ask comes at `quietAskSeconds` of no progress and the stop 
 
 ## Worker launch
 
-The engine reuses the worker side as it is: for ai-core, `bin/drain --card` builds the worktree, the jail and the
+The engine reuses the worker side as it is: for the default pipeline, `bin/drain --card` builds the worktree, the jail and the
 brief, writes `started` and `session` on the running record, and writes the end (`waits_owner` with `mr_url`, `done`
 once merged, or `failed` with the reason) from the run's `verdict.json` and `SHIPPED.json`, all through the fence on
-its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no ai-core path: ai-core's
-`.claude/squad/ai-core/squad.yaml`, once applied, sets the command shown under squad.yaml.
+its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no pipeline path: the project's
+`.claude/squad/<p>/squad.yaml`, once applied, sets the command shown under squad.yaml.
 
 A start (Python's `_start_cards`):
 
@@ -285,14 +306,14 @@ A record the worker ended itself is not running, so `reap` leaves it as it is.
 
 ### The pipeline the worker runs in
 
-`Engine::pipeline(p)` reads the applied `spec.pipeline` (config.md). With no `pipeline` key every value is ai-core's, so
-ai-core changes nothing:
+`Engine::pipeline(p)` reads the applied `spec.pipeline` (config.md). With no `pipeline` key every value is the default
+pipeline's (the integration doc in `docs/integrations/` names its origin), so a project with no key changes nothing:
 
 - **Run folder.** The tick, the queue's resume rule, the `after:` check and `squad status` read `verdict.json`,
   `SHIPPED.json` and `STATE.md` from `<pipeline.runs>/<task_id>/` under the root (default `runs`), through the Forge
   port's `run_file`, `run_has`, `run_text` and `shipped_mr_in`, each given the folder.
 - **Worker.** The start runs `pipeline.worker` when squad.yaml names it, else `spec.worker.command`; with neither the
-  card waits (`no worker command`). ai-core's default worker is never started unasked.
+  card waits (`no worker command`). The default pipeline's worker is never started unasked.
 - **Forge.** `squad tick`, `run` and `watch` ask the command `SQUAD_FORGE_COMMAND` names, else `pipeline.forge` when
   squad.yaml names it, else no forge.
 - **Worker liveness.** The `WorkerLiveness` port (squad-core `ports`) holds the agent-specific signs of life: the note
@@ -317,11 +338,11 @@ Not yet through the pipeline: the owner's rework round, the board, the lead desk
   the bytes are the same.
 - The lock is a BSD `flock` on `<record>.lock`, the same lock Python's `fcntl.flock` takes, so Python and Rust
   writers exclude each other.
-- `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py ../ai-core tests/py` until
+- `tests/py/` holds the fixtures, recorded from Python with `python3 -I tests/py/record.py <the Python squad checkout> tests/py` until
   squad-contract-recorder lands. Each test compares bytes: every `(from, to)` status pair, the `expect` cases, a record Python wrote and Rust moved, and the
   lease cases.
 - `tests/py/owner.json` holds the owner queue cases, recorded from Python with
-  `python3 -I tests/py/record-owner.py ../ai-core tests/py`: one world (shipped merge requests, proposals, stub
+  `python3 -I tests/py/record-owner.py <the Python squad checkout> tests/py`: one world (shipped merge requests, proposals, stub
   `glab`, `gh` and a stub Forge adapter), then `queue --json`, `queue` and each `decide` verb in order.
   `crates/squad-cli/tests/owner_queue.rs` replays them on the binary: same exit and stderr, same JSON keys and types,
   same stdout bytes.
@@ -333,13 +354,13 @@ an in-memory fake of each, and the contract tests run the core's types against t
 its first, file-shaped ports (`Store`, `Load`, `Forge`, `Launch`, `Ops`); each moves onto its target port when its
 subcommand moves behind the Engine API. `Clock` is already the target port (wall `now` and monotonic `mono`).
 
-| port | trait (in `squad_core::ports`) | ai-core's first adapter | MVP port it replaces |
+| port | trait (in `squad_core::ports`) | the default pipeline's first adapter | MVP port it replaces |
 |---|---|---|---|
 | Trigger | `name`, `poll` yields `WorkItem`s; one item per dedupe key | CLI, inbox, board, schedule | none: the CLI and `cmds` read their input directly |
 | Executor | `capabilities` (network egress allowlist, declared secret references), `open` (secrets injected at run time, a forge credential refused), `close` | a git worktree plus bwrap on Linux or the macOS jail | `queue::Launch` (the worktree side) |
 | AgentRunner | `run(spec, workspace env, resume session)` streams `AgentEvent`s (started with the session id, progress, cost, text) and returns the exit code | Claude Code; it reports transcript growth as its progress signal | `queue::Launch`, `cmds::Ops::transcript` |
-| Verifier | `verify(task id, named commands, env)` gives a `squad.verdict/v1` JSON; the env is the whole env, nothing inherited | ai-core's `bin/evidence` and `bin/verdict-json`, in a clean env | `queue::Forge::run_file` (it reads the verdict file) |
-| Forge | `open_merge_request`, `state`; there is no merge method, by design: a merge is the owner's or the forge's own rule | GitHub and GitLab, as ai-core's `bin/ship-run` does today | `queue::Forge` |
+| Verifier | `verify(task id, named commands, env)` gives a `squad.verdict/v1` JSON; the env is the whole env, nothing inherited | the default pipeline's `bin/evidence` and `bin/verdict-json`, in a clean env | `queue::Forge::run_file` (it reads the verdict file) |
+| Forge | `open_merge_request`, `state`; there is no merge method, by design: a merge is the owner's or the forge's own rule | GitHub and GitLab, as the default pipeline's `bin/ship-run` does today | `queue::Forge` |
 | Notifier | `reply(source, text)`: the answer goes to the work item's own source | inbox and board | none: `cmds` writes the inbox and board directly |
 | Store | `get`, `put_if` (compare-and-set on a version; a stale expect is refused and nothing is written; a put is whole or not at all), `append_event`, `list`, `lock` (one writer per project) | files under the state dir (`run.lock` per project) | `engine::Store` |
 | Clock | `now`, `mono`, `sleep` | the system clock | the same trait |
@@ -372,7 +393,7 @@ status of one attempt, not a spec; an `Automation` configures a Trigger; a `Scor
 
 ## Engine API: one method per subcommand
 
-`squad_core::api::Api` has one method per subcommand of ai-core's Python `bin/squad` `main()`, each with its own
+`squad_core::api::Api` has one method per subcommand of the Python `bin/squad` `main()`, each with its own
 request type (`QueueRequest`, `DecideRequest`, ...) and response type (`QueueResponse`, ... ; each is `Reply` for
 now: text or JSON, and an exit code, the Python contract). `Engine` implements `Api`, and every method answers
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
@@ -406,7 +427,7 @@ mentions or a leading slash command; `crates/squad-cli/tests/lead_desk_rest.rs` 
 in `tests/contract/lead-desk-*.json`.
 
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
-`tell`, `propose`, `commands --json` and the board calls (ai-core `docs/squad-cockpit-compat.md` section 2). Those are
+`tell`, `propose`, `commands --json` and the board calls (the Cockpit compatibility notes, section 2). Those are
 the first methods the daemon socket serves.
 
 The lead desk's helpers answer as Python's do. `context <p> [--json]` gives squad-guard's lead context (the lead line,
@@ -417,8 +438,8 @@ command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` repla
 `tests/py/record-lead-helpers.py` records. A fake token the redaction cases need sits in a fixture as a placeholder,
 with its parts in the fixture's `fake` table; the test joins the parts at run time, so no file holds a token shape.
 
-The board thread calls write the journals and files of ai-core `docs/squad-cockpit-compat.md` section 5. Each case in
-`tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <ai-core checkout>`, on ai-core's
+The board thread calls write the journals and files of the Cockpit compatibility notes, section 5. Each case in
+`tests/board/` is recorded from the Python squad (`python3 tests/board/record.py <the Python squad checkout>`, on its
 `bin/squad-contract-record` clock shim) and replayed byte for byte by `tests/contract/run.rs`. A new thread (`-`) and
 an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.rs` covers them by shape. `post`
 refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,

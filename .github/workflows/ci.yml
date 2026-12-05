@@ -5,7 +5,11 @@ on:
   pull_request:
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -13,4 +17,15 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: open-source hygiene (no home path, no denylisted word, licenses and docs)
+        env:
+          DENYLIST_WORDS: ${{ secrets.SQUAD_DENYLIST_WORDS }}
+        run: |
+          if [ -n "$DENYLIST_WORDS" ]; then
+            printf '%s\n' "$DENYLIST_WORDS" > "$RUNNER_TEMP/denylist"
+            export SQUAD_DENYLIST="$RUNNER_TEMP/denylist"
+          fi
+          cargo test -p squad-cli --test open_source
+      - name: acceptance (a bare repo runs a card to a pull request with the built-in pipeline)
+        run: cargo test -p squad-cli --test builtin_pipeline
       - run: cargo test --workspace

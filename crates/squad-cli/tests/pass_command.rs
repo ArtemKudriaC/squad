@@ -1,3 +1,5 @@
+mod common;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
@@ -129,6 +131,7 @@ fn read_lines(child: &mut Child) -> mpsc::Receiver<String> {
 #[test]
 fn every_loop_pass_runs_the_pass_command_once_first_before_the_tick_and_the_schedules() {
     let root = tmp("order");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     let pass = recording_pass_command(&root, "");
     yaml(
         &root,

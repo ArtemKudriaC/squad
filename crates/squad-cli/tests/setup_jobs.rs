@@ -10,7 +10,7 @@ const BUILD_JOBS: &str = "apiVersion: squad/v1\nkind: Jobs\nspec:\n  pick: [buil
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-jobs-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
-    for p in ["IdeaProjects/ai-core", "blog", "shop/.claude/squad"] {
+    for p in ["src/acme", "blog", "shop/.claude/squad"] {
         fs::create_dir_all(d.join(p)).unwrap();
     }
     fs::write(d.join("shop/.claude/squad/jobs.yaml"), BUILD_JOBS).unwrap();
@@ -96,7 +96,7 @@ fn a_projects_jobs_come_from_its_jobs_yaml_and_replace_the_built_in_list() {
     let home = tmp("own");
     let o = answers(
         &home,
-        "projects: ai-core=~/IdeaProjects/ai-core shop=~/shop\njobs: drain\n",
+        "projects: acme=~/src/acme shop=~/shop\njobs: drain\n",
     );
     assert_eq!(o.status.code(), Some(1));
     assert!(
@@ -107,7 +107,7 @@ fn a_projects_jobs_come_from_its_jobs_yaml_and_replace_the_built_in_list() {
     assert!(!machine_file(&home).exists());
     let o = answers(
         &home,
-        "projects: ai-core=~/IdeaProjects/ai-core shop=~/shop\njobs: report build\n",
+        "projects: acme=~/src/acme shop=~/shop\njobs: report build\n",
     );
     assert!(o.status.success(), "{}", err(&o));
     assert_eq!(
@@ -145,7 +145,7 @@ fn a_bad_jobs_yaml_is_refused_with_its_file_line_and_reason() {
         (
             BUILD_JOBS.replace(
                 "command: [bin/build]",
-                "command: [bin/build]\n    project: ai-core",
+                "command: [bin/build]\n    project: acme",
             ),
             "6: job build: a job runs in the project of its jobs.yaml; drop project",
         ),

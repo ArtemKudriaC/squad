@@ -26,21 +26,21 @@ spec:
   - name: auto-push
     every: 10m
     command: [bin/auto-push]
-    project: ai-core
+    project: acme
     log: queue/log/auto-push.log
   - name: nightly-suites
     at: \"01:30\"
     command: [bin/nightly-suites]
-    project: ai-core
+    project: acme
     log: queue/log/nightly-suites.log
   - name: squad-revive
     at: login
     command: [bin/squad, revive]
-    project: ai-core
+    project: acme
     log: queue/log/squad-revive.log
   projects:
-  - name: ai-core
-    path: ~/work/ai-core
+  - name: acme
+    path: ~/work/acme
   path: /usr/bin:/bin
 ";
 
@@ -49,12 +49,12 @@ const SQUAD_YAML: &str = "apiVersion: squad/v1\nkind: Squad\nspec:\n  workers:\n
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-doctor-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
-    fs::create_dir_all(d.join("work/ai-core/queue/log")).unwrap();
-    fs::create_dir_all(d.join("work/ai-core/.claude/squad/ai-core")).unwrap();
+    fs::create_dir_all(d.join("work/acme/queue/log")).unwrap();
+    fs::create_dir_all(d.join("work/acme/.claude/squad/acme")).unwrap();
     fs::create_dir_all(d.join("state")).unwrap();
     fs::create_dir_all(d.join(".config/squad")).unwrap();
     fs::write(
-        d.join("work/ai-core/.claude/squad/ai-core/squad.yaml"),
+        d.join("work/acme/.claude/squad/acme/squad.yaml"),
         SQUAD_YAML,
     )
     .unwrap();
@@ -107,11 +107,11 @@ fn touch(f: &Path, at: u64) {
 }
 
 fn log(home: &Path, job: &str) -> PathBuf {
-    home.join(format!("work/ai-core/queue/log/{job}.log"))
+    home.join(format!("work/acme/queue/log/{job}.log"))
 }
 
 fn plist(home: &Path, job: &str) -> PathBuf {
-    home.join(format!("Library/LaunchAgents/local.ai-core.{job}.plist"))
+    home.join(format!("Library/LaunchAgents/local.acme.{job}.plist"))
 }
 
 fn uid(home: &Path) -> u32 {
@@ -132,8 +132,8 @@ fn applied_and_each_job_exited_0_and_logged_secs_ago(name: &str, ago: u64) -> Pa
 
 fn loaded(home: &Path, job: &str, exit: &str) {
     let text =
-        format!("local.ai-core.{job} = {{\n\tstate = not running\n\tlast exit code = {exit}\n}}\n");
-    fs::write(home.join(format!("state/local.ai-core.{job}")), text).unwrap();
+        format!("local.acme.{job} = {{\n\tstate = not running\n\tlast exit code = {exit}\n}}\n");
+    fs::write(home.join(format!("state/local.acme.{job}")), text).unwrap();
 }
 
 fn lines(o: &Output) -> Vec<String> {
@@ -198,7 +198,7 @@ fn a_job_within_2x_its_interval_is_ok_and_past_it_is_late_with_the_time() {
 fn each_failure_is_one_line_naming_the_job_and_the_fix() {
     let home = applied_and_each_job_exited_0_and_logged_secs_ago("fail", 60);
     fs::remove_file(plist(&home, "auto-push")).unwrap();
-    fs::remove_file(home.join("state/local.ai-core.nightly-suites")).unwrap();
+    fs::remove_file(home.join("state/local.acme.nightly-suites")).unwrap();
     loaded(&home, "squad-revive", "1");
     let o = squad(&home, "launchd", &["doctor"]);
     assert_eq!(
@@ -251,7 +251,7 @@ fn a_launchd_job_that_never_exited_is_not_a_failure() {
 #[test]
 fn an_invalid_project_squad_yaml_is_a_failure_with_its_file_and_line() {
     let home = applied_and_each_job_exited_0_and_logged_secs_ago("bad-project", 60);
-    let f = home.join("work/ai-core/.claude/squad/ai-core/squad.yaml");
+    let f = home.join("work/acme/.claude/squad/acme/squad.yaml");
     fs::write(
         &f,
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  wrkers: 4\n",
@@ -326,7 +326,7 @@ fn json_gives_the_same_rows() {
     let home = applied_and_each_job_exited_0_and_logged_secs_ago("json", 60);
     fs::remove_file(plist(&home, "auto-push")).unwrap();
     loaded(&home, "squad-revive", "3");
-    let f = home.join("work/ai-core/.claude/squad/ai-core/squad.yaml");
+    let f = home.join("work/acme/.claude/squad/acme/squad.yaml");
     fs::write(
         &f,
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  wrkers: 4\n",
@@ -369,7 +369,7 @@ fn snapshot_except_ctl_log(dir: &Path, out: &mut Snapshot) {
 fn doctor_never_changes_anything() {
     let home = applied_and_each_job_exited_0_and_logged_secs_ago("read-only", 60);
     fs::remove_file(plist(&home, "auto-push")).unwrap();
-    fs::remove_file(home.join("state/local.ai-core.nightly-suites")).unwrap();
+    fs::remove_file(home.join("state/local.acme.nightly-suites")).unwrap();
     loaded(&home, "squad-revive", "1");
     fs::remove_file(home.join("ctl.log")).unwrap();
     let mut before = Snapshot::new();
@@ -397,19 +397,19 @@ fn systemd_units_are_read_with_systemctl_show() {
     let ran = now() - 120;
     let state = |unit: &str, text: String| fs::write(home.join("state").join(unit), text).unwrap();
     state(
-        "ai-core-auto-push.timer",
+        "acme-auto-push.timer",
         "UnitFileState=enabled\nActiveState=active\n".into(),
     );
     state(
-        "ai-core-auto-push.service",
+        "acme-auto-push.service",
         format!("ExecMainStatus=0\nExecMainStartTimestamp=@{ran}\n"),
     );
     state(
-        "ai-core-nightly-suites.timer",
+        "acme-nightly-suites.timer",
         "UnitFileState=enabled\nActiveState=inactive\n".into(),
     );
     state(
-        "ai-core-squad-revive.service",
+        "acme-squad-revive.service",
         format!(
             "UnitFileState=enabled\nActiveState=failed\nExecMainStatus=2\nExecMainStartTimestamp=@{ran}\n"
         ),
@@ -419,7 +419,7 @@ fn systemd_units_are_read_with_systemctl_show() {
         out(&o),
         format!(
             "ok auto-push every 10m: last run {at}\n\
-             FAIL nightly-suites at 01:30: not loaded; run `systemctl --user enable --now ai-core-nightly-suites.timer`\n\
+             FAIL nightly-suites at 01:30: not loaded; run `systemctl --user enable --now acme-nightly-suites.timer`\n\
              FAIL squad-revive at login: last exit 2; see {}\n",
             log(&home, "squad-revive").display(),
             at = iso(ran as f64),

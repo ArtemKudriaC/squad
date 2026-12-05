@@ -1,14 +1,14 @@
 {
  "now": "2026-12-03T12:00:00Z",
  "before": {
-  "ai-core/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
-  "ai-core/.claude/squad/app/proposals/2026-12-02-tidy.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n-a\n+b\n```\n",
-  "ai-core/.claude/squad/app/proposals/2026-12-02-empty.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n(the exact change; the owner approves this text)\n```\n",
-  "ai-core/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
-  "ai-core/runs/2026-12-01-app-1/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-1\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/7\", \"merge\": \"held: risk high: touches auth\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"high\", \"reason\": \"touches auth\"}, \"review_rounds\": 1, \"review_max\": 3}",
-  "ai-core/runs/2026-12-01-app-1/REQUEST.md": "# Fix the auth check\n",
-  "ai-core/runs/2026-12-01-app-2/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-2\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/9\", \"merge\": \"held\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"low\", \"reason\": \"docs\"}, \"review_rounds\": 2, \"review_max\": 3}",
-  "ai-core/runs/2026-12-01-app-3/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-3\", \"mr_url\": \"https://github.com/acme/app/pull/12\", \"merge\": \"AI review used all 3 rounds\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"medium\", \"reason\": \"wide\"}, \"review_rounds\": 1, \"review_max\": 3}",
+  "acme/.claude/squad/app/SQUAD.md": "# squad: app\n\nrepos: app\n",
+  "acme/.claude/squad/app/proposals/2026-12-02-tidy.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n-a\n+b\n```\n",
+  "acme/.claude/squad/app/proposals/2026-12-02-empty.md": "# Tidy the docs\n\ntarget: docs/x.md\nauthor: a session\n\n## Что\n\nshorter\n\n```diff\n(the exact change; the owner approves this text)\n```\n",
+  "acme/merge-policy.json": "{\"personal_owners\": [\"me\"]}\n",
+  "acme/runs/2026-12-01-app-1/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-1\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/7\", \"merge\": \"held: risk high: touches auth\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"high\", \"reason\": \"touches auth\"}, \"review_rounds\": 1, \"review_max\": 3}",
+  "acme/runs/2026-12-01-app-1/REQUEST.md": "# Fix the auth check\n",
+  "acme/runs/2026-12-01-app-2/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-2\", \"mr_url\": \"https://gitlab.com/me/app/-/merge_requests/9\", \"merge\": \"held\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"low\", \"reason\": \"docs\"}, \"review_rounds\": 2, \"review_max\": 3}",
+  "acme/runs/2026-12-01-app-3/SHIPPED.json": "{\"repo\": \"app\", \"task_id\": \"2026-12-01-app-3\", \"mr_url\": \"https://github.com/acme/app/pull/12\", \"merge\": \"AI review used all 3 rounds\", \"ts\": \"2026-12-02T10:00:00Z\", \"session_id\": null, \"risk\": {\"level\": \"medium\", \"reason\": \"wide\"}, \"review_rounds\": 1, \"review_max\": 3}",
   "home/.keep": "",
   "stub/glab": "#!/bin/sh\ncase \"$*\" in\n  *api*merge_requests/7) echo '{\"state\": \"opened\", \"title\": \"Auth fix\", \"source_branch\": \"fix-auth\", \"target_branch\": \"main\", \"author\": {\"username\": \"me\"}, \"created_at\": \"2026-12-02T09:00:00Z\", \"head_pipeline\": {\"status\": \"success\", \"web_url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *api*merge_requests/9) echo '{\"state\": \"opened\", \"title\": \"Auth fix, part 2\", \"source_branch\": \"fix-auth-2\", \"target_branch\": \"fix-auth\", \"author\": {\"username\": \"me\"}, \"created_at\": \"2026-12-02T09:00:00Z\", \"head_pipeline\": {\"status\": \"success\", \"web_url\": \"https://gitlab.com/me/app/-/pipelines/1\"}}' ;;\n  *api*) exit 1 ;;\nesac\necho \"glab $*\" >> \"$(dirname \"$0\")/forge.log\"\nexit 0\n",
   "stub/gh": "#!/bin/sh\ncase \"$*\" in\n  *api*pulls/12) echo '{\"state\": \"open\", \"title\": \"Big refactor\", \"head\": {\"ref\": \"refactor\"}, \"base\": {\"ref\": \"main\"}, \"user\": {\"login\": \"bob\"}, \"created_at\": \"2026-12-01T08:00:00Z\"}' ;;\n  *api*) exit 1 ;;\nesac\necho \"gh $*\" >> \"$(dirname \"$0\")/forge.log\"\nexit 0\n",
@@ -100,7 +100,7 @@
     "approve"
    ],
    "exit": 0,
-   "stdout": "{\"id\": \"app:proposal-2026-12-02-tidy\", \"verb\": \"approve\", \"status\": \"queued\", \"message\": \"card queue/ai-core-proposal-2026-12-02-tidy.md written for bin/drain\"}\n",
+   "stdout": "{\"id\": \"app:proposal-2026-12-02-tidy\", \"verb\": \"approve\", \"status\": \"queued\", \"message\": \"card queue/acme-proposal-2026-12-02-tidy.md written for bin/drain\"}\n",
    "stderr": ""
   },
   {

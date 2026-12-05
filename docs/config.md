@@ -32,7 +32,7 @@ so a `status:` block is an error.
 apiVersion: squad/v1
 kind: Squad
 metadata:
-  name: ai-core
+  name: acme
 spec:
   lead: claude-lead                 # who runs the project's lead session; default none
   workers:
@@ -40,7 +40,7 @@ spec:
   test:
     command: [bin/test-all, --pr, origin/main]   # default none
   cardsDir: cards                   # default cards
-  repos: [ai-core]                  # default []
+  repos: [acme]                  # default []
   worker:
     command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # default none: no card starts
     resume: [--resume, "{session}"]                                          # default
@@ -64,8 +64,8 @@ spec:
     maxBytes: 20971520              # largest file a post attaches
 ```
 
-Every number under `watch`, `lease`, `retries` and `attachments` is a whole number above 0. These are ai-core's
-Python constants: `STALL_SEC` (900), `SLEEP_MIN_SEC`, `LEASE_SEC`, `HEARTBEAT_MAX_SEC`, `RESTART_MAX`, `ATTACH_MAX`,
+Every number under `watch`, `lease`, `retries` and `attachments` is a whole number above 0. These are the
+Python squad's constants: `STALL_SEC` (900), `SLEEP_MIN_SEC`, `LEASE_SEC`, `HEARTBEAT_MAX_SEC`, `RESTART_MAX`, `ATTACH_MAX`,
 `squad_fence.MAX_FAILURES` and `bin/drain`'s `LIMIT_HOLD_SEC`. Python stops a quiet worker at its second 15-minute
 stall in a row; `quietStopSeconds` is that rule as a threshold, and its default 1800 gives the same stop.
 `usageLimitHoldSeconds` and `attachments.maxBytes` are read by the drain and the board, which the Rust squad does not
@@ -80,7 +80,7 @@ spec:
   workers:
     max: 2
   cardsDir: cards
-  repos: [ai-core]
+  repos: [acme]
 ```
 
 ## spec.watch.passCommand: a project's own step at the start of each pass
@@ -96,8 +96,8 @@ A project keeps a step here that the engine does not have yet, such as waking a 
 ## Per-repo rules live in the repo's settings, not in squad.yaml
 
 squad.yaml holds factory and worker settings only. Per-repo rules (merge rules such as `auto_merge`, and verify
-settings such as `taste`, `ui_viewports` and `ui_test`) live in ai-core's `repos/<repo>/settings.yaml`, read by
-`bin/ship-run` with `merge-policy.json`. squad refuses `spec.merge` and `spec.verify` with their line, in `validate`,
+settings such as `taste`, `ui_viewports` and `ui_test`) live in the pipeline's own files (for the default pipeline, `repos/<repo>/settings.yaml`, read by
+`bin/ship-run` with `merge-policy.json`). squad refuses `spec.merge` and `spec.verify` with their line, in `validate`,
 `plan` and `apply`, and writes no snapshot:
 `squad.yaml:<n>: spec.merge: per-repo merge rules live in the repo's settings.yaml, not in squad.yaml` (and the same
 for `spec.verify`).
@@ -116,7 +116,7 @@ defaults:
 ## spec.pipeline: the commands squad runs for a card
 
 `spec.pipeline` in squad.yaml names the commands squad runs for a card and the run folder it reads back. With no
-`pipeline` key, every value is the one ai-core uses today, below, so ai-core's squad.yaml needs no change. A key left
+`pipeline` key, every value is the default pipeline's, below, so a squad.yaml written before the key needs no change. A key left
 out of the block keeps its default. This block is a test fixture too (`crates/squad-adapters/tests/pipeline_contract.rs`):
 
 ```yaml pipeline
@@ -215,14 +215,14 @@ spec:
   - name: drain
     every: 10m                      # a count, then s, m, h or d
     command: [bin/drain]
-    project: ai-core                # run in this project's path; default $HOME
+    project: acme                # run in this project's path; default $HOME
     log: queue/log/drain.log        # stdout and stderr, read from the project's path; default below
   - name: morning-digest
     at: "07:30"                     # HH:MM local time, or login or boot: when the service manager starts
     command: bin/morning-digest     # a string is split on spaces
   projects:
-  - name: ai-core
-    path: ~/IdeaProjects/ai-core    # ~/ is $HOME; a relative path is read from this file's directory
+  - name: acme
+    path: ~/src/acme    # ~/ is $HOME; a relative path is read from this file's directory
   secrets:
     SLACK_TOKEN: keychain:squad-slack
   path: /opt/homebrew/bin:/usr/bin:/bin   # the PATH every unit gets; default: the PATH of the shell
@@ -279,12 +279,12 @@ Each project lists the jobs it offers in `<project>/.claude/squad/jobs.yaml`, a 
 `spec.schedules` take the keys of a machine.yaml schedule except `project`: a job runs in its project. `spec.pick`
 names the jobs a first run picks. Two chosen projects may not list the same job name. A bad jobs.yaml stops setup
 with its file, line and reason. When no chosen project has a jobs.yaml, setup offers the built-in list,
-`crates/squad-adapters/default-jobs.yaml`, and its jobs run in the first chosen project. The built-in list is ai-core's
-(its `docs/squad-jobs.md`); its `metadata.name` and `spec.checkout` give the first-run project. A project's
-jobs.yaml has the same form as that file, without `metadata` and `checkout`.
+`crates/squad-adapters/default-jobs.yaml`, and its jobs run in the first chosen project. The built-in list holds one
+job, `squad-revive` at login (`squad revive`). Its `spec.checkout`, when set, names a first-run project; the built-in
+list sets none. A project's jobs.yaml has the same form as that file, without `metadata` and `checkout`.
 
-Setup keeps a chosen job's entry as machine.yaml has it, so an edit stays: `command: [env, DRAIN_SKIP_REPOS=agent-cockpit,
-bin/drain]` on the agent-box, or `[timeout, 90m, bin/nightly-suites]` for a time limit. It keeps every schedule that is
+Setup keeps a chosen job's entry as machine.yaml has it, so an edit stays: `command: [env, DRAIN_SKIP_REPOS=other-app,
+bin/drain]` on a build server, or `[timeout, 90m, bin/nightly-suites]` for a time limit. It keeps every schedule that is
 not a listed job and `spec.path`, removes the listed jobs not chosen, each with a line on stderr (`squad setup: removed schedule drain: it is not in the jobs answer`), and adds the new ones. Setup never removes a
 project that a schedule runs in, unless that schedule is a listed job the answer keeps: then setup moves it to the
 job's project, and drops it with a line on stderr when its command is not there
@@ -300,12 +300,12 @@ On a terminal setup asks again; with `--answers` it exits 1 and leaves machine.y
 only when its text changes, so a second run with the same answers changes nothing. Comments are not kept.
 
 `--answers <file>` reads the same keys from a file, one `key: value` per line, for a machine with nobody at the
-keyboard (the agent-box, a Hetzner server). A key left out takes its default; an unknown key or a bad answer stops
+keyboard (a build server). A key left out takes its default; an unknown key or a bad answer stops
 setup with exit 1 and writes nothing.
 
 ```text
-name: agent-box
-projects: ai-core=~/work/ai-core
+name: linux-box
+projects: acme=~/work/acme
 jobs: drain nightly-suites auto-push squad-revive
 apply: yes
 ```
@@ -335,7 +335,7 @@ a unit whose load fails is not recorded, so the next plan shows it again. Apply 
 
 A schedule with no project gets the prefix `squad`. A unit gets `spec.path`, else the PATH of the shell that ran apply; a command
 that starts with a relative path such as `bin/drain` is read from the project's path, and a bare program such as `env` is looked up in that PATH. The names match
-ai-core's `bin/drain-schedule` labels and the agent-box timers, so the units those installed show as `!`, and
+the default pipeline's `bin/drain-schedule` labels, so the units it installed show as `!`, and
 `squad apply --force` takes them over.
 
 `SQUAD_SERVICE_MANAGER` (`launchd` or `systemd`) overrides the OS's manager. `SQUAD_SERVICE_COMMAND` names the program
@@ -365,8 +365,8 @@ With no run yet, the time is the unit file's: `no run since install at <time>`.
 
 ```
 ok auto-push every 10m: last run 2026-12-04T09:20:00Z
-FAIL nightly-suites at 01:30: not loaded; run `launchctl bootstrap gui/501 ~/Library/LaunchAgents/local.ai-core.nightly-suites.plist`
-FAIL squad-revive at login: last exit 1; see ~/IdeaProjects/ai-core/queue/log/squad-revive.log
+FAIL nightly-suites at 01:30: not loaded; run `launchctl bootstrap gui/501 ~/Library/LaunchAgents/local.acme.nightly-suites.plist`
+FAIL squad-revive at login: last exit 1; see ~/src/acme/queue/log/squad-revive.log
 ```
 
 `--json` prints the same rows as a list of `{"name", "when", "status": "ok" | "fail", "what", "fix"}`; `fix` is
@@ -397,9 +397,9 @@ validate prints:
 | any other kind | `apiVersion: squad/v1\nkind: Robot` | `squad.yaml:2: unknown kind Robot` |
 | a status block | `apiVersion: squad/v1\nkind: Squad\nstatus:\n  applied: yes` | `squad.yaml:3: status is written by squad into its state dir; a committed file holds spec only` |
 | a second document | `apiVersion: squad/v1\nkind: Squad\n---\nkind: Squad` | `squad.yaml:3: a second document; one file holds one resource; squad.yaml takes block maps, lists and one-line values` |
-| a name that is not the project dir | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: other` | `squad.yaml:4: metadata.name is other, not the project dir name ai-core` |
+| a name that is not the project dir | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: other` | `squad.yaml:4: metadata.name is other, not the project dir name acme` |
 | an anchor | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: &l lead-1` | `squad.yaml:4: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values` |
-| an alias | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: &n ai-core\nspec:\n  lead: *n` | `squad.yaml:4: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values` |
+| an alias | `apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: &n acme\nspec:\n  lead: *n` | `squad.yaml:4: an anchor (&name); write the value out; squad.yaml takes block maps, lists and one-line values` |
 | an alias alone | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: *n` | `squad.yaml:4: an alias (*name); write the value out; squad.yaml takes block maps, lists and one-line values` |
 | a tag | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: !secret x` | `squad.yaml:4: a tag (!name); write a plain value; squad.yaml takes block maps, lists and one-line values` |
 | a secret given as a value | `apiVersion: squad/v1\nkind: Squad\nspec:\n  secrets:\n    TOKEN: s3cret` | `squad.yaml:5: spec.secrets.TOKEN is a value; give a reference: env:NAME or keychain:NAME` |
@@ -411,7 +411,7 @@ machine.yaml errors:
 |---|---|
 | a zero or negative cap | `machine.yaml:7: spec.workers.max is -1, not a whole number from 1 to 20` |
 | a load limit of 0 or below | `machine.yaml:7: spec.load.max is 0, not a number above 0` |
-| a project path that does not exist | `machine.yaml:9: project ai-core: path ~/gone does not exist` |
+| a project path that does not exist | `machine.yaml:9: project acme: path ~/gone does not exist` |
 | a duplicate schedule | `machine.yaml:10: schedule drain is set twice (first at line 7)` |
 | a schedule with both or neither of every and at | `machine.yaml:7: schedule drain needs every or at, not both` |
 
@@ -445,11 +445,11 @@ Precedence, first wins:
 - `machine.workers.max` (the machine cap): machine.yaml, `state` `config.json`, default 6.
 - `machine.load.max`: env `SQUAD_LOAD_MAX`, machine.yaml, default 2 x the CPU count.
 
-With the first example applied as project ai-core and `SQUAD_WATCH_SEC=120`, `squad config ai-core` prints, among the
+With the first example applied as project acme and `SQUAD_WATCH_SEC=120`, `squad config acme` prints, among the
 machine lines:
 
 ```text
-name: ai-core  # applied
+name: acme  # applied
 lead: claude-lead  # applied
 test.command: ["bin/test-all", "--pr", "origin/main"]  # applied
 rust: false  # applied

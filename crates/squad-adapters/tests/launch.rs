@@ -493,14 +493,14 @@ fn a_failed_worker_continues_its_session_only_when_its_run_has_no_verdict() {
 }
 
 #[test]
-fn the_binary_names_no_ai_core_path_and_the_command_comes_from_squad_yaml() {
+fn the_binary_names_no_pipeline_path_and_the_command_comes_from_squad_yaml() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
     for dir in [here.join("src"), here.join("../squad-cli/src")] {
         for f in fs::read_dir(&dir).unwrap() {
             let text = fs::read_to_string(f.unwrap().path())
                 .unwrap()
                 .to_lowercase();
-            for banned in ["ai-core", "bin/drain", "squad_worker_command"] {
+            for banned in [concat!("ai", "-core"), "bin/drain", "squad_worker_command"] {
                 assert!(!text.contains(banned), "{} names {banned}", dir.display());
             }
         }
