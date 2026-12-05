@@ -303,6 +303,68 @@ impl Lead {
         ))
     }
 
+    fn interrupt(&self, p: &str) -> Vec<String> {
+        let boot = boot_time();
+        let mut out = Vec::new();
+        for mut w in self.engine.workers(p).unwrap_or_default() {
+            let pid = w.get("pid").and_then(Value::as_f64).map(|n| n as i64);
+            let started = squad_core::epoch(field(&w, "started")).unwrap_or(0.0);
+            if field(&w, "status") != "running"
+                || pid.is_some_and(crate::pid_alive) && started >= boot
+            {
+                continue;
+            }
+            let key = field(&w, "key").to_string();
+            let dispatch = w.get("dispatch").cloned().unwrap_or(Value::Null);
+            let expect = [
+                ("dispatch", fence::Want::Is(dispatch.clone())),
+                (
+                    "attempt",
+                    fence::Want::Is(w.get("attempt").cloned().unwrap_or(Value::Null)),
+                ),
+                ("status", fence::Want::Is(Value::str("running"))),
+            ];
+            w.set("status", Value::str("interrupted"));
+            w.set(
+                "reason",
+                Value::str("squad was down (a restart); bin/squad run starts it again once"),
+            );
+            w.set("finished", Value::str(&iso(self.engine.clock.now())));
+            let store = &self.engine.store;
+            if fence::put(store, &format!("{p}/workers/{key}.json"), w, &expect).is_err() {
+                continue;
+            }
+            let lock = format!("{p}/locks/{key}");
+            let held = fence::read(store, &lock).get("dispatch").cloned();
+            if held.is_none_or(|d| d == Value::Null || d == dispatch) {
+                let _ = store.take(&lock);
+            }
+            out.push(format!("{p}: worker {key} interrupted"));
+        }
+        out
+    }
+
+    fn no_worker_command(&self, p: &str) -> Option<String> {
+        let workers = fs::read_dir(self.dir(p).join("workers"))
+            .into_iter()
+            .flatten()
+            .flatten();
+        if !workers
+            .into_iter()
+            .any(|f| f.file_name().to_string_lossy().ends_with(".json"))
+        {
+            return None;
+        }
+        if !names_a_worker_command(&self.read(p, "squad.yaml")) {
+            return Some(format!(
+                "{p}: worker records and no spec.worker.command in {STATE_DIR}/{p}/squad.yaml: its cards cannot start"
+            ));
+        }
+        (!names_a_worker_command(&self.read(p, "applied/squad.yaml"))).then(|| {
+            format!("{p}: squad.yaml has a worker command the binary has not applied: its cards cannot start until squad apply {p}")
+        })
+    }
+
     fn stop_lead(&self, p: &str) -> Vec<String> {
         let sid = self.read(p, "lead.id").trim().to_string();
         if !self.has(p, "lead.id") {
@@ -766,6 +828,59 @@ impl Lead {
     }
 }
 
+fn field<'a>(w: &'a Value, k: &str) -> &'a str {
+    w.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn boot_time() -> f64 {
+    if let Some(t) = std::env::var("SQUAD_BOOT_TIME")
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+    {
+        return t;
+    }
+    let said = match fs::read_to_string("/proc/stat") {
+        Ok(t) => t
+            .lines()
+            .find_map(|l| l.strip_prefix("btime ").map(String::from))
+            .unwrap_or_default(),
+        Err(_) => Command::new("sysctl")
+            .args(["-n", "kern.boottime"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default()
+            .split("sec = ")
+            .nth(1)
+            .unwrap_or("")
+            .to_string(),
+    };
+    let digits: String = said
+        .trim()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().unwrap_or(0.0)
+}
+
+fn names_a_worker_command(yaml: &str) -> bool {
+    let lines: Vec<&str> = yaml.lines().collect();
+    let worker = lines.iter().position(|l| *l == "  worker:");
+    lines.contains(&"apiVersion: squad/v1")
+        && lines.contains(&"kind: Squad")
+        && worker.is_some_and(|i| {
+            lines[i + 1..]
+                .iter()
+                .take_while(|l| l.starts_with("    "))
+                .filter_map(|l| l.strip_prefix("    command:"))
+                .map(|r| r.trim_start_matches([' ', '\t']))
+                .any(|r| {
+                    r.strip_prefix('[')
+                        .and_then(|r| r.chars().next())
+                        .is_some_and(|c| c != ']' && !c.is_whitespace())
+                })
+        })
+}
+
 fn usage<T>(cmd: &str) -> Result<T, ApiError> {
     refused(format!("usage: bin/squad {cmd} <project> ..."))
 }
@@ -957,6 +1072,82 @@ impl Api for Lead {
                 .mark_unread(p, &req.thread, message, &self.ops.actor())
                 .map_err(exit)?,
         )
+    }
+
+    fn revive(&self, req: ReviveRequest) -> Answer {
+        let only = req.project.filter(|p| !p.is_empty());
+        if only.as_deref().is_some_and(|p| !slug(p, 61)) {
+            return refused("usage: bin/squad revive [<project>]");
+        }
+        let listed = board::agents(&self.ops.root);
+        if listed.is_none() {
+            return refused("squad: claude agents --json gave nothing readable; revive starts no lead, so none runs twice");
+        }
+        let ps: Vec<String> = projects(self.state())
+            .into_iter()
+            .filter(|p| self.has(p, "SQUAD.md") && only.as_deref().is_none_or(|o| o == p))
+            .collect();
+        let mut out = Vec::new();
+        for p in &ps {
+            let sid = self.engine.lead_ref(p).0;
+            if sid.is_empty() {
+                out.extend(self.interrupt(p));
+            } else if self.has(p, "lead.asleep") {
+                out.push(format!(
+                    "{p}: the lead {sid} sleeps; the next task wakes it"
+                ));
+            } else {
+                let lead = board::lead_of(&self.engine, p, &listed);
+                if lead.get("alive") == Some(&Value::Bool(true)) {
+                    out.push(format!("{p}: the lead {sid} is alive"));
+                } else {
+                    out.extend(self.interrupt(p));
+                    out.push(self.revive(p, &sid, &lead)?);
+                }
+            }
+        }
+        for p in &ps {
+            out.extend(crate::gaps::pass(&self.ops.root, p));
+            out.extend(self.no_worker_command(p));
+            if self.engine.watch_more(p).unwrap_or(false) {
+                if let Some(w) = self.ops.watcher(p) {
+                    out.push(format!("{p}: watcher {w} (squad watch {p} --loop)"));
+                }
+            }
+        }
+        text(if out.is_empty() {
+            "no lead to revive".into()
+        } else {
+            out.join("\n")
+        })
+    }
+
+    fn snooze(&self, req: SnoozeRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return usage("snooze");
+        }
+        if req.thread.is_empty() {
+            return refused("usage: bin/squad snooze <project> <thread> ...");
+        }
+        let until = req.until.as_deref().unwrap_or("1d");
+        json(
+            self.engine
+                .snooze(p, &req.thread, until, &self.ops)
+                .map_err(exit)?,
+        )
+    }
+
+    fn schedule(&self, req: ScheduleRequest) -> Answer {
+        let p = req.project.as_str();
+        if !slug(p, 61) {
+            return usage("schedule");
+        }
+        let v = self
+            .engine
+            .schedule(p, &req.action, &req.args, &self.ops)
+            .map_err(exit)?;
+        text(dumps(&v, Some(1)))
     }
 
     fn unarchive(&self, req: UnarchiveRequest) -> Answer {
@@ -1716,7 +1907,7 @@ fn front(text: &str) -> (Vec<(String, String)>, &str) {
     (fields, body)
 }
 
-fn field<'a>(fm: &'a [(String, String)], key: &str) -> Option<&'a str> {
+fn fm_field<'a>(fm: &'a [(String, String)], key: &str) -> Option<&'a str> {
     fm.iter()
         .find(|(k, _)| k == key)
         .map(|(_, v)| v.as_str())
@@ -1743,13 +1934,13 @@ fn command(name: String, text: &str, source: &str) -> Value {
         .map(|l| l.trim_start_matches('#').trim())
         .find(|l| !l.is_empty())
         .unwrap_or("");
-    let said = field(&fm, "description").unwrap_or(first);
+    let said = fm_field(&fm, "description").unwrap_or(first);
     Value::Obj(vec![
         ("name".into(), Value::Str(name)),
         ("description".into(), Value::str(said)),
         (
             "argument_hint".into(),
-            Value::str(field(&fm, "argument-hint").unwrap_or("")),
+            Value::str(fm_field(&fm, "argument-hint").unwrap_or("")),
         ),
         ("source".into(), Value::str(source)),
     ])
@@ -1768,7 +1959,7 @@ pub fn commands(project: &Path, user: &Path) -> Value {
                 continue;
             };
             let base = dir.file_name().unwrap_or_default().to_string_lossy();
-            let name = field(&front(&text).0, "name").map_or(base.into_owned(), String::from);
+            let name = fm_field(&front(&text).0, "name").map_or(base.into_owned(), String::from);
             out.push((name.clone(), command(name, &text, source)));
         }
         let mut files = Vec::new();
