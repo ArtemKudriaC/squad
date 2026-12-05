@@ -11,6 +11,7 @@ use std::hash::BuildHasher;
 use std::io;
 
 pub const VERBS: [&str; 4] = ["approve", "reject", "rework", "defer"];
+const DEAD_VERBS: [&str; 2] = ["restart", "cancel"];
 const DAY: f64 = 86400.0;
 const RECENT_DAYS: f64 = 30.0;
 const OWNER_TTL: f64 = 600.0;
@@ -48,6 +49,14 @@ pub struct Resume {
 pub struct Found {
     pub status: String,
     pub message: String,
+}
+
+fn dead_card(id: &str) -> Option<(&str, &str)> {
+    let (p, rest) = id.split_once(':')?;
+    let key = rest
+        .strip_prefix("orphan-")
+        .or_else(|| rest.strip_prefix("after-"))?;
+    (slug(p, 200) && slug(key, 81)).then_some((p, key))
 }
 
 fn s(v: &str) -> Value {
@@ -1150,6 +1159,57 @@ impl<S: Store, C: Clock> Engine<S, C> {
         })
     }
 
+    fn decide_dead(
+        &self,
+        id: &str,
+        p: &str,
+        key: &str,
+        verb: &str,
+        desk: &dyn Desk,
+        ops: &dyn Ops,
+    ) -> Result<Value, Exit> {
+        let decided = jsonl(&self.store.read(DECISIONS).unwrap_or_default());
+        if !self.carded(p, key) || !self.unanswered(p, key, id, &decided) {
+            return Err(Exit(format!("squad: no queue item {id}")));
+        }
+        if !DEAD_VERBS.contains(&verb) {
+            return Err(Exit(format!("squad: {id} takes {}", DEAD_VERBS.join(", "))));
+        }
+        if ops.agent() {
+            let i = o(vec![("id", s(id)), ("kind", s("card"))]);
+            if let Some(why) = self.agent_refusal(&i, verb, "", desk)? {
+                return Err(Exit(why));
+            }
+        }
+        let message = self.answer_dead(p, key, verb, ops)?;
+        let actor = ops.actor();
+        let row = o(vec![
+            ("ts", s(&iso(self.clock.now()))),
+            ("id", s(id)),
+            ("verb", s(verb)),
+            ("feedback", s("")),
+            ("kind", s("card")),
+            ("project", s(p)),
+            ("status", s("applied")),
+            ("message", s(&message)),
+            ("actor", s(&actor)),
+        ]);
+        self.store.append(DECISIONS, &mut |_| line(&row))?;
+        let data = vec![
+            ("id", s(id)),
+            ("verb", s(verb)),
+            ("status", s("applied")),
+            ("feedback", Value::Null),
+        ];
+        self.journal_event(p, key, "decision", &actor, s(&message), data)?;
+        Ok(o(vec![
+            ("id", s(id)),
+            ("verb", s(verb)),
+            ("status", s("applied")),
+            ("message", s(&message)),
+        ]))
+    }
+
     pub fn decide(
         &self,
         id: &str,
@@ -1158,6 +1218,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         desk: &dyn Desk,
         ops: &dyn Ops,
     ) -> Result<Value, Exit> {
+        if let Some((p, key)) = dead_card(id) {
+            return self.decide_dead(id, p, key, verb, desk, ops);
+        }
         if !VERBS.contains(&verb) {
             return Err(Exit(format!(
                 "squad: the decision is one of {}",

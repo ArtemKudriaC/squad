@@ -2,7 +2,9 @@ use crate::fence::{self, FenceError, Want, FINAL};
 use crate::forge;
 use crate::journal::{first_line, get_or_null, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
-use crate::queue::{names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP};
+use crate::queue::{
+    after_url, names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP,
+};
 use crate::status::{lead_repos, project_cap, queue_id};
 use crate::{iso, slug, Clock, Engine, Store};
 use std::collections::hash_map::RandomState;
@@ -30,6 +32,7 @@ const FIX_CLOSED: [&str; 7] = [
     "verified",
     "needs_owner",
 ];
+const SUPERSEDED: [&str; 3] = ["failed", "unmet", "stopped"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -135,6 +138,12 @@ fn minutes(secs: f64) -> String {
 fn spent(w: &Value, max_failures: f64, forge: &dyn crate::queue::Forge) -> bool {
     let n = crate::result::failures(w, forge);
     n != 0.0 && n >= max_failures
+}
+
+fn number(s: &str) -> Option<u64> {
+    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
 }
 
 fn null_or(s: &str) -> Value {
@@ -2026,6 +2035,117 @@ impl<S: Store, C: Clock> Engine<S, C> {
         )))
     }
 
+    fn supersede(
+        &self,
+        p: &str,
+        merged: &Value,
+        forge: &dyn crate::queue::Forge,
+    ) -> io::Result<Vec<String>> {
+        let key = text(merged, "key");
+        let Some((base, n)) = key
+            .rsplit_once('-')
+            .and_then(|(b, n)| Some((b, number(n)?)))
+        else {
+            return Ok(Vec::new());
+        };
+        let replaced = |k: &str| {
+            k == base
+                || k.strip_prefix(base)
+                    .and_then(|r| r.strip_prefix('-'))
+                    .and_then(number)
+                    .is_some_and(|m| m < n)
+        };
+        let why = format!("superseded: {key}, {}", text(merged, "mr_url"));
+        let workers = self.store.list(&format!("{p}/workers"))?;
+        let cards = self.store.list(&format!("{p}/cards"))?;
+        let mut keys: Vec<&str> = workers
+            .iter()
+            .filter_map(|f| f.strip_suffix(".json"))
+            .chain(cards.iter().filter_map(|f| f.strip_suffix(".md")))
+            .filter(|k| slug(k, 81) && replaced(k))
+            .collect();
+        keys.sort_unstable();
+        keys.dedup();
+        let mut out = Vec::new();
+        for k in keys {
+            let w = self.record(p, k);
+            let waiting = !w.truthy() && self.carded(p, k);
+            if !waiting && !SUPERSEDED.contains(&text(&w, "status")) {
+                continue;
+            }
+            let open = after_url(&w, &self.in_runs(p, forge)).is_some_and(|u| {
+                !matches!(
+                    forge.mr_state(text(&w, "repo"), &u).as_deref(),
+                    Some("merged" | "closed")
+                )
+            });
+            if open {
+                continue;
+            }
+            let mut data = if waiting {
+                let repo = self
+                    .card(p, k)
+                    .and_then(|c| c.get("repo").map(Value::str))
+                    .unwrap_or(Value::Null);
+                Value::Obj(vec![("key".into(), Value::str(k)), ("repo".into(), repo)])
+            } else {
+                w.clone()
+            };
+            data.set("status", Value::str("cancelled"));
+            data.set("hold", Value::Null);
+            data.set("reason", Value::str(&why));
+            data.set("finished", Value::str(&iso(self.clock.now())));
+            if self.put(p, k, data, &attempt_of(&w))? {
+                let said = Value::str(&why);
+                let ended = vec![("outcome", Value::str("cancel"))];
+                self.journal_event(p, k, "outcome", "squad", said, ended)?;
+                out.push(format!("{k}: cancelled, {why}"));
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn answer_dead(
+        &self,
+        p: &str,
+        key: &str,
+        verb: &str,
+        ops: &dyn Ops,
+    ) -> Result<String, Exit> {
+        let who = ops.actor();
+        let w = self.record(p, key);
+        let status = text(&w, "status").to_string();
+        if !matches!(status.as_str(), "" | "queued") {
+            return Err(Exit(format!(
+                "squad: card {key} is {status} now; the question no longer holds"
+            )));
+        }
+        let mut data = if w.truthy() {
+            w.clone()
+        } else {
+            let repo = self
+                .card(p, key)
+                .and_then(|c| c.get("repo").map(Value::str))
+                .unwrap_or(Value::Null);
+            Value::Obj(vec![("key".into(), Value::str(key)), ("repo".into(), repo)])
+        };
+        if verb == "restart" {
+            self.back_to_queue(p, &data, "owner", &format!("restarted by {who}"), ops)?;
+            return Ok(format!("{key}: back in the queue"));
+        }
+        let why = format!("cancelled by {who}");
+        data.set("status", Value::str("cancelled"));
+        data.set("hold", Value::Null);
+        data.set("reason", Value::str(&why));
+        data.set("finished", Value::str(&iso(self.clock.now())));
+        if !self.put(p, key, data, &attempt_of(&w))? {
+            return Err(Exit(format!("squad: card {key} changed meanwhile")));
+        }
+        let ended = vec![("outcome", Value::str("cancel"))];
+        self.journal_event(p, key, "outcome", &who, Value::str(&why), ended)?;
+        Ok(format!("{key}: cancelled"))
+    }
+
     fn quiet(
         &self,
         p: &str,
@@ -2138,6 +2258,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
             if text(&w, "status") == "waits_owner" && truthy(&w, "mr_url") {
                 let state = host.forge.mr_state(text(&w, "repo"), text(&w, "mr_url"));
                 if let Some(s @ ("merged" | "closed")) = state.as_deref() {
+                    if s == "merged" {
+                        out.extend(self.supersede(p, &w, host.forge)?);
+                    }
                     match self.forge_end(p, &mut w, s, now, host)? {
                         Some(line) => out.push(line),
                         None => continue,
@@ -2163,6 +2286,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ("mono".into(), Value::Num(py_float(mono))),
         ];
         seen.set("_pass", Value::Obj(pass));
+        out.extend(self.ask_dead(p, &mut seen, now, host.forge)?);
         self.save(&wf, &seen)?;
         let mut repos: Vec<String> = self
             .workers(p)?
