@@ -342,6 +342,19 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   <actor>`), and its `after:` still holds it. `cancel` makes the record `cancelled` with an `outcome` event by the
   actor. Either answer adds a `decisions.jsonl` row and a `decision` event in the card's thread. An agent session
   gets the same refusal as for any owner item.
+- **A stopped card is one `stopped` item in the owner queue.** `squad queue` lists, per worker record, one item id
+  `<p>:stopped-<key>` when the record is not `running`, `queued`, `done`, `cancelled` or `needs_owner`, has a
+  `task_id`, and its attempt's outcome label is `progressed_failed`, `format_refused`, `blocked` or `interrupted`, or
+  its verdict passed and no `SHIPPED.json` names a merge request (label `verified`). The item carries `key`, `label`,
+  `reason` (the reason's first line), `run` (the task id), `hours` since `finished` and actions `[restart, cancel]`.
+  It is not listed when a `stuck` item holds the card (`queue_id`), when the record or `SHIPPED.json` names a merge
+  request, or when an `orphan-` or `after-` question on it is open. A queued card, including one held by `after:` or
+  main health, is the watch's to start and is not listed. The items sort last (`priority` 4), oldest first.
+  `squad decide <p>:stopped-<key> restart` queues the record (hold `owner`, reason `restarted by <actor>`,
+  `prior_status: interrupted`, so the start resumes the run's session) and joins the open batch, or opens one, so the
+  watch starts it; `cancel` makes it `cancelled` (reason
+  `cancelled by <actor>`) with an `outcome` event `cancel` by the actor, as `squad end <p> <key> cancel` does. Either
+  answer adds a `decisions.jsonl` row and a `decision` event, and any other verb is refused.
 
 ## squad.yaml
 

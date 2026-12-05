@@ -21,6 +21,14 @@ const EMPTY_DIFF: &str = "(the exact change; the owner approves this text)";
 const DECISIONS: &str = "decisions.jsonl";
 const OWNER_DECISIONS: &str = "owner-decisions.jsonl";
 const ASKS: [&str; 3] = ["merge", "review", "question"];
+const HOUR: f64 = 3600.0;
+const STOPPED_LABELS: [&str; 4] = [
+    "progressed_failed",
+    "format_refused",
+    "blocked",
+    "interrupted",
+];
+const NOT_STOPPED: [&str; 5] = ["running", "queued", "done", "cancelled", "needs_owner"];
 
 pub trait Desk {
     fn runs(&self) -> Vec<String>;
@@ -56,6 +64,12 @@ fn dead_card(id: &str) -> Option<(&str, &str)> {
     let key = rest
         .strip_prefix("orphan-")
         .or_else(|| rest.strip_prefix("after-"))?;
+    (slug(p, 200) && slug(key, 81)).then_some((p, key))
+}
+
+fn stopped_card(id: &str) -> Option<(&str, &str)> {
+    let (p, rest) = id.split_once(':')?;
+    let key = rest.strip_prefix("stopped-")?;
     (slug(p, 200) && slug(key, 81)).then_some((p, key))
 }
 
@@ -137,7 +151,9 @@ impl Item<'_> {
 fn level(i: &Value) -> i64 {
     let (kind, risk) = (text(i, "kind"), text(i, "risk"));
     let asks = ASKS.contains(&kind);
-    if kind == "stuck" || asks && risk == "high" {
+    if kind == "stopped" {
+        4
+    } else if kind == "stuck" || asks && risk == "high" {
         0
     } else if risk == "medium" {
         1
@@ -539,6 +555,76 @@ impl<S: Store, C: Clock> Engine<S, C> {
         out
     }
 
+    fn stopped_label(&self, p: &str, w: &Value, ops: &dyn Ops) -> Option<String> {
+        let (key, task) = (text(w, "key"), text(w, "task_id"));
+        let held = !queue_id(p, w).is_empty()
+            || w.get("mr_url").is_some_and(Value::truthy)
+            || w.get("waits_main").is_some_and(Value::truthy);
+        if NOT_STOPPED.contains(&text(w, "status")) || held || !slug(key, 81) || !slug(task, 200) {
+            return None;
+        }
+        let run = |f: &str| {
+            parse(&self.root_text(ops, &format!("runs/{task}/{f}"))).unwrap_or(Value::Null)
+        };
+        if run("SHIPPED.json").get("mr_url").is_some_and(Value::truthy) {
+            return None;
+        }
+        let decided = jsonl(&self.store.read(DECISIONS).unwrap_or_default());
+        let asked = ["orphan", "after"]
+            .iter()
+            .any(|k| self.unanswered(p, key, &format!("{p}:{k}-{key}"), &decided));
+        if asked {
+            return None;
+        }
+        match crate::result::label_of(w, &self.events(p, key)) {
+            Some(l) => STOPPED_LABELS.contains(&l.as_str()).then_some(l),
+            None => REWORK_PASS
+                .contains(&text(&run("verdict.json"), "overall"))
+                .then(|| "verified".to_string()),
+        }
+    }
+
+    fn stopped_items(&self, ops: &dyn Ops) -> Vec<Value> {
+        let now = self.clock.now();
+        let mut out = Vec::new();
+        for (p, _, w) in self.all_workers() {
+            let Some(label) = self.stopped_label(&p, &w, ops) else {
+                continue;
+            };
+            let key = text(&w, "key");
+            let ended = first_of(&[text(&w, "finished"), text(&w, "started")]).to_string();
+            let hours = ((now - iso_epoch(&ended)) / HOUR).max(0.0) as i64;
+            let reason = or_str(w.get("reason"));
+            let line = chars(reason.lines().next().unwrap_or("").trim(), 300);
+            let source = o(vec![
+                ("type", s("session")),
+                ("url", Value::Null),
+                ("session_id", get_or_null(&w, "session")),
+                ("task_id", get_or_null(&w, "task_id")),
+            ]);
+            let item = Item {
+                id: format!("{p}:stopped-{key}"),
+                project: first_of(&[text(&w, "repo"), &p]),
+                kind: "stopped",
+                title: format!("squad {p}: card {key} stopped, {label}"),
+                created: s(&ended),
+                risk: Value::Null,
+                detail: reason.clone(),
+                source,
+                actions: DEAD_VERBS.to_vec(),
+                extra: vec![
+                    ("key", s(key)),
+                    ("label", s(&label)),
+                    ("reason", s(&line)),
+                    ("run", get_or_null(&w, "task_id")),
+                    ("hours", Value::int(hours)),
+                ],
+            };
+            out.push(item.value());
+        }
+        out
+    }
+
     fn hidden(&self, i: &Value, decided: &[Value], now: f64) -> bool {
         let id = get_or_null(i, "id");
         let Some(d) = decided.iter().rfind(|d| get_or_null(d, "id").py_eq(&id)) else {
@@ -561,6 +647,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let mut items = self.worker_items(ops);
         items.extend(self.merge_items(forge, desk, ops));
         items.extend(self.proposal_items(ops));
+        items.extend(self.stopped_items(ops));
         let decided = jsonl(&self.store.read(DECISIONS).unwrap_or_default());
         let now = self.clock.now();
         items.retain(|i| everything || !self.hidden(i, &decided, now));
@@ -1182,6 +1269,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
         }
         let message = self.answer_dead(p, key, verb, ops)?;
+        self.dead_answered(id, p, key, verb, &message, ops)
+    }
+
+    fn dead_answered(
+        &self,
+        id: &str,
+        p: &str,
+        key: &str,
+        verb: &str,
+        message: &str,
+        ops: &dyn Ops,
+    ) -> Result<Value, Exit> {
         let actor = ops.actor();
         let row = o(vec![
             ("ts", s(&iso(self.clock.now()))),
@@ -1191,7 +1290,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ("kind", s("card")),
             ("project", s(p)),
             ("status", s("applied")),
-            ("message", s(&message)),
+            ("message", s(message)),
             ("actor", s(&actor)),
         ]);
         self.store.append(DECISIONS, &mut |_| line(&row))?;
@@ -1201,13 +1300,146 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ("status", s("applied")),
             ("feedback", Value::Null),
         ];
-        self.journal_event(p, key, "decision", &actor, s(&message), data)?;
+        self.journal_event(p, key, "decision", &actor, s(message), data)?;
         Ok(o(vec![
             ("id", s(id)),
             ("verb", s(verb)),
             ("status", s("applied")),
-            ("message", s(&message)),
+            ("message", s(message)),
         ]))
+    }
+
+    fn join_open_batch(&self, p: &str, key: &str) -> io::Result<()> {
+        let _run = self.store.lock(&format!("{p}/run"))?;
+        let all = self.batches(p)?;
+        let open = all
+            .iter()
+            .rev()
+            .find(|b| !b.get("finished").is_some_and(Value::truthy));
+        let mut b = match open {
+            Some(b) => b.clone(),
+            None => {
+                let top = all
+                    .iter()
+                    .filter_map(|b| b.get("id").and_then(Value::as_f64))
+                    .fold(0.0, f64::max) as i64;
+                o(vec![
+                    ("id", Value::int(top + 1)),
+                    ("started", s(&iso(self.clock.now()))),
+                    ("keys", Value::Arr(Vec::new())),
+                    ("finished", Value::Null),
+                    ("report", Value::Null),
+                ])
+            }
+        };
+        let mut keys = match b.get("keys") {
+            Some(Value::Arr(a)) => a.clone(),
+            _ => Vec::new(),
+        };
+        if !keys.iter().any(|k| k.as_str() == Some(key)) {
+            keys.push(s(key));
+        }
+        b.set("keys", Value::Arr(keys));
+        let id = py_str(&get_or_null(&b, "id"));
+        self.store.write(
+            &format!("{p}/batches/{id}.json"),
+            dumps(&b, Some(1)).as_bytes(),
+        )
+    }
+
+    fn decide_stopped(
+        &self,
+        id: &str,
+        verb: &str,
+        desk: &dyn Desk,
+        ops: &dyn Ops,
+    ) -> Result<Value, Exit> {
+        let Some(i) = self
+            .stopped_items(ops)
+            .into_iter()
+            .find(|i| text(i, "id") == id)
+        else {
+            return Err(Exit(format!("squad: no queue item {id}")));
+        };
+        if !DEAD_VERBS.contains(&verb) {
+            return Err(Exit(format!(
+                "squad: stopped takes {}",
+                DEAD_VERBS.join(", ")
+            )));
+        }
+        if ops.agent() {
+            if let Some(why) = self.agent_refusal(&i, verb, "", desk)? {
+                return Err(Exit(why));
+            }
+        }
+        let (p, key) = stopped_card(id).unwrap_or_default();
+        let message = self.answer_stopped(p, key, verb, ops)?;
+        self.dead_answered(id, p, key, verb, &message, ops)
+    }
+
+    fn answer_stopped(
+        &self,
+        p: &str,
+        key: &str,
+        verb: &str,
+        ops: &dyn Ops,
+    ) -> Result<String, Exit> {
+        let who = ops.actor();
+        let w = self.record(p, key);
+        let now = s(&iso(self.clock.now()));
+        let mut data = w.clone();
+        let message = match verb {
+            "restart" => {
+                if let Value::Obj(m) = &mut data {
+                    m.retain(|(k, _)| k != "finished");
+                }
+                for (k, v) in [
+                    ("status", s("queued")),
+                    ("hold", s("owner")),
+                    ("reason", s(&format!("restarted by {who}"))),
+                    ("prior_status", s("interrupted")),
+                    ("pid", Value::Null),
+                    ("queued_at", now),
+                ] {
+                    data.set(k, v);
+                }
+                format!("{key}: back in the queue")
+            }
+            _ => {
+                data.set("status", s("cancelled"));
+                data.set("hold", Value::Null);
+                data.set("reason", s(&format!("cancelled by {who}")));
+                data.set("finished", now);
+                format!("{key}: cancelled")
+            }
+        };
+        if verb == "restart" {
+            self.join_open_batch(p, key)?;
+        }
+        let expect = [
+            ("dispatch", Want::Is(get_or_null(&w, "dispatch"))),
+            ("attempt", Want::Is(get_or_null(&w, "attempt"))),
+        ];
+        match fence::put(
+            &self.store,
+            &format!("{p}/workers/{key}.json"),
+            data,
+            &expect,
+        ) {
+            Ok(_) => {}
+            Err(FenceError::Io(e)) => return Err(e.into()),
+            Err(FenceError::Refused(_)) => {
+                return Err(Exit(format!("squad: card {key} changed meanwhile")))
+            }
+        }
+        if verb == "restart" {
+            ops.watcher(p);
+        } else {
+            let why = s(&format!("cancelled by {who}"));
+            let ended = vec![("outcome", s("cancel"))];
+            self.journal_event(p, key, "outcome", &who, why, ended)?;
+        }
+        Ok(message)
     }
 
     pub fn decide(
@@ -1220,6 +1452,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     ) -> Result<Value, Exit> {
         if let Some((p, key)) = dead_card(id) {
             return self.decide_dead(id, p, key, verb, desk, ops);
+        }
+        if stopped_card(id).is_some() {
+            return self.decide_stopped(id, verb, desk, ops);
         }
         if !VERBS.contains(&verb) {
             return Err(Exit(format!(
