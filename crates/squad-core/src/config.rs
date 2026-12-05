@@ -225,6 +225,23 @@ pub struct Machine {
     pub chief_notify: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wake {
+    pub notify: Vec<String>,
+    pub max_per_hour: u32,
+    pub coordinator: Vec<String>,
+}
+
+impl Default for Wake {
+    fn default() -> Self {
+        Wake {
+            notify: Vec::new(),
+            max_per_hour: crate::wake::PER_HOUR,
+            coordinator: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Schedule {
     pub name: String,
@@ -368,7 +385,15 @@ fn schedules(v: Node, no: usize) -> Result<Vec<Schedule>, ConfigError> {
 }
 
 pub fn parse_machine(text: &str) -> Result<Machine, ConfigError> {
-    machine(text).map_err(|e| e.in_file("machine.yaml"))
+    machine(text)
+        .map(|(m, _)| m)
+        .map_err(|e| e.in_file("machine.yaml"))
+}
+
+pub fn parse_wake(text: &str) -> Result<Wake, ConfigError> {
+    machine(text)
+        .map(|(_, w)| w)
+        .map_err(|e| e.in_file("machine.yaml"))
 }
 
 pub fn lines(yaml: Yaml, text: &str) -> Result<Vec<(String, usize)>, ConfigError> {
@@ -771,13 +796,14 @@ fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> 
     Ok(own_worker)
 }
 
-fn machine(text: &str) -> Result<Machine, ConfigError> {
+fn machine(text: &str) -> Result<(Machine, Wake), ConfigError> {
     let (name, spec) = resource(doc(text)?, "Machine")?;
     let mut m = Machine {
         file: "machine.yaml".into(),
         name,
         ..Machine::default()
     };
+    let mut wake = Wake::default();
     for (no, k, v) in spec {
         match k.as_str() {
             "workers" => m.workers_max = max_of(v, no, "spec.workers", 20)?,
@@ -827,6 +853,33 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
                     }
                 }
             }
+            "notify" => {
+                for (no, k, v) in fields(v, no, "spec.notify")? {
+                    match k.as_str() {
+                        "command" => wake.notify = argv(v, no, "spec.notify.command")?,
+                        "maxPerHour" => {
+                            let t = bare(v, no, "spec.notify.maxPerHour")?;
+                            let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+                            wake.max_per_hour = match t.parse() {
+                                Ok(n) if digits && (1..=600).contains(&n) => n,
+                                _ => {
+                                    let why = format!("spec.notify.maxPerHour is {t}, not a whole number from 1 to 600");
+                                    return fail(no, why);
+                                }
+                            };
+                        }
+                        _ => return fail(no, format!("unknown key spec.notify.{k}")),
+                    }
+                }
+            }
+            "coordinator" => {
+                for (no, k, v) in fields(v, no, "spec.coordinator")? {
+                    match k.as_str() {
+                        "command" => wake.coordinator = argv(v, no, "spec.coordinator.command")?,
+                        _ => return fail(no, format!("unknown key spec.coordinator.{k}")),
+                    }
+                }
+            }
             _ => return fail(no, format!("unknown key spec.{k}")),
         }
     }
@@ -839,7 +892,7 @@ fn machine(text: &str) -> Result<Machine, ConfigError> {
             return fail(s.line, why);
         }
     }
-    Ok(m)
+    Ok((m, wake))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1110,6 +1163,37 @@ pub fn render_machine(m: &Machine) -> String {
             .iter()
             .for_each(|a| o += &format!("    - {}\n", quoted(a)));
     }
+    // ponytail: Machine carries no Wake (an exhaustive Machine literal in a test), so render reads it back from m.file.
+    let file = match std::env::var("SQUAD_MACHINE") {
+        _ if m.file.starts_with('/') => m.file.clone(),
+        Ok(f) if !f.is_empty() => f,
+        _ => format!(
+            "{}/.config/squad/machine.yaml",
+            std::env::var("HOME").unwrap_or_default()
+        ),
+    };
+    let wake = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| parse_wake(&t).ok())
+        .unwrap_or_default();
+    if !wake.notify.is_empty() || wake.max_per_hour != crate::wake::PER_HOUR {
+        o += "  notify:\n";
+    }
+    if !wake.notify.is_empty() {
+        o += "    command:\n";
+        wake.notify
+            .iter()
+            .for_each(|a| o += &format!("    - {}\n", quoted(a)));
+    }
+    if wake.max_per_hour != crate::wake::PER_HOUR {
+        o += &format!("    maxPerHour: {}\n", wake.max_per_hour);
+    }
+    if !wake.coordinator.is_empty() {
+        o += "  coordinator:\n    command:\n";
+        wake.coordinator
+            .iter()
+            .for_each(|a| o += &format!("    - {}\n", quoted(a)));
+    }
     if !m.schedules.is_empty() {
         o += "  schedules:\n";
     }
@@ -1163,5 +1247,36 @@ pub fn quoted(v: &str) -> String {
     match plain {
         true => v.to_string(),
         false => format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")),
+    }
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    #[test]
+    fn setup_keeps_spec_notify_and_spec_coordinator_of_the_machine_file() {
+        let dir = std::env::temp_dir().join(format!("squad-wake-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("machine.yaml");
+        let text = "apiVersion: squad/v1\nkind: Machine\nmetadata:\n  name: mac\nspec:\n  notify:\n    command: [tell, \"{text}\"]\n    maxPerHour: 3\n  coordinator:\n    command: [coord, -x]\n";
+        std::fs::write(&file, text).unwrap();
+        std::env::set_var("SQUAD_MACHINE", &file);
+        let parsed = parse_machine(text).unwrap();
+        assert_eq!(parsed.file, "machine.yaml");
+        let out = render_machine(&parsed);
+        std::env::remove_var("SQUAD_MACHINE");
+        let w = parse_wake(&out).unwrap();
+        assert_eq!(
+            w.notify,
+            vec!["tell".to_string(), "{text}".to_string()],
+            "{out}"
+        );
+        assert_eq!(w.max_per_hour, 3, "{out}");
+        assert_eq!(
+            w.coordinator,
+            vec!["coord".to_string(), "-x".to_string()],
+            "{out}"
+        );
     }
 }
