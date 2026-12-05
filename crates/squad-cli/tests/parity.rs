@@ -202,6 +202,14 @@ fn setup_home(name: &str) -> PathBuf {
     home
 }
 
+fn jobs_file(home: &Path, dir: &str) {
+    put(
+        home,
+        &format!("{dir}/.claude/squad/jobs.yaml"),
+        include_str!("fixtures/setup/jobs.yaml"),
+    );
+}
+
 fn checkout(home: &Path, dir: &str, programs: &[&str]) {
     fs::create_dir_all(home.join(dir).join(".git")).unwrap();
     for p in programs {
@@ -213,6 +221,7 @@ fn checkout(home: &Path, dir: &str, programs: &[&str]) {
 fn setup_refuses_a_job_whose_command_is_not_in_its_project() {
     let home = setup_home("setup-missing");
     checkout(&home, "squad", &[]);
+    jobs_file(&home, "squad");
     put(
         &home,
         "a",
@@ -243,6 +252,7 @@ fn setup_refuses_a_job_whose_command_is_not_in_its_project() {
         "name: mac\nprojects: other=~/other\njobs: drain\n",
     );
     checkout(&home, "other", &[]);
+    jobs_file(&home, "other");
     let o = squad(&home, &["setup", "--answers", "b"], "");
     let path = home.join("other/bin/drain");
     assert_eq!(
@@ -255,6 +265,7 @@ fn setup_refuses_a_job_whose_command_is_not_in_its_project() {
 fn setup_accepts_a_missing_job_command_outside_a_git_checkout_with_one_warning() {
     let home = setup_home("setup-warn");
     fs::create_dir_all(home.join("plain")).unwrap();
+    jobs_file(&home, "plain");
     let o = squad(&home, &["setup"], "mac\nplain=~/plain\ndrain\nno\n");
     assert!(o.status.success(), "{}", err(&o));
     let warning = format!(
@@ -281,6 +292,8 @@ fn setup_moves_the_chosen_schedules_to_a_new_project_and_drops_one_it_lacks() {
     let home = setup_home("setup-move");
     checkout(&home, "old", &["bin/drain", "bin/auto-push"]);
     checkout(&home, "new", &["bin/drain"]);
+    jobs_file(&home, "old");
+    jobs_file(&home, "new");
     put(
         &home,
         "a",

@@ -1,18 +1,18 @@
 {
-  "task_id": "2026-12-04-ai-core-6",
-  "repo": "ai-core",
+  "task_id": "2026-12-04-acme-6",
+  "repo": "acme",
   "branch": "feat/call-the-rust-squad-binary-for-run-status-tick",
   "commit": "7c5a081993c316380a91b680e4d33bd1746c030d",
   "base": "16d275f0c5baab1d95271beccae9d15521e8285b",
   "diff": "fe5d89052e67",
   "target": "main",
-  "worktree": "../.wt/ai-core/2026-12-04-ai-core-6",
-  "mr_url": "https://github.com/ArtemKudriaC/ai-core/pull/165",
+  "worktree": "../.wt/acme/2026-12-04-acme-6",
+  "mr_url": "https://example.com/acme/acme/pull/165",
   "merge_state": "open",
   "draft": true,
   "risk": {
     "level": "high",
-    "reason": ".claude/hooks/squad-lease.sh is in ai-core's check chain (judge_paths .claude/hooks/*): a change to it waits for the owner"
+    "reason": ".claude/hooks/squad-lease.sh is in acme's check chain (judge_paths .claude/hooks/*): a change to it waits for the owner"
   },
   "review_rounds": 1,
   "review_max": 3,

@@ -15,7 +15,7 @@ Any other field is allowed and kept.
 
 - `met` and `met-with-unverified` let the run ship; `unmet` does not.
 - For one release squad also reads `all-met` as `met` and `all-met-with-unverified` as `met-with-unverified`, the
-  names ai-core's `bin/verdict-json` writes today. After that release only the v1 names pass.
+  names the default pipeline's `bin/verdict-json` writes today. After that release only the v1 names pass.
 - Any other `overall` (for example `blocked`) fails the schema, and squad treats the run as not passing.
 
 ## Examples

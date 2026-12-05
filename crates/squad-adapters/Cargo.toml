@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+description.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
 
 [dependencies]
-squad-core = { path = "../squad-core" }
+squad-core = { path = "../squad-core", version = "0.1.0" }
 serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
 
 [dev-dependencies]
-squad-fakes = { path = "../squad-fakes" }
+squad-fakes = { path = "../squad-fakes", version = "0.1.0" }

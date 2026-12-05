@@ -43,7 +43,7 @@ fn env_of(root: &Path, extra: &[(&str, &str)]) -> Vec<String> {
     let mut vars = vec![
         format!("HOME={r}/home"),
         format!("PATH={r}/stub:/usr/bin:/bin"),
-        format!("SQUAD_ROOT={r}/ai-core"),
+        format!("SQUAD_ROOT={r}/acme"),
         "SQUAD_NOW=2026-12-03T12:00:00Z".to_string(),
         "SQUAD_PID=4242".to_string(),
         "TZ=UTC".to_string(),
@@ -69,7 +69,7 @@ fn squad(root: &Path, argv: &[&str], extra: &[(&str, &str)]) -> Out {
         .env_clear()
         .env("T", &t)
         .env("PATH", "/usr/bin:/bin")
-        .current_dir(root.join("ai-core"))
+        .current_dir(root.join("acme"))
         .stdin(Stdio::null())
         .status()
         .unwrap();
@@ -247,7 +247,7 @@ fn queue_json_lists_merge_requests_and_proposals_with_the_fields_cockpit_reads()
 #[test]
 fn decide_applies_each_verb_through_the_forge_and_the_files() {
     let root = world("verbs");
-    let ai = root.join("ai-core");
+    let ai = root.join("acme");
     let reject = squad(&root, &["decide", "app:mr-12", "reject", "too", "big"], &[]);
     assert_eq!(reject.stdout, "{\"id\": \"app:mr-12\", \"verb\": \"reject\", \"status\": \"applied\", \"message\": \"closed\"}\n");
     let approve = squad(&root, &["decide", "app:mr-7", "approve"], &[]);
@@ -289,9 +289,9 @@ fn decide_applies_each_verb_through_the_forge_and_the_files() {
         "{}",
         ok.stdout
     );
-    let card = fs::read_to_string(ai.join("queue/ai-core-proposal-2026-12-02-tidy.md")).unwrap();
+    let card = fs::read_to_string(ai.join("queue/acme-proposal-2026-12-02-tidy.md")).unwrap();
     assert!(
-        card.starts_with("---\nrepo: ai-core\nauthor: squad-app\n"),
+        card.starts_with("---\nrepo: acme\nauthor: squad-app\n"),
         "{card}"
     );
     let card_rework = squad(&root, &["decide", "app:mr-12", "rework", "smaller"], &[]);
@@ -334,7 +334,7 @@ fn a_repeated_request_id_applies_nothing_and_prints_the_first_answer() {
     assert_eq!(again.stdout, first.stdout);
     let log = fs::read_to_string(root.join("stub/forge.log")).unwrap();
     assert_eq!(log.lines().count(), 1, "{log}");
-    let rows = fs::read_to_string(root.join("ai-core/.claude/squad/decisions.jsonl")).unwrap();
+    let rows = fs::read_to_string(root.join("acme/.claude/squad/decisions.jsonl")).unwrap();
     assert_eq!(rows.lines().count(), 1, "{rows}");
     let other = squad(
         &root,
@@ -371,7 +371,7 @@ fn an_unknown_id_or_verb_exits_non_zero_with_one_stderr_line() {
         assert_eq!(out.stderr, said, "{argv:?}");
         assert_eq!(out.stdout, "", "{argv:?}");
     }
-    assert!(!root.join("ai-core/.claude/squad/decisions.jsonl").exists());
+    assert!(!root.join("acme/.claude/squad/decisions.jsonl").exists());
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn a_claude_session_may_defer_once_but_not_approve() {
         twice.stderr,
         "squad: app:mr-12 was deferred once; it goes to the owner now. Put it under Needs you\n"
     );
-    let rows = fs::read_to_string(root.join("ai-core/.claude/squad/decisions.jsonl")).unwrap();
+    let rows = fs::read_to_string(root.join("acme/.claude/squad/decisions.jsonl")).unwrap();
     assert_eq!(rows.lines().count(), 1, "{rows}");
 }
 
@@ -407,11 +407,7 @@ fn a_claude_session_may_defer_once_but_not_approve() {
 fn the_owner_s_typed_decision_lets_a_session_approve_once() {
     let root = world("typed");
     let row = "{\"ts\": \"2026-12-03T11:58:00Z\", \"prompt_hash\": \"h1\", \"id\": \"app:mr-12\", \"verb\": \"approve\", \"session_id\": \"s-agent\", \"text\": \"\"}\n";
-    fs::write(
-        root.join("ai-core/.claude/squad/owner-decisions.jsonl"),
-        row,
-    )
-    .unwrap();
+    fs::write(root.join("acme/.claude/squad/owner-decisions.jsonl"), row).unwrap();
     let agent = [("CLAUDE_CODE_SESSION_ID", "s-agent")];
     let first = squad(&root, &["decide", "app:mr-12", "approve"], &agent);
     assert_eq!(first.exit, 0, "{}", first.stderr);
@@ -426,7 +422,7 @@ fn the_owner_s_typed_decision_lets_a_session_approve_once() {
 #[test]
 fn rework_of_a_worker_s_merge_request_resumes_its_session_under_the_card_s_lock() {
     let root = world("resume");
-    let ai = root.join("ai-core");
+    let ai = root.join("acme");
     let shipped = ai.join("runs/2026-12-01-app-3/SHIPPED.json");
     let text = fs::read_to_string(&shipped)
         .unwrap()
@@ -493,7 +489,7 @@ fn rework_of_a_worker_s_merge_request_resumes_its_session_under_the_card_s_lock(
 #[test]
 fn rework_with_no_worker_command_says_where_to_set_it_and_takes_no_lock() {
     let root = world("no-command");
-    let ai = root.join("ai-core");
+    let ai = root.join("acme");
     let shipped = ai.join("runs/2026-12-01-app-3/SHIPPED.json");
     let text = fs::read_to_string(&shipped)
         .unwrap()
@@ -517,7 +513,7 @@ fn rework_with_no_worker_command_says_where_to_set_it_and_takes_no_lock() {
 }
 
 fn workers(root: &Path, p: &str, records: &[&str]) {
-    let d = root.join(format!("ai-core/.claude/squad/{p}/workers"));
+    let d = root.join(format!("acme/.claude/squad/{p}/workers"));
     fs::create_dir_all(&d).unwrap();
     for r in records {
         let key = parse(r)
@@ -665,5 +661,5 @@ fn stuck_worker_rework_resumes_the_worker_s_session_as_python_does() {
         out.stderr,
         "squad: no worker command; set spec.worker.command in e2e/squad.yaml, then run squad apply e2e\n"
     );
-    assert!(!root.join("ai-core/.claude/squad/decisions.jsonl").exists());
+    assert!(!root.join("acme/.claude/squad/decisions.jsonl").exists());
 }

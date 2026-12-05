@@ -23,19 +23,15 @@ fn script(root: &Path, name: &str, body: &str) -> String {
     f.to_string_lossy().into_owned()
 }
 
-fn ai_core_board_with_card_x(root: &Path, record_of_x: Option<&str>) {
+fn acme_board_with_card_x(root: &Path, record_of_x: Option<&str>) {
+    put(root, "acme/SQUAD.md", "# squad: acme\n\nrepos: acme\n");
     put(
         root,
-        "ai-core/SQUAD.md",
-        "# squad: ai-core\n\nrepos: ai-core\n",
-    );
-    put(
-        root,
-        "ai-core/cards/x.md",
-        "---\ntitle: x\nrepo: ai-core\n---\nx\n",
+        "acme/cards/x.md",
+        "---\ntitle: x\nrepo: acme\n---\nx\n",
     );
     if let Some(r) = record_of_x {
-        put(root, "ai-core/workers/x.json", r);
+        put(root, "acme/workers/x.json", r);
     }
 }
 
@@ -88,29 +84,29 @@ fn forge_answering(root: &Path, state: &str) -> String {
     )
 }
 
-const HELD: &str = "waiting k: after: after ai-core/x, which has not merged";
+const HELD: &str = "waiting k: after: after acme/x, which has not merged";
 
 #[test]
 fn a_done_card_in_the_other_project_meets_the_after() {
     let root = tmp("done");
-    ai_core_board_with_card_x(
+    acme_board_with_card_x(
         &root,
-        Some(r#"{"key": "x", "repo": "ai-core", "status": "done"}"#),
+        Some(r#"{"key": "x", "repo": "acme", "status": "done"}"#),
     );
-    app_card_k_queued_after(&root, "ai-core/x");
+    app_card_k_queued_after(&root, "acme/x");
     assert_eq!(tick(&root), "started k\n");
 }
 
 #[test]
 fn a_merge_request_the_forge_reports_merged_meets_the_after() {
     let root = tmp("merged");
-    ai_core_board_with_card_x(
+    acme_board_with_card_x(
         &root,
         Some(
-            r#"{"key": "x", "repo": "ai-core", "status": "waits_owner", "mr_url": "https://forge/mr/9"}"#,
+            r#"{"key": "x", "repo": "acme", "status": "waits_owner", "mr_url": "https://forge/mr/9"}"#,
         ),
     );
-    app_card_k_queued_after(&root, "ai-core/x");
+    app_card_k_queued_after(&root, "acme/x");
     let open = forge_answering(&root, "opened");
     assert_eq!(
         squad(&root, &["tick", "app"], &[("SQUAD_FORGE_COMMAND", &open)]),
@@ -127,13 +123,13 @@ fn a_merge_request_the_forge_reports_merged_meets_the_after() {
 fn an_unmerged_card_in_the_other_project_holds_with_its_status() {
     for status in ["queued", "running", "failed"] {
         let root = tmp(&format!("held-{status}"));
-        ai_core_board_with_card_x(
+        acme_board_with_card_x(
             &root,
             Some(&format!(
-                r#"{{"key": "x", "repo": "ai-core", "status": "{status}"}}"#
+                r#"{{"key": "x", "repo": "acme", "status": "{status}"}}"#
             )),
         );
-        app_card_k_queued_after(&root, "ai-core/x");
+        app_card_k_queued_after(&root, "acme/x");
         assert_eq!(tick(&root), format!("{HELD} ({status})\n"), "{status}");
     }
 }
@@ -141,24 +137,24 @@ fn an_unmerged_card_in_the_other_project_holds_with_its_status() {
 #[test]
 fn a_missing_project_or_card_holds_with_a_reason_that_says_which() {
     let root = tmp("no-project");
-    app_card_k_queued_after(&root, "ai-core/x");
+    app_card_k_queued_after(&root, "acme/x");
     assert_eq!(
         tick(&root),
-        "waiting k: after: after ai-core/x: no project ai-core\n"
+        "waiting k: after: after acme/x: no project acme\n"
     );
 
     let root = tmp("no-card");
-    ai_core_board_with_card_x(&root, None);
-    fs::remove_file(root.join(".claude/squad/ai-core/cards/x.md")).unwrap();
-    app_card_k_queued_after(&root, "ai-core/x");
+    acme_board_with_card_x(&root, None);
+    fs::remove_file(root.join(".claude/squad/acme/cards/x.md")).unwrap();
+    app_card_k_queued_after(&root, "acme/x");
     assert_eq!(
         tick(&root),
-        "waiting k: after: after ai-core/x: no card x in ai-core\n"
+        "waiting k: after: after acme/x: no card x in acme\n"
     );
 
     let root = tmp("no-record");
-    ai_core_board_with_card_x(&root, None);
-    app_card_k_queued_after(&root, "ai-core/x");
+    acme_board_with_card_x(&root, None);
+    app_card_k_queued_after(&root, "acme/x");
     assert_eq!(tick(&root), format!("{HELD} (no worker yet)\n"));
 }
 
@@ -172,16 +168,14 @@ fn a_project_part_that_is_not_a_slug_reads_as_no_project() {
 #[test]
 fn squad_run_holds_with_the_cross_project_reason() {
     let root = tmp("run");
-    app_card_k_queued_after(&root, "ai-core/x");
+    app_card_k_queued_after(&root, "acme/x");
     let o = squad(
         &root,
         &["run", "app", "k"],
         &[("SQUAD_MAIN_HEALTH", "/usr/bin/true")],
     );
     assert!(
-        o.starts_with(
-            "waiting k: after ai-core/x: no project ai-core; run it again once it merges\n"
-        ),
+        o.starts_with("waiting k: after acme/x: no project acme; run it again once it merges\n"),
         "{o}"
     );
 }
@@ -189,17 +183,17 @@ fn squad_run_holds_with_the_cross_project_reason() {
 #[test]
 fn status_shows_a_never_started_card_waiting_on_the_other_project() {
     let root = tmp("status");
-    ai_core_board_with_card_x(
+    acme_board_with_card_x(
         &root,
-        Some(r#"{"key": "x", "repo": "ai-core", "status": "running"}"#),
+        Some(r#"{"key": "x", "repo": "acme", "status": "running"}"#),
     );
-    app_card_k_queued_after(&root, "ai-core/x");
+    app_card_k_queued_after(&root, "acme/x");
     let text = squad(&root, &["status", "app"], &[]);
-    assert!(text.ends_with("\nk: waiting after ai-core/x\n"), "{text}");
+    assert!(text.ends_with("\nk: waiting after acme/x\n"), "{text}");
 
-    ai_core_board_with_card_x(
+    acme_board_with_card_x(
         &root,
-        Some(r#"{"key": "x", "repo": "ai-core", "status": "done"}"#),
+        Some(r#"{"key": "x", "repo": "acme", "status": "done"}"#),
     );
     let text = squad(&root, &["status", "app"], &[]);
     assert!(!text.contains("waiting after"), "{text}");
@@ -237,16 +231,16 @@ fn a_same_project_after_behaves_as_before() {
 fn a_dead_end_card_in_the_other_project_goes_to_the_owner_as_today() {
     for status in ["needs_owner", "cancelled"] {
         let root = tmp(&format!("dead-{status}"));
-        ai_core_board_with_card_x(
+        acme_board_with_card_x(
             &root,
             Some(&format!(
-                r#"{{"key": "x", "repo": "ai-core", "status": "{status}"}}"#
+                r#"{{"key": "x", "repo": "acme", "status": "{status}"}}"#
             )),
         );
-        app_card_k_queued_after(&root, "ai-core/x");
+        app_card_k_queued_after(&root, "acme/x");
         assert_eq!(
             tick(&root),
-            format!("waiting k: waits_owner: after ai-core/x is {status}\n"),
+            format!("waiting k: waits_owner: after acme/x is {status}\n"),
             "{status}"
         );
     }
