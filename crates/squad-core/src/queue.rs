@@ -664,7 +664,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub(crate) fn ended_early(&self, p: &str, w: &Value, host: &Host) -> bool {
-        !text(w, "session").is_empty() && !crate::result::judged(w, &self.in_runs(p, host.forge))
+        let runs = self.in_runs(p, host.forge);
+        !text(w, "session").is_empty()
+            && (!crate::result::judged(w, &runs) || crate::result::passed_unshipped(w, &runs))
     }
 
     pub fn tick_loop(

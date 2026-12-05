@@ -129,3 +129,36 @@ fn a_failed_worker_with_a_v1_verdict_starts_a_fresh_session() {
         assert_eq!(args.contains("--resume sess-9"), resumes, "{name}: {args}");
     }
 }
+
+#[test]
+fn a_failed_worker_with_an_unshipped_passing_verdict_resumes_its_session() {
+    for (name, overall, mr, restarts, resumes) in [
+        ("all-met", "all-met", "", None, true),
+        (
+            "all-met-unverified",
+            "all-met-with-unverified",
+            "",
+            None,
+            true,
+        ),
+        (
+            "all-met-shipped",
+            "all-met",
+            "https://forge/mr/3",
+            None,
+            false,
+        ),
+        ("all-met-unmet", "unmet", "", None, false),
+        ("all-met-capped", "all-met", "", Some(3), false),
+        ("all-met-under-cap", "all-met", "", Some(2), true),
+    ] {
+        let (root, state) = failed_worker(name, overall, mr);
+        if let Some(n) = restarts {
+            fs::write(state.join("p/restarts.json"), format!(r#"{{"k": {n}}}"#)).unwrap();
+        }
+        let args = tick_args(&root, &state);
+        assert_eq!(args.contains("--resume sess-9"), resumes, "{name}: {args}");
+        let runs: Vec<_> = fs::read_dir(root.join("runs")).unwrap().collect();
+        assert_eq!(runs.len(), 1, "{name}: no new run dir");
+    }
+}

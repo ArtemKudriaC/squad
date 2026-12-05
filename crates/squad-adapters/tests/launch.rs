@@ -451,7 +451,7 @@ fn a_failed_worker_continues_its_session_only_when_its_run_has_no_verdict() {
     let cases = [
         ("no-run", "", "", "", true),
         ("unjudged", "t-1", "", "", true),
-        ("passed-unshipped", "t-1", "all-met", "", false),
+        ("passed-unshipped", "t-1", "all-met", "", true),
         (
             "passed-shipped",
             "t-1",

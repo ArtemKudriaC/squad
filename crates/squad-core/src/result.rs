@@ -53,6 +53,27 @@ pub fn judged(w: &Value, forge: &dyn Forge) -> bool {
     }
 }
 
+pub fn passed_unshipped(w: &Value, forge: &dyn Forge) -> bool {
+    let task = text(w, "task_id");
+    !task.is_empty()
+        && matches!(
+            forge
+                .run_file(task, "verdict.json")
+                .get("overall")
+                .and_then(Value::as_str),
+            Some("all-met" | "all-met-with-unverified")
+        )
+        && !shipped(task, forge)
+}
+
+pub fn cap_reason(w: &Value, forge: &dyn Forge, stops: i64) -> String {
+    if passed_unshipped(w, forge) {
+        format!("its run passed and did not ship; stopped {stops} times; it goes to the owner")
+    } else {
+        format!("stopped {stops} times before its result; it goes to the owner")
+    }
+}
+
 fn shipped(task: &str, forge: &dyn Forge) -> bool {
     !task.is_empty()
         && forge
