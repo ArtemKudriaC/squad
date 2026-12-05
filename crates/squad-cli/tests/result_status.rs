@@ -1,3 +1,5 @@
+mod common;
+
 use squad_core::fence::{moves, FenceError};
 use squad_core::json::{parse, Value};
 use squad_core::queue::Forge;
@@ -206,6 +208,7 @@ fn a_capped_card_whose_run_passed_and_did_not_ship_goes_to_the_owner_saying_so()
         ),
     ] {
         let root = tmp(name);
+        let _watchers = common::StopsWatchersOnDrop(root.clone());
         if let Some(v) = verdict_body {
             verdict(&root, "t-1", v);
         }
@@ -228,6 +231,7 @@ fn a_capped_card_whose_run_passed_and_did_not_ship_goes_to_the_owner_saying_so()
 #[test]
 fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
     let root = tmp("retry-failed");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     let (_, restarts) = start_after(&root, "failed", "");
     assert!(restarts.contains("\"k\": 1"), "{restarts}");
 
@@ -238,6 +242,7 @@ fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
         ("retry-python-verified", "failed", Some(MET), true),
     ] {
         let root = tmp(name);
+        let _watchers = common::StopsWatchersOnDrop(root.clone());
         if let Some(v) = verdict_body {
             verdict(&root, "t-1", v);
         }
@@ -250,6 +255,7 @@ fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
 #[test]
 fn a_crash_after_a_start_is_not_judged_by_the_last_runs_verdict() {
     let root = tmp("stale");
+    let _watchers = common::StopsWatchersOnDrop(root.clone());
     verdict(&root, "t-1", UNMET);
     start_after(&root, "unmet", "t-1");
     let w = record(&root, "k");
