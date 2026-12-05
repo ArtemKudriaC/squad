@@ -1,9 +1,9 @@
 use squad_adapters::lead;
 use squad_core::json::{parse, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 const CAP: usize = 24 * 1024;
 const RECORDED_ON: &str = "2026-12-04T12:00:00Z";
@@ -124,14 +124,31 @@ fn squad(root: &Path, argv: &[&str], stdin: &str) -> Output {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = c.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    feed(c.spawn().unwrap(), stdin)
+}
+
+fn feed(mut child: Child, stdin: &str) -> Output {
+    let w = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    if let Err(e) = w {
+        assert_eq!(
+            e.kind(),
+            ErrorKind::BrokenPipe,
+            "stdin write failed; only a closed pipe (the child read all it needed) is fine: {e}"
+        );
+    }
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn feed_accepts_a_command_that_exits_before_it_reads_stdin() {
+    let child = Command::new("true")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let more_than_any_pipe_buffer = "x".repeat(1 << 20);
+    assert!(feed(child, &more_than_any_pipe_buffer).status.success());
 }
 
 fn argv(case: &Value) -> Vec<&str> {

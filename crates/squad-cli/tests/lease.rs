@@ -1,8 +1,8 @@
 use squad_core::json::{parse, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-cli-{}-{name}", std::process::id()));
@@ -12,7 +12,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn squad(root: &PathBuf, args: &[&str], stdin: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_squad"))
+    let child = Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(args)
         .env("SQUAD_ROOT", root)
         .env_remove("SQUAD_LEASE_SEC")
@@ -21,12 +21,18 @@ fn squad(root: &PathBuf, args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    feed(child, stdin)
+}
+
+fn feed(mut child: Child, stdin: &str) -> Output {
+    let w = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    if let Err(e) = w {
+        assert_eq!(
+            e.kind(),
+            ErrorKind::BrokenPipe,
+            "stdin write failed; only a closed pipe (the child read all it needed) is fine: {e}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 

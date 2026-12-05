@@ -1,9 +1,9 @@
 use squad_core::config::parse_machine;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 const BUILD_JOBS: &str = "apiVersion: squad/v1\nkind: Jobs\nspec:\n  pick: [build]\n  schedules:\n  - name: build\n    every: 1h\n    command: [bin/build]\n  - name: report\n    at: \"06:00\"\n    command: [bin/report]\n";
 
@@ -25,7 +25,7 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 fn run_in(home: &Path, cwd: &Path, args: &[&str], stdin: &str, path: &str) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_squad"))
+    let child = Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(args)
         .current_dir(cwd)
         .env("HOME", home)
@@ -39,12 +39,18 @@ fn run_in(home: &Path, cwd: &Path, args: &[&str], stdin: &str, path: &str) -> Ou
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    feed(child, stdin)
+}
+
+fn feed(mut child: Child, stdin: &str) -> Output {
+    let w = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    if let Err(e) = w {
+        assert_eq!(
+            e.kind(),
+            ErrorKind::BrokenPipe,
+            "stdin write failed; only a closed pipe (the child read all it needed) is fine: {e}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 
