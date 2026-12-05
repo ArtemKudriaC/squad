@@ -3,6 +3,7 @@ use squad_core::fence;
 use squad_core::journal::get_or_null;
 use squad_core::json::{parse, py_str, Value};
 use squad_core::queue::{whole, MACHINE_CAP};
+use squad_core::result::ENDS;
 use squad_core::status::{channel_name, lead_repos, project_cap, waiting};
 use squad_core::{iso, Clock, Engine, Store};
 use std::fs;
@@ -27,6 +28,10 @@ fn liveness(v: &Value, none: &str) -> String {
     .to_string()
 }
 
+fn end_of(w: &Value) -> &str {
+    w.get("status").and_then(Value::as_str).unwrap_or("")
+}
+
 pub fn status_text(st: &Value) -> String {
     let head = match st.get("lead") {
         Some(ld @ Value::Obj(_)) => {
@@ -45,22 +50,36 @@ pub fn status_text(st: &Value) -> String {
         }
         _ => "lead: none".to_string(),
     };
-    let rows: Vec<String> = match st.get("workers") {
-        Some(Value::Arr(ws)) => ws
-            .iter()
-            .map(|w| {
-                let why = ["mr_url", "reason"]
-                    .iter()
-                    .find_map(|k| w.get(k).filter(|v| v.truthy()))
-                    .map_or(String::new(), py_str);
-                let (key, status) = (get_or_null(w, "key"), get_or_null(w, "status"));
-                format!("{}: {} {why}", py_str(&key), py_str(&status))
-                    .trim_end()
-                    .to_string()
-            })
-            .collect(),
-        _ => Vec::new(),
+    let workers = match st.get("workers") {
+        Some(Value::Arr(ws)) => ws.as_slice(),
+        _ => &[],
     };
+    let line = |w: &Value| {
+        let why = ["mr_url", "reason"]
+            .iter()
+            .find_map(|k| w.get(k).filter(|v| v.truthy()))
+            .map_or(String::new(), py_str);
+        let (key, status) = (get_or_null(w, "key"), get_or_null(w, "status"));
+        format!("{}: {} {why}", py_str(&key), py_str(&status))
+            .trim_end()
+            .to_string()
+    };
+    let mut rows: Vec<String> = workers
+        .iter()
+        .filter(|w| !ENDS.contains(&end_of(w)))
+        .map(line)
+        .collect();
+    for end in ENDS {
+        let group: Vec<String> = workers
+            .iter()
+            .filter(|w| end_of(w) == end)
+            .map(line)
+            .collect();
+        if !group.is_empty() {
+            rows.push(format!("{end}:"));
+            rows.extend(group);
+        }
+    }
     let body = if rows.is_empty() {
         "no workers".to_string()
     } else {

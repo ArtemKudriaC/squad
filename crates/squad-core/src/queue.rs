@@ -463,7 +463,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             let pid = w.get("pid").and_then(Value::as_f64);
             if !pid.is_some_and(|pid| host.launch.alive(pid as i64)) {
-                self.stop_worker(p, &key, &w, "failed", DIED, host)?;
+                let (end, why) = crate::result::ended(&w, DIED, host.forge);
+                self.stop_worker(p, &key, &w, end, &why, host)?;
                 steps.push(Step::Note(format!("{key}: died")));
             }
         }
@@ -609,25 +610,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub(crate) fn ended_early(&self, w: &Value, host: &Host) -> bool {
-        let task = text(w, "task_id");
-        if text(w, "session").is_empty() {
-            return false;
-        }
-        if task.is_empty() {
-            return true;
-        }
-        let verdict = host.forge.run_file(task, "verdict.json");
-        match verdict.get("overall").filter(|v| v.truthy()) {
-            None => true,
-            Some(o) => {
-                crate::schema::overall_lets_it_ship(o.as_str().unwrap_or(""))
-                    && !host
-                        .forge
-                        .run_file(task, "SHIPPED.json")
-                        .get("mr_url")
-                        .is_some_and(Value::truthy)
-            }
-        }
+        !text(w, "session").is_empty() && !crate::result::judged(w, host.forge)
     }
 
     pub fn tick_loop(
@@ -942,9 +925,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             RandomState::new().hash_one((p, key, now.to_bits())) & 0xffff_ffff_ffff
         );
         let attempt = old.get("attempt").and_then(Value::as_f64).unwrap_or(0.0) as i64 + 1;
-        let spent =
-            old.get("failures").and_then(Value::as_f64).unwrap_or(0.0) >= cfg.limits.max_failures;
-        let mut data = without(old, &["hold", "reason", "finished", "sim", "sim_udid"]);
+        let spent = crate::result::failures(old, host.forge) >= cfg.limits.max_failures;
+        let mut data = without(
+            old,
+            &["hold", "reason", "finished", "sim", "sim_udid", "task_id"],
+        );
         for (k, v) in [
             ("key", Value::str(key)),
             ("repo", Value::str(repo)),
