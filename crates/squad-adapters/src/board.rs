@@ -330,7 +330,7 @@ pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) ->
         row.set("workers_running", Value::int(running));
         row.set("waiting_on_owner", Value::int(waiting(&ws)));
         let lead_md = format!("{STATE_DIR}/{p}/LEAD.md");
-        // ponytail: LEAD.md is read from disk; Python reads it as committed at HEAD.
+        // ponytail: LEAD.md is read from disk, not as committed at HEAD; an uncommitted edit shows.
         let on_disk = e.exists(&format!("{p}/LEAD.md"));
         row.set(
             "lead_md",

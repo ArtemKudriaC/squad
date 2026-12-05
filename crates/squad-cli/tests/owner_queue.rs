@@ -117,7 +117,7 @@ fn argv_of(case: &Value) -> Vec<String> {
 }
 
 #[test]
-fn the_binary_replays_the_python_queue_and_decide_with_the_same_keys_and_types() {
+fn the_binary_replays_the_recorded_queue_and_decide_with_the_same_keys_and_types() {
     let root = world("replay");
     let Some(Value::Arr(cases)) = recorded().get("cases").cloned() else {
         panic!("owner.json has cases")
@@ -143,7 +143,7 @@ fn the_binary_replays_the_python_queue_and_decide_with_the_same_keys_and_types()
 }
 
 #[test]
-fn the_binary_prints_the_same_bytes_as_python_for_queue_and_decide() {
+fn the_binary_prints_the_recorded_bytes_for_queue_and_decide() {
     let root = world("bytes");
     let Some(Value::Arr(cases)) = recorded().get("cases").cloned() else {
         panic!("owner.json has cases")
@@ -648,7 +648,7 @@ fn stuck_worker_shows_in_the_text_queue_and_a_decision_hides_it() {
 }
 
 #[test]
-fn stuck_worker_rework_resumes_the_worker_s_session_as_python_does() {
+fn stuck_worker_rework_resumes_the_worker_s_session() {
     let root = world("stuck-rework");
     workers(&root, "e2e", &[NEEDS_OWNER]);
     let out = squad(

@@ -13,7 +13,7 @@ fn engine() -> Engine<MemFiles, FakeClock> {
 }
 
 #[test]
-fn every_python_subcommand_has_one_engine_method_in_the_same_order() {
+fn every_listed_subcommand_has_one_engine_method_in_the_same_order() {
     let want: Vec<&str> = LIST.lines().filter(|l| !l.trim().is_empty()).collect();
     assert_eq!(
         SUBCOMMANDS,

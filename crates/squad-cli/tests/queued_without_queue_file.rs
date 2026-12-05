@@ -66,7 +66,7 @@ fn field<'a>(r: &'a Value, k: &str) -> &'a str {
 }
 
 #[test]
-fn tick_starts_a_card_the_python_squad_queued_without_a_queue_file() {
+fn tick_starts_a_card_queued_without_a_queue_file() {
     let root = tmp("start");
     card(&root, "k", "");
     record_as_bin_squad_writes_it(&root, "k", "slots", "2026-12-03T12:35:41Z");
@@ -85,7 +85,7 @@ fn tick_starts_a_card_the_python_squad_queued_without_a_queue_file() {
 }
 
 #[test]
-fn python_queued_cards_start_in_priority_order_and_an_after_hold_still_waits() {
+fn cards_queued_without_a_queue_file_start_in_priority_order_and_an_after_hold_still_waits() {
     let root = tmp("order");
     card(&root, "lo", "");
     card(&root, "hi", "priority: 5\n");
@@ -157,7 +157,7 @@ fn status_on_only_a_stray_card_is_not_no_workers() {
 }
 
 #[test]
-fn a_card_python_queues_after_the_first_rust_tick_is_picked_up_too() {
+fn a_card_queued_without_a_queue_file_after_the_first_tick_is_picked_up_too() {
     let root = tmp("later");
     card(&root, "first", "after: never\n");
     card(&root, "never", "");

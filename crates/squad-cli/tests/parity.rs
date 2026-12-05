@@ -92,7 +92,7 @@ const WITH_WORKER: &str =
     "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/work, \"{key}\"]\n";
 
 #[test]
-fn run_starts_a_queued_card_through_the_engine_as_python_does() {
+fn run_starts_a_queued_card_through_the_engine() {
     let root = tmp("run");
     project(&root, WITH_WORKER);
     put(

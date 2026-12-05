@@ -87,7 +87,7 @@ fn the_api_dispatch_names_no_store_and_no_adapter() {
 }
 
 #[test]
-fn each_python_subcommand_not_ported_calls_its_own_api_method() {
+fn each_unsupported_subcommand_calls_its_own_api_method() {
     for name in LIST.lines().filter(|n| !PORTED.contains(n)) {
         let call = format!("e.{name}(");
         assert_eq!(
@@ -114,7 +114,7 @@ fn only_the_listed_main_functions_touch_an_adapter() {
 }
 
 #[test]
-fn a_python_subcommand_rust_lacks_says_so_and_exits_2() {
+fn an_unsupported_subcommand_says_so_and_exits_2() {
     let root = std::env::temp_dir().join(format!("squad-thin-{}", std::process::id()));
     fs::create_dir_all(root.join(".claude/squad/p")).unwrap();
     let mut cases: Vec<Vec<&str>> = LIST
@@ -134,10 +134,7 @@ fn a_python_subcommand_rust_lacks_says_so_and_exits_2() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
         assert_eq!(
             err,
-            format!(
-                "squad: {}: not in the Rust squad yet; the Python squad runs it\n",
-                args[0]
-            ),
+            format!("squad: {}: not supported by this binary\n", args[0]),
             "{args:?}"
         );
         assert!(out.stdout.is_empty(), "{args:?}");
@@ -146,7 +143,7 @@ fn a_python_subcommand_rust_lacks_says_so_and_exits_2() {
 }
 
 #[test]
-fn a_flag_without_its_value_fails_as_python_does() {
+fn a_flag_without_its_value_fails_with_its_usage() {
     let root = std::env::temp_dir().join(format!("squad-thin-flag-{}", std::process::id()));
     fs::create_dir_all(root.join(".claude/squad/p")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_squad"))

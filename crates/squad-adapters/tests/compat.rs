@@ -40,7 +40,7 @@ fn text(v: Option<&Value>) -> Option<String> {
 }
 
 #[test]
-fn every_move_of_the_python_graph_writes_or_refuses_like_python() {
+fn every_move_of_the_status_graph_writes_or_refuses_as_recorded() {
     let rows = parse(&fixture("fence-moves.json")).unwrap();
     let Value::Arr(rows) = rows else { panic!() };
     assert_eq!(rows.len(), 13 * 13);
@@ -74,7 +74,7 @@ fn every_move_of_the_python_graph_writes_or_refuses_like_python() {
                 );
             }
             (got, wrote, refused) => {
-                panic!("{label}: got {got:?}, python wrote {wrote:?} refused {refused:?}")
+                panic!("{label}: got {got:?}, recorded wrote {wrote:?} refused {refused:?}")
             }
         }
         fs::remove_dir_all(&dir).unwrap();
@@ -100,7 +100,7 @@ fn every_move_of_the_python_graph_writes_or_refuses_like_python() {
 }
 
 #[test]
-fn compare_and_set_on_expect_matches_python() {
+fn compare_and_set_on_expect_matches_the_recording() {
     let Value::Arr(cases) = parse(&fixture("fence-expect.json")).unwrap() else {
         panic!()
     };
@@ -144,7 +144,7 @@ fn compare_and_set_on_expect_matches_python() {
                 );
             }
             (got, wrote, refused) => {
-                panic!("case {n}: got {got:?}, python wrote {wrote:?} refused {refused:?}")
+                panic!("case {n}: got {got:?}, recorded wrote {wrote:?} refused {refused:?}")
             }
         }
         fs::remove_dir_all(&dir).unwrap();
@@ -159,7 +159,7 @@ fn array(v: &Value) -> &[Value] {
 }
 
 #[test]
-fn a_record_python_wrote_and_rust_moved_equals_the_python_only_result() {
+fn a_recorded_record_the_binary_moves_equals_the_recorded_result() {
     let before = fixture("record-before.json");
     assert_eq!(dumps(&parse(&before).unwrap(), Some(1)), before);
     let dir = tmp("record");
@@ -190,7 +190,7 @@ fn a_record_python_wrote_and_rust_moved_equals_the_python_only_result() {
 }
 
 #[test]
-fn python_number_and_string_forms_survive_a_round_trip() {
+fn recorded_number_and_string_forms_survive_a_round_trip() {
     for (input, want) in [
         ("1E5", "100000.0"),
         ("-0", "0"),
@@ -214,7 +214,7 @@ fn python_number_and_string_forms_survive_a_round_trip() {
 }
 
 #[test]
-fn engine_lease_renews_reads_and_consumes_news_like_python() {
+fn engine_lease_renews_reads_and_consumes_news_as_recorded() {
     let doc = parse(&fixture("lease.json")).unwrap();
     let now = doc.get("now").and_then(Value::as_f64).unwrap();
     let Some(Value::Arr(cases)) = doc.get("cases") else {
@@ -254,7 +254,7 @@ fn engine_lease_renews_reads_and_consumes_news_like_python() {
 }
 
 #[test]
-fn a_lease_python_wrote_and_rust_renewed_equals_the_python_only_result() {
+fn a_recorded_lease_the_binary_renews_equals_the_recorded_result() {
     let doc = parse(&fixture("lease.json")).unwrap();
     let now = doc.get("now").and_then(Value::as_f64).unwrap();
     let Some(Value::Arr(cases)) = doc.get("cases") else {

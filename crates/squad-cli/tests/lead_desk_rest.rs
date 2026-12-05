@@ -153,7 +153,7 @@ fn case(name: &str) -> Value {
     parse(&fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()))).unwrap()
 }
 
-fn replay_the_python_recording(name: &str) {
+fn replay_the_recording(name: &str) {
     let c = case(name);
     let t = tmp(name);
     materialize_before_at_squad_now(&c, &t);
@@ -189,18 +189,18 @@ fn replay_the_python_recording(name: &str) {
 }
 
 #[test]
-fn lead_marks_this_session_the_lead_and_prints_the_lead_state_as_python_does() {
-    replay_the_python_recording("lead-desk-lead");
-    replay_the_python_recording("lead-desk-lead-held");
-    replay_the_python_recording("lead-desk-lead-stop");
+fn lead_marks_this_session_the_lead_and_prints_the_lead_state_as_recorded() {
+    replay_the_recording("lead-desk-lead");
+    replay_the_recording("lead-desk-lead-held");
+    replay_the_recording("lead-desk-lead-stop");
 }
 
 #[test]
 fn wait_ends_with_one_line_on_an_inbox_task_a_finished_worker_a_rearm_or_an_idle_lead_asleep() {
-    replay_the_python_recording("lead-desk-wait-inbox");
-    replay_the_python_recording("lead-desk-wait-worker");
-    replay_the_python_recording("lead-desk-wait-rearm");
-    replay_the_python_recording("lead-desk-wait-asleep");
+    replay_the_recording("lead-desk-wait-inbox");
+    replay_the_recording("lead-desk-wait-worker");
+    replay_the_recording("lead-desk-wait-rearm");
+    replay_the_recording("lead-desk-wait-asleep");
 }
 
 #[test]
@@ -241,25 +241,25 @@ fn a_newer_wait_replaces_the_older_one_which_says_replaced_and_exits_6() {
 
 #[test]
 fn report_writes_the_batch_report_with_decided_lines_from_stdin_and_the_topic_report() {
-    replay_the_python_recording("lead-desk-report-batch");
-    replay_the_python_recording("lead-desk-report-batch-missing");
-    replay_the_python_recording("lead-desk-report-topic");
-    replay_the_python_recording("lead-desk-report-default");
+    replay_the_recording("lead-desk-report-batch");
+    replay_the_recording("lead-desk-report-batch-missing");
+    replay_the_recording("lead-desk-report-topic");
+    replay_the_recording("lead-desk-report-default");
 }
 
 #[test]
-fn unread_and_unarchive_match_python() {
-    replay_the_python_recording("lead-desk-unread");
-    replay_the_python_recording("lead-desk-unread-no-message");
-    replay_the_python_recording("lead-desk-unarchive");
-    replay_the_python_recording("lead-desk-unarchive-exists");
-    replay_the_python_recording("lead-desk-unarchive-none");
+fn unread_and_unarchive_match_the_recordings() {
+    replay_the_recording("lead-desk-unread");
+    replay_the_recording("lead-desk-unread-no-message");
+    replay_the_recording("lead-desk-unarchive");
+    replay_the_recording("lead-desk-unarchive-exists");
+    replay_the_recording("lead-desk-unarchive-none");
 }
 
 #[test]
 fn tell_to_a_sleeping_lead_posts_and_wakes_it_or_says_it_waits() {
-    replay_the_python_recording("lead-desk-tell-asleep");
-    replay_the_python_recording("lead-desk-tell-asleep-gone");
+    replay_the_recording("lead-desk-tell-asleep");
+    replay_the_recording("lead-desk-tell-asleep-gone");
 }
 
 const PY_FREE_TELL_STDOUT_RANDOM_THREAD_T_SESSION_S_PID_P: &str = "{\"project\": \"free\", \"thread\": \"@T@\", \"listening\": true, \"message\": \"a thread session answers it in thread @T@\"}\n";
@@ -274,7 +274,7 @@ const PY_FREE_TELL_FILES: [(&str, &str); 7] = [
 ];
 
 #[test]
-fn tell_to_a_free_channel_opens_a_thread_whose_own_session_answers_as_python_does() {
+fn tell_to_a_free_channel_opens_a_thread_whose_own_session_answers_as_recorded() {
     let mut c = case("lead-desk-tell-asleep-gone");
     let hub = state_root_of(&c);
     let stub = "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/claude.log\"\ncase \"$1\" in agents) echo '[]' ;; esac\nexit 0\n";

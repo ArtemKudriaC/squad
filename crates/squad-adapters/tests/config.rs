@@ -34,7 +34,7 @@ fn a_flow_list_and_defaults_for_missing_fields() {
 }
 
 #[test]
-fn defaults_are_todays_python_values() {
+fn defaults_are_the_recorded_values() {
     assert_eq!(
         Config::default(),
         Config {
