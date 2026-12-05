@@ -39,6 +39,7 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::needs_you()` | the open owner questions, grouped by project, oldest first; read only (see Needs-you feed) | new |
 | `Engine::chief_act(rules, item, forge)` | applies the first rule whose match is exact for one feed item, logs one line to `chief.jsonl`, returns its id (see Chief) | new |
 | `Engine::chief_undo(id)` | reverses one logged chief action and logs the undo (see Chief) | new |
+| `Engine::answer(id, text, surface)` | writes the owner's text unchanged to the item's lead `inbox/` and closes the item `answered` | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
 ## CLI
@@ -101,7 +102,17 @@ question exits 1 and writes nothing, as does a flag with no value. A last line w
 stays whole.
 
 A status change is a new line with the same id and a `status` (`answered`, `resolved`); the last line per id sets it.
-So a closed question drops out of the list and stays in the file. `squad answer` (a later card) writes those lines.
+So a closed question drops out of the list and stays in the file. `squad answer` writes the `answered` line.
+
+`squad answer <feed-id> <text> [--via cli|cockpit|chief]` sends the owner's words, unchanged, to the lead of the item's
+project. Under `needs-you.jsonl.lock` it finds the open item by its id (a `q<n>` question, or a mapped `thread:` or
+`queue:` item), writes the text as it is, with no trim and no added newline, to
+`<project>/inbox/<stamp>-answer-<id>.md` (the path `squad tell` uses; `/` and `:` in the id become `-`), then appends
+`{"id", "ts", "project", "card", "status": "answered", "surface", "answer"}` to the feed and prints it with `inbox`.
+Only a trailing `--via <surface>` is the flag (default `cli`); other words, `--via` among them, are the text, joined by one space. The command reads no actor and no chief state, so the chief's
+process delivers the same bytes and no chief has to run. An unknown id (`squad: answer: no feed item <id>`) or a
+closed one (`squad: answer: <id> is already <status>`) exits 1 and writes nothing; an empty text or another `--via`
+exits 2. A sleeping lead is not woken: it reads the answer from `inbox/` at its next wake.
 
 `squad needs-you [--json]` lists the open items, grouped by project; the groups and the items in each go oldest
 first. Two older sources map onto items in place, with no rewrite of their files:
@@ -113,7 +124,7 @@ first. Two older sources map onto items in place, with no rewrite of their files
 - the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours): id `queue:<p>/<key>`, `ts`
   = `queued_at`, question the tick's `waiting <key>: <kind>: <text>` line. A card that already has an open feed or thread item does not show again.
 
-A status line in the feed closes a mapped item too. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
+A status line in the feed closes a mapped item too, but only one at or after the item's `ts`: a thread with a newer event or a card queued again opens again under the same id. A status line with no `ts` closes it for good. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
 `tell`), not owner questions, so it does not map. Text prints `<project>`, then `  <id> <ts>[ <card>:] <question>`,
 `    options: <a> | <b>[ (default: <d>)]` and `    <link>` when set; an empty feed prints `needs-you: nothing open`.
 `--json` prints `[{"project", "items": [<line>...]}]`.
