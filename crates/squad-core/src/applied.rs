@@ -171,17 +171,23 @@ pub fn show(cfg: &Config, policy: &Policy) -> Value {
 
 pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {
     let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
-    vec![
-        ("pipeline.runs".into(), Value::str(&pl.runs)),
-        ("pipeline.new_run".into(), argv(&pl.new_run)),
-        ("pipeline.worker".into(), argv(&pl.worker)),
-        ("pipeline.evidence".into(), argv(&pl.evidence)),
-        ("pipeline.verdict".into(), argv(&pl.verdict)),
-        ("pipeline.ship".into(), argv(&pl.ship)),
-        ("pipeline.forge".into(), argv(&pl.forge)),
-        ("pipeline.hooks.lease".into(), argv(&pl.hooks_lease)),
-        ("pipeline.hooks.stop".into(), argv(&pl.hooks_stop)),
-    ]
+    let builtin = pl
+        .is_builtin()
+        .then(|| ("pipeline".to_string(), Value::str("builtin")));
+    builtin
+        .into_iter()
+        .chain([
+            ("pipeline.runs".into(), Value::str(&pl.runs)),
+            ("pipeline.new_run".into(), argv(&pl.new_run)),
+            ("pipeline.worker".into(), argv(&pl.worker)),
+            ("pipeline.evidence".into(), argv(&pl.evidence)),
+            ("pipeline.verdict".into(), argv(&pl.verdict)),
+            ("pipeline.ship".into(), argv(&pl.ship)),
+            ("pipeline.forge".into(), argv(&pl.forge)),
+            ("pipeline.hooks.lease".into(), argv(&pl.hooks_lease)),
+            ("pipeline.hooks.stop".into(), argv(&pl.hooks_stop)),
+        ])
+        .collect()
 }
 
 fn rows(yaml: Yaml, text: &str) -> Result<Vec<(String, Value)>, ConfigError> {

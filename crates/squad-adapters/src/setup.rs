@@ -381,3 +381,24 @@ pub fn host_name() -> String {
         .filter(|n| slug(n, 61))
         .unwrap_or_else(|| "machine".into())
 }
+
+const BUILTIN_SQUAD: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: {name}\nspec:\n  pipeline: builtin\n  repos: [{name}]\n  # test:\n  #   command: [sh, -c, \"make test\"]  # the repo's tests: exit 0 lets a card open its pull request\n";
+
+pub fn offer_builtin(projects: &[Project], paths: &Paths) -> Vec<Result<String, String>> {
+    projects
+        .iter()
+        .filter(|p| paths.checkout(p) && !paths.dir(&p.path).join(STATE_DIR).exists())
+        .map(|p| {
+            let dir = paths.dir(&p.path).join(STATE_DIR).join(&p.name);
+            let file = dir.join("squad.yaml");
+            std::fs::create_dir_all(&dir)
+                .and_then(|_| std::fs::write(&file, BUILTIN_SQUAD.replace("{name}", &p.name)))
+                .map_err(|e| format!("squad setup: {}: {e}", file.display()))?;
+            Ok(format!(
+                "wrote {}: pipeline: builtin runs each card's worker, the repo's tests and a pull request; set spec.test.command, then run `squad apply {}`",
+                file.display(),
+                p.name
+            ))
+        })
+        .collect()
+}

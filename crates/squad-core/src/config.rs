@@ -206,6 +206,28 @@ impl Default for Pipeline {
     }
 }
 
+impl Pipeline {
+    pub const BUILTIN_WORKER: [&str; 4] = ["{squad}", "work", "{project}", "{key}"];
+
+    pub fn is_builtin(&self) -> bool {
+        self.worker == Self::BUILTIN_WORKER
+    }
+
+    pub fn builtin() -> Self {
+        Pipeline {
+            runs: "runs".into(),
+            new_run: Vec::new(),
+            worker: words(&Self::BUILTIN_WORKER),
+            evidence: Vec::new(),
+            verdict: Vec::new(),
+            ship: Vec::new(),
+            forge: Vec::new(),
+            hooks_lease: Vec::new(),
+            hooks_stop: Vec::new(),
+        }
+    }
+}
+
 pub const AT_START: [&str; 2] = ["login", "boot"];
 // ponytail: known token prefixes only; the core may not name a forge, so fine-grained forge tokens pass this scan.
 const TOKEN_MARKS: [&str; 6] = ["glpat-", "ghp_", "gho_", "ghs_", "sk-ant-", "xoxb-"];
@@ -790,6 +812,19 @@ fn verify(v: Node, no: usize) -> Result<Verify, ConfigError> {
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {
     let mut own_worker = false;
+    let v = match v {
+        Node::Scalar(s) | Node::Quoted(s) if s == "builtin" => {
+            *pl = Pipeline::builtin();
+            return Ok(true);
+        }
+        Node::Scalar(s) | Node::Quoted(s) if !s.is_empty() => {
+            return fail(
+                no,
+                format!("spec.pipeline is {s}, not builtin or a block of keys"),
+            )
+        }
+        v => v,
+    };
     for (no, k, v) in fields(v, no, "spec.pipeline")? {
         let at = format!("spec.pipeline.{k}");
         match k.as_str() {

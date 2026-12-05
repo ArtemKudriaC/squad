@@ -8,8 +8,9 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    forge_command, home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge,
-    CommandLaunch, FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
+    builtin, forge_command, home, lease_hook_output, load_machine, machine_file, wall_now,
+    AdapterForge, CommandLaunch, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT,
+    STATE_DIR,
 };
 use squad_core::applied::render;
 use squad_core::cmds::Exit;
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
         Some("record") => record(&a),
+        Some("work") => work(&a),
         Some(
             cmd @ ("run" | "end" | "tell" | "inbox" | "watch" | "post" | "read" | "react"
             | "resolve" | "settle"),
@@ -192,28 +194,18 @@ fn record(a: &[String]) -> ExitCode {
     }
 }
 
-struct Held<'a>(&'a FileStore);
-
-impl Store for Held<'_> {
-    type Lock = ();
-    fn lock(&self, _: &str) -> io::Result<()> {
-        Ok(())
+fn work(a: &[String]) -> ExitCode {
+    if a.len() != 3 || !slug(&a[1], 61) || !slug(&a[2], 200) {
+        eprintln!("usage: squad work <project> <key>");
+        return ExitCode::from(2);
     }
-    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
-        self.0.read(path)
-    }
-    fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
-        self.0.write(path, bytes)
-    }
-    fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
-        self.0.take(path)
-    }
-    fn is_dir(&self, path: &str) -> bool {
-        self.0.is_dir(path)
-    }
-    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
-        self.0.list(dir)
-    }
+    let Some(root) = state_root() else {
+        eprintln!(
+            "squad: no {STATE_DIR} above this binary or the current directory; set SQUAD_ROOT"
+        );
+        return ExitCode::from(1);
+    };
+    builtin::work(&root, &a[1], &a[2])
 }
 
 fn lead(a: &[String]) -> ExitCode {
@@ -798,6 +790,12 @@ fn setup(a: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
         println!("wrote {}", file.display());
+    }
+    for offer in setup_q::offer_builtin(&choice.machine.projects, &paths) {
+        match offer {
+            Ok(line) => println!("{line}"),
+            Err(e) => eprintln!("{e}"),
+        }
     }
     if choice.apply {
         return apply(false);

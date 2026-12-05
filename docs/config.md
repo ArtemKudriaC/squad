@@ -175,9 +175,59 @@ spec:
 
 The files the pipeline writes and the requests squad sends have versioned schemas:
 [verdict](schemas/verdict.v1.md), [shipped](schemas/shipped.v1.md), [lease](schemas/lease.v1.md) and
-[adapter](schemas/adapter.v1.md). In this release the block is a contract only: squad still starts
-`spec.worker.command`, reads `runs/` and asks the forge that `SQUAD_FORGE_COMMAND` names. The card
-squad-rs-pipeline-runner makes squad read each of them through `spec.pipeline`.
+[adapter](schemas/adapter.v1.md). The tick, the queue and status read the run folder and start the worker through
+`spec.pipeline`; squad asks the forge that `SQUAD_FORGE_COMMAND` names, else `spec.pipeline.forge`.
+
+## pipeline: builtin: a repo with no other tooling
+
+`pipeline: builtin` in place of the block runs a card end to end with squad alone. A repo needs only its squad.yaml
+and its cards; `spec.repos` names the repos its cards may name, so no SQUAD.md is needed.
+
+```yaml builtin
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: blog
+spec:
+  pipeline: builtin
+  repos: [blog]
+  test:
+    command: [sh, -c, "make test"]  # exit 0 passes the card; default none
+```
+
+`squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
+
+1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from
+   `origin/HEAD` (from `HEAD` when the checkout has no `origin/HEAD`), where the task_id is `<key>-<dispatch>`;
+2. runs `claude -p <the card's title and body> --permission-mode acceptEdits` in it: the agent may edit files and
+   does not run shell commands;
+3. stages what the agent changed, then runs `spec.test.command` in the worktree, its output in
+   `runs/<task_id>/test.log`; a file the test writes is not staged, so it never ships;
+4. writes `runs/<task_id>/verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md)) with two criteria: `change`
+   (the worker changed a file) and `test` (the command exited 0; when it fails, `why` holds its last 20 lines). With
+   no `spec.test.command` the test is `not-verified` and the verdict `met-with-unverified`;
+5. commits the staged change on the branch; when the verdict passes, pushes the branch to `origin`, opens a pull
+   request with `gh pr create`, else `glab mr create`, and writes `runs/<task_id>/SHIPPED.json`
+   ([squad.shipped/v1](schemas/shipped.v1.md));
+6. removes the worktree at every end but `failed`, which keeps it for a look; the branch keeps the commit, and a
+   branch with no commit is deleted.
+
+The card ends in one of these states, with its reason:
+
+| end | when | reason |
+|---|---|---|
+| `waits_owner` | the pull request is open; `mr_url` holds its URL | `opened <url>` |
+| `unmet` | a criterion is UNMET | `verdict unmet: <criteria>` |
+| `verified` | the verdict passed and the ship stopped; the commit stays on its local branch | `ship stopped: neither gh nor glab is on PATH; install one, then run the card again`, or the failed push or create |
+| `failed` | no card, no worktree, claude did not start or exited non-zero, or the commit failed | what failed; the worktree stays |
+
+The worker log `<state>/<project>/logs/<key>.worker.log` ends with one line `squad work: <key>: <end>: <reason>`.
+The built-in pipeline writes no other run file and has no forge adapter yet: squad does not see the merge, so the
+owner ends the card with `squad end <project> <key> complete`.
+
+`squad setup` offers it: each chosen project that is a git checkout with no `.claude/squad` folder gets
+`.claude/squad/<name>/squad.yaml` with `pipeline: builtin`, and setup prints the file and the next step (set
+`spec.test.command`, then `squad apply <name>`). Setup never writes over a squad.yaml.
 
 ## machine.yaml
 
