@@ -237,6 +237,37 @@ disk and never from the worker's report or reason prose (`squad_core::result::ou
   (`complete`, `fail`, `block`, `release`, `cancel`) that Agent Cockpit, the owner board and the queue's block check
   read. Both stay as they were.
 
+## Event wake
+
+`squad watch` is the only observer. When a batch ends, `end_batch` sorts each card of the batch in code
+(`squad_core::wake::class`, from the worker record and its `outcome_label`), never by a model:
+
+| Class | Cards | What the watch does |
+|---|---|---|
+| owner-needed | `waits_owner` (not `waits_main`), `needs_owner`, outcome_label `blocked` (a block or a decision to the owner) | one push through `spec.notify.command` |
+| lead-needed | `unmet`, `failed`, `stalled`, `interrupted`, `stopped`, `verified` (not shipped), outcome_label `format_refused`; and a batch that leaves no card queued or running while `cards/` holds a card with no worker record | one wake file, then one coordinator |
+| routine | `done`, `queued`, `running`, `cancelled` | nothing: the morning digest reads `squad status` |
+
+The wake file `<p>/inbox/<stamp>-batch-<id>.md` has one line per lead-needed card (`- <key>: status <s>,
+outcome_label <l>, run <task_id>, reason: <r>`), names `squad status <p> --json` and the consume command. A batch
+with no lead-needed card writes no wake and prints `batch <id> finished; nothing waits on the lead`.
+
+`<p>/wake.json` keeps the pending pushes and each wake file's coordinator starts. Each watch pass:
+
+- starts one coordinator (`spec.coordinator.command`, default `claude -p`, through the thread launcher in
+  `lead.rs`, with `SQUAD_ROLE=coordinator` and `SQUAD_PROJECT`) when a wake file has no start yet, or when it is not in
+  `inbox/.consumed` 15 minutes after its start. The prompt names every unconsumed wake file and ends with
+  `squad inbox <p> --consume <file>` per file. The watch waits for nothing.
+- after a second miss it pushes `<p>: coordinator did not consume <file> twice` and starts no third.
+- `coordinator.lock` in the state root holds the running coordinator's pid: one coordinator on the machine. A start
+  while that pid lives prints `coordinator: one runs for <q> (pid <n>); <p> waits for the next pass`; a dead pid frees it.
+- sends the pending pushes. `notify.jsonl` in the state root keeps one row per push key (project, card, status,
+  outcome_label, attempt): a key goes once ever. Over `spec.notify.maxPerHour` in a rolling hour a push is held;
+  when the hour frees, one line `<n> more wait: squad needs-you` goes.
+
+`squad inbox <p>` prints the unread files as before and marks them read, never consumed.
+`squad inbox <p> --consume <file>` appends one file name to `inbox/.consumed` and prints `consumed <file>`.
+
 ## Queue
 
 `<project>/queue.json` holds one entry per card that cannot start yet:
@@ -538,7 +569,7 @@ an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.r
 refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,
 the owner's reply that would rework a waiting decision, and the owner's message to a free channel's thread session.
 `react` refuses the owner's reaction to a free channel's lead for the same reason.
-The owner's message to a project with no lead waits in the coordinator's `inbox/`; the binary starts no coordinator.
+The owner's message to a project with no lead waits in the coordinator's `inbox/`; only a batch wake starts a coordinator (Event wake).
 
 ## Namespaces
 

@@ -414,6 +414,56 @@ impl Lead {
     }
 }
 
+pub fn launch(
+    root: &Path,
+    argv: &[String],
+    env: &[(&str, &str)],
+    err: &Path,
+) -> std::io::Result<Result<String, String>> {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args([
+        "-c",
+        "\"$@\" </dev/null >/dev/null 2>>\"$SQUAD_THREAD_ERR\" & echo $!",
+        "sh",
+    ])
+    .args(argv)
+    .current_dir(root)
+    .envs(env.iter().copied())
+    .env("SQUAD_THREAD_ERR", err)
+    .stdin(Stdio::null())
+    .process_group(0);
+    for k in [
+        "SQUAD_KEY",
+        "CLAUDE_JOB_DIR",
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+    ] {
+        cmd.env_remove(k);
+    }
+    let out = cmd.output()?;
+    let pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Ok(Err(if err.is_empty() { pid } else { err }));
+    }
+    Ok(Ok(pid))
+}
+
+pub fn coordinator_argv(command: &[String], prompt: &str) -> Vec<String> {
+    let mut argv = match command {
+        [] => vec![
+            claude(),
+            "-p".into(),
+            "--permission-mode".into(),
+            "auto".into(),
+        ],
+        c => c.to_vec(),
+    };
+    argv.push(prompt.into());
+    argv
+}
+
 fn claude() -> String {
     std::env::var("SQUAD_CLAUDE")
         .ok()
@@ -676,46 +726,24 @@ impl Lead {
         self.ops
             .root_append(&format!("runs/.turns/{sid}.jsonl"), &row)?;
         let prompt = ANSWER.replace("{p}", p).replace("{t}", t);
-        let mut cmd = Command::new("/bin/sh");
-        cmd.args([
-            "-c",
-            "\"$@\" </dev/null >/dev/null 2>>\"$SQUAD_THREAD_ERR\" & echo $!",
-            "sh",
-            &claude(),
-        ])
-        .args([
-            "-p",
-            "--session-id",
-            &sid,
-            "--permission-mode",
-            "auto",
-            &prompt,
-        ])
-        .current_dir(&self.ops.root)
-        .env("SQUAD_PROJECT", p)
-        .env("SQUAD_ROLE", "thread")
-        .env("SQUAD_THREAD", t)
-        .env("SQUAD_THREAD_ERR", d.join(format!("{t}.err")))
-        .stdin(Stdio::null())
-        .process_group(0);
-        for k in [
-            "SQUAD_KEY",
-            "CLAUDE_JOB_DIR",
-            "CLAUDECODE",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_ENTRYPOINT",
-        ] {
-            cmd.env_remove(k);
-        }
-        let out = cmd.output()?;
-        let pid = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() || pid.is_empty() || !pid.chars().all(|c| c.is_ascii_digit()) {
-            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Ok(format!(
-                "no session started: {}",
-                if err.is_empty() { pid } else { err }
-            ));
-        }
+        let argv = [
+            claude(),
+            "-p".into(),
+            "--session-id".into(),
+            sid.clone(),
+            "--permission-mode".into(),
+            "auto".into(),
+            prompt,
+        ];
+        let env = [
+            ("SQUAD_PROJECT", p),
+            ("SQUAD_ROLE", "thread"),
+            ("SQUAD_THREAD", t),
+        ];
+        let pid = match launch(&self.ops.root, &argv, &env, &d.join(format!("{t}.err")))? {
+            Ok(pid) => pid,
+            Err(why) => return Ok(format!("no session started: {why}")),
+        };
         fs::write(d.join(format!("{t}.pid")), format!("{pid}\n"))?;
         Ok(format!("thread session {}", &sid[..8]))
     }

@@ -1,0 +1,1 @@
+{"n": 1, "ts": "2026-12-05T11:59:00Z", "thread": "blk", "actor": "squad", "type": "outcome_label", "label": "blocked", "why": "the attempt ended with squad end block", "task_id": null, "dispatch": null, "attempt": 1}

@@ -274,6 +274,39 @@ impl SystemOps {
 }
 
 impl Ops for SystemOps {
+    fn wake(&self) -> squad_core::config::Wake {
+        let (file, _) = crate::machine_file();
+        fs::read_to_string(file)
+            .ok()
+            .and_then(|t| squad_core::config::parse_wake(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn push(&self, argv: &[String], text: &str) -> Result<(), String> {
+        let owner = squad_core::model::Source {
+            adapter: "owner".into(),
+            external_id: "owner".into(),
+            link: None,
+        };
+        squad_core::ports::Notifier::reply(
+            &crate::CommandNotifier {
+                argv: argv.to_vec(),
+            },
+            &owner,
+            text,
+        )
+    }
+
+    fn coordinator(&self, p: &str, argv: &[String], prompt: &str) -> Result<i64, String> {
+        let logs = self.state.join(p).join("logs");
+        fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+        let argv = crate::lead::coordinator_argv(argv, prompt);
+        let env = [("SQUAD_PROJECT", p), ("SQUAD_ROLE", "coordinator")];
+        crate::lead::launch(&self.root, &argv, &env, &logs.join("coordinator.err"))
+            .map_err(|e| e.to_string())?
+            .and_then(|pid| pid.parse().map_err(|_| format!("no pid: {pid}")))
+    }
+
     fn actor(&self) -> String {
         if !self.agent() {
             return "owner".into();

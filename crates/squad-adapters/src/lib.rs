@@ -873,9 +873,14 @@ impl squad_core::ports::Notifier for CommandNotifier {
             println!("{text}");
             return Ok(());
         };
+        let inline = args.iter().any(|a| a.contains("{text}"));
         let mut child = Command::new(cmd)
-            .args(args)
-            .stdin(Stdio::piped())
+            .args(args.iter().map(|a| a.replace("{text}", text)))
+            .stdin(if inline {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
             .spawn()
             .map_err(|e| format!("{cmd}: {e}"))?;
         let wrote = match child.stdin.take() {

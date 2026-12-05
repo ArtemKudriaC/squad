@@ -233,10 +233,22 @@ spec:
   chief:
     everyMinutes: 15                # 1 to 1440, minutes between chief passes; default 15
     notify: [bin/tell-owner]        # gets the owner list on stdin; default none: the list goes to stdout
+  notify:
+    command: [bin/tell-owner, "{text}"]   # one owner push; {text} is replaced; default none: no push
+    maxPerHour: 6                   # 1 to 600, pushes per rolling hour; default 6
+  coordinator:
+    command: [claude, -p]           # the one-shot coordinator; the prompt is its last argument; default claude -p
 ```
 
 `spec.chief` sets the chief (docs/engine.md, Chief): `everyMinutes` is the pause between two passes of `squad chief`,
 and `notify` is the owner's channel, a command that gets the owner list on stdin and must exit 0.
+
+`spec.notify` is the owner channel of `squad watch` (docs/engine.md, Event wake). `command` runs once
+per push with `{text}` replaced by one line of at most 200 characters; with no `{text}` in it, the line goes on stdin.
+With no command the watch sends nothing and writes one line on stderr per pass. `maxPerHour` caps the pushes in a
+rolling hour; the rest wait and go as one line `<n> more wait: squad needs-you`. `spec.coordinator.command` starts the
+one-shot coordinator; the watch adds the prompt as the last argument. `squad setup` keeps both when it rewrites
+machine.yaml.
 
 `spec.schedules` and `spec.projects` are checked here; `squad setup` writes them and `squad apply` installs the
 schedules (below). A schedule's `project` must be one of `spec.projects`. With no `log`, a Mac unit logs to

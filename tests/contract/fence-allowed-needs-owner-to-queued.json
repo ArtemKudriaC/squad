@@ -56,7 +56,6 @@
   "ai-core/.claude/squad/app/batches/1.json": "{\n \"id\": 1,\n \"started\": \"2026-12-03T12:00:00Z\",\n \"keys\": [\n  \"k1\"\n ],\n \"finished\": \"2026-12-03T12:00:00Z\",\n \"report\": null\n}",
   "ai-core/.claude/squad/app/cards/k1.events.jsonl": "{\"n\": 1, \"ts\": \"2026-12-03T12:00:00Z\", \"thread\": \"k1\", \"actor\": \"owner\", \"type\": \"run\", \"text\": \"waiting k1: after t1, which has not merged (waits_owner); run it again once it merges\"}\n",
   "ai-core/.claude/squad/app/cards/k1.md": "---\ntitle: Card k1\nrepo: app\ntests: T\nbehaviour: b\nuntouched: db/*\nevidence: default\nnot_verified: none\nwiki: none: q\nafter: t1\n---\nk1\n",
-  "ai-core/.claude/squad/app/inbox/20261203T120000-batch-1.md": "squad: batch 1 finished (1 cards: 1 queued). Run bin/squad report app --batch 1, add your Decided-for-you lines on stdin, and show the owner its text.\n",
   "ai-core/.claude/squad/app/main-health.pid": "1\n",
   "ai-core/.claude/squad/app/reads.json": "{\n \"owner\": {\n  \"k1\": 1\n }\n}",
   "ai-core/.claude/squad/app/reads.json.lock": "",
@@ -75,7 +74,7 @@
   "stub/glab": "#!/bin/sh\n# contract stub: no forge\nexit 1\n",
   "stub/main-health": "#!/bin/sh\n# contract stub: bin/main-health does nothing\nexit 0\n"
  },
- "stdout": "waiting k1: after t1, which has not merged (waits_owner); run it again once it merges\nbatch 1 finished; the lead has a wake in inbox/\n",
+ "stdout": "waiting k1: after t1, which has not merged (waits_owner); run it again once it merges\nbatch 1 finished; nothing waits on the lead\n",
  "stderr": "",
  "exit": "0\n"
 }

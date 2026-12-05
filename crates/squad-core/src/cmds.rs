@@ -6,6 +6,7 @@ use crate::queue::{
     after_url, names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP,
 };
 use crate::status::{lead_repos, project_cap, queue_id};
+use crate::wake::{self, Class, Gate};
 use crate::{iso, slug, Clock, Engine, Store};
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
@@ -86,6 +87,15 @@ pub trait Ops {
     fn changed(&self, _worktree: &str) -> Option<bool> {
         None
     }
+    fn wake(&self) -> crate::config::Wake {
+        crate::config::Wake::default()
+    }
+    fn push(&self, _argv: &[String], _text: &str) -> Result<(), String> {
+        Err("this host sends no push".into())
+    }
+    fn coordinator(&self, _p: &str, _argv: &[String], _prompt: &str) -> Result<i64, String> {
+        Err("this host starts no coordinator".into())
+    }
 }
 
 #[derive(Debug)]
@@ -160,6 +170,13 @@ fn null_or(s: &str) -> Value {
 
 fn truthy(v: &Value, k: &str) -> bool {
     v.get(k).is_some_and(Value::truthy)
+}
+
+fn items(v: &Value, k: &str) -> Vec<Value> {
+    match v.get(k) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    }
 }
 
 fn line_of<'a>(out: &'a [String], key: &str) -> Option<&'a String> {
@@ -318,15 +335,287 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let parts: Vec<String> = counts.iter().map(|(s, n)| format!("{n} {s}")).collect();
         let summary = format!("{} cards: {}", ws.len(), parts.join(", "));
         let id = py_str(b.get("id").unwrap_or(&Value::Null));
-        let note = format!(
-            "squad: batch {id} finished ({summary}). Run bin/squad report {p} --batch {id}, add your \
-             Decided-for-you lines on stdin, and show the owner its text.\n"
-        );
-        let name = format!("{p}/inbox/{}-batch-{id}.md", self.clock.stamp(now));
-        self.store.write(&name, note.as_bytes())?;
-        Ok(vec![format!(
-            "batch {id} finished; the lead has a wake in inbox/"
-        )])
+        let (mut lines, mut push) = (Vec::new(), Vec::new());
+        for w in &ws {
+            let key = text(w, "key");
+            let label = crate::result::label_of(w, &self.events(p, key)).unwrap_or_default();
+            match wake::class(w, &label) {
+                (Class::Owner, why) => push.push(Value::Obj(vec![
+                    ("key".into(), Value::str(&wake::push_key(p, w, &label))),
+                    (
+                        "text".into(),
+                        Value::str(&wake::push_text(p, key, Class::Owner, &why)),
+                    ),
+                ])),
+                (Class::Lead, why) => lines.push(wake::wake_line(w, &label, &why)),
+                (Class::Routine, _) => {}
+            }
+        }
+        let unrun = self.unrun(p);
+        let all = self.workers(p)?;
+        let statuses: Vec<&str> = all.iter().map(|w| text(w, "status")).collect();
+        if wake::next_card(&statuses, &unrun) {
+            lines.push(format!(
+                "- cards/: status none, outcome_label none, run none, reason: no card is queued or \
+                 running and these cards have no worker record: {}",
+                unrun.join(", ")
+            ));
+        }
+        let file = format!("{}-batch-{id}.md", self.clock.stamp(now));
+        if !lines.is_empty() {
+            let note = wake::wake_text(p, &id, &summary, &lines, &file);
+            self.store
+                .write(&format!("{p}/inbox/{file}"), note.as_bytes())?;
+        }
+        if !lines.is_empty() || !push.is_empty() {
+            self.locked(&format!("{p}/wake.json"), |s| {
+                if !lines.is_empty() {
+                    let mut files = items(s, "files");
+                    files.push(Value::Obj(vec![
+                        ("file".into(), Value::str(&file)),
+                        ("starts".into(), Value::Arr(Vec::new())),
+                        ("written".into(), Value::Num(py_float(now))),
+                    ]));
+                    s.set("files", Value::Arr(files));
+                }
+                let mut have = items(s, "push");
+                have.extend(push);
+                s.set("push", Value::Arr(have));
+                Ok(())
+            })?;
+        }
+        Ok(vec![if lines.is_empty() {
+            format!("batch {id} finished; nothing waits on the lead")
+        } else {
+            format!("batch {id} finished; the lead has a wake in inbox/")
+        }])
+    }
+
+    fn unrun(&self, p: &str) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .store
+            .list(&format!("{p}/cards"))
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.strip_suffix(".md"))
+            .filter(|k| slug(k, 81) && !self.exists(&format!("{p}/workers/{k}.json")))
+            .map(String::from)
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    fn consumed(&self, p: &str) -> Vec<String> {
+        self.text_of(&format!("{p}/inbox/.consumed"))
+            .split_whitespace()
+            .map(String::from)
+            .collect()
+    }
+
+    pub fn consume(&self, p: &str, file: &str) -> io::Result<String> {
+        let named = !file.is_empty() && !file.contains('/') && !file.starts_with('.');
+        if !named || !self.exists(&format!("{p}/inbox/{file}")) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no inbox/{file}; usage: squad inbox {p} --consume <file>"),
+            ));
+        }
+        if !self.consumed(p).iter().any(|f| f == file) {
+            let line = format!("{file}\n");
+            self.store
+                .append(&format!("{p}/inbox/.consumed"), &mut |_| {
+                    line.clone().into_bytes()
+                })?;
+        }
+        Ok(format!("consumed {file}"))
+    }
+
+    fn wake_waits(&self, p: &str) -> bool {
+        let s = fence::read(&self.store, &format!("{p}/wake.json"));
+        let consumed = self.consumed(p);
+        items(&s, "files")
+            .iter()
+            .any(|f| !truthy(f, "gave_up") && !consumed.iter().any(|c| c == text(f, "file")))
+    }
+
+    fn wake_pass(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
+        let wf = format!("{p}/wake.json");
+        let cfg = ops.wake();
+        let mut out = Vec::new();
+        let mut push: Vec<(String, String)> = Vec::new();
+        if self.exists(&wf) {
+            let now = self.clock.now();
+            let consumed = self.consumed(p);
+            self.locked(&wf, |s| {
+                let mut give = Vec::new();
+                let mut files = items(s, "files");
+                files.retain(|f| !consumed.iter().any(|c| c == text(f, "file")));
+                let (mut due, mut named) = (Vec::new(), Vec::new());
+                for f in files.iter_mut().filter(|f| !truthy(f, "gave_up")) {
+                    let file = text(f, "file").to_string();
+                    let starts = items(f, "starts");
+                    let last = starts.last().and_then(Value::as_f64);
+                    let waited = last.is_some_and(|t| now - t >= wake::RETRY_SEC);
+                    let written = f.get("written").and_then(Value::as_f64).unwrap_or(now);
+                    let said = match starts.len() {
+                        0 if now - written >= 2.0 * wake::RETRY_SEC => {
+                            format!("{p}: coordinator did not start for {file} in 30 minutes; squad needs-you")
+                        }
+                        n if n > 1 && waited => {
+                            format!("{p}: coordinator did not consume {file} twice; squad needs-you")
+                        }
+                        0 | 1 => {
+                            if starts.is_empty() || waited {
+                                due.push(file.clone());
+                            }
+                            named.push(file);
+                            continue;
+                        }
+                        _ => {
+                            named.push(file);
+                            continue;
+                        }
+                    };
+                    f.set("gave_up", Value::Bool(true));
+                    give.push(Value::Obj(vec![
+                        ("key".into(), Value::str(&format!("{p}/coordinator/{file}"))),
+                        ("text".into(), Value::Str(said)),
+                    ]));
+                }
+                let mut pending = items(s, "push");
+                pending.extend(give);
+                for x in &pending {
+                    push.push((text(x, "key").into(), text(x, "text").into()));
+                }
+                s.set("push", Value::Arr(pending));
+                if !due.is_empty() {
+                    match self.start_coordinator(p, &named, &cfg, ops) {
+                        Ok(line) => {
+                            for f in files.iter_mut().filter(|f| due.iter().any(|d| d == text(f, "file"))) {
+                                let mut starts = items(f, "starts");
+                                starts.push(Value::Num(py_float(now)));
+                                f.set("starts", Value::Arr(starts));
+                            }
+                            out.push(line);
+                        }
+                        Err(line) => out.push(line),
+                    }
+                }
+                s.set("files", Value::Arr(files));
+                Ok(())
+            })?;
+        }
+        let settled = self.notify(&push, &cfg, ops, &mut out)?;
+        if !settled.is_empty() {
+            self.locked(&wf, |s| {
+                let mut left = items(s, "push");
+                left.retain(|x| !settled.iter().any(|k| k == text(x, "key")));
+                s.set("push", Value::Arr(left));
+                Ok(())
+            })?;
+        }
+        Ok(out)
+    }
+
+    fn start_coordinator(
+        &self,
+        p: &str,
+        files: &[String],
+        cfg: &crate::config::Wake,
+        ops: &dyn Ops,
+    ) -> Result<String, String> {
+        let lf = "coordinator.lock";
+        let _guard = self
+            .store
+            .lock(lf)
+            .map_err(|e| format!("coordinator: {e}"))?;
+        let holder = fence::read(&self.store, lf);
+        if let Some(pid) = pid_of(holder.get("pid")).filter(|n| ops.alive(*n)) {
+            return Err(format!(
+                "coordinator: one runs for {} (pid {pid}); {p} waits for the next pass",
+                text(&holder, "project")
+            ));
+        }
+        let pid = ops
+            .coordinator(p, &cfg.coordinator, &wake::prompt(p, files))
+            .map_err(|e| format!("coordinator: {p}: no start: {e}"))?;
+        let row = Value::Obj(vec![
+            ("pid".into(), Value::int(pid)),
+            ("project".into(), Value::str(p)),
+            ("started".into(), Value::str(&iso(self.clock.now()))),
+            (
+                "files".into(),
+                Value::Arr(files.iter().map(|f| Value::str(f)).collect()),
+            ),
+        ]);
+        self.save(lf, &row)
+            .map_err(|e| format!("coordinator: {e}"))?;
+        Ok(format!(
+            "coordinator started for {p} (pid {pid}): {}",
+            files.join(", ")
+        ))
+    }
+
+    fn notify(
+        &self,
+        push: &[(String, String)],
+        cfg: &crate::config::Wake,
+        ops: &dyn Ops,
+        out: &mut Vec<String>,
+    ) -> io::Result<Vec<String>> {
+        if cfg.notify.is_empty() {
+            if !push.is_empty() {
+                eprintln!(
+                    "squad: {} owner push(es) wait: machine.yaml sets no spec.notify.command",
+                    push.len()
+                );
+            }
+            return Ok(Vec::new());
+        }
+        let nf = "notify.jsonl";
+        let _guard = self.store.lock(nf)?;
+        let mut rows = crate::journal::jsonl_lines(&self.store.read(nf).unwrap_or_default());
+        let now = self.clock.now();
+        let mut settled = Vec::new();
+        let add = |rows: &mut Vec<Value>, kind: &str, key: &str, said: &str| {
+            let row = Value::Obj(vec![
+                ("ts".into(), Value::str(&iso(now))),
+                ("kind".into(), Value::str(kind)),
+                ("key".into(), Value::str(key)),
+                ("text".into(), Value::str(said)),
+            ]);
+            let line = format!("{}\n", dumps(&row, None));
+            rows.push(row);
+            self.store.append(nf, &mut |_| line.clone().into_bytes())
+        };
+        for (key, said) in push {
+            match wake::gate(&rows, key, now, cfg.max_per_hour) {
+                Gate::Seen => settled.push(key.clone()),
+                Gate::Hold => {
+                    add(&mut rows, "held", key, said)?;
+                    settled.push(key.clone());
+                }
+                Gate::Send => match ops.push(&cfg.notify, said) {
+                    Ok(()) => {
+                        add(&mut rows, "push", key, said)?;
+                        settled.push(key.clone());
+                        out.push(format!("pushed: {said}"));
+                    }
+                    Err(e) => eprintln!("squad: push: {e}"),
+                },
+            }
+        }
+        if let Some(n) = wake::more(&rows, now, cfg.max_per_hour) {
+            let said = format!("{n} more wait: squad needs-you");
+            match ops.push(&cfg.notify, &said) {
+                Ok(()) => {
+                    add(&mut rows, "more", "", &said)?;
+                    out.push(format!("pushed: {said}"));
+                }
+                Err(e) => eprintln!("squad: push: {e}"),
+            }
+        }
+        Ok(settled)
     }
 
     pub fn run(
@@ -1132,6 +1421,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn inbox(&self, p: &str) -> io::Result<String> {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == "inbox") {
+            if let Some(i) = args.iter().position(|a| a == "--consume") {
+                // ponytail: the CLI passes inbox only the project, so --consume comes from the process args.
+                return self.consume(p, args.get(i + 1).map_or("", String::as_str));
+            }
+        }
         let new = self.unread(p)?;
         if new.is_empty() {
             return Ok("inbox: nothing new".into());
@@ -2321,6 +2617,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
         out.extend(self.advance(p, host, ops)?);
         out.extend(self.schedules_due(p, now, ops)?);
+        out.extend(self.wake_pass(p, ops)?);
         out.extend(self.coordinator_done(p, ops)?);
         self.status(p, host.forge, lead)?;
         Ok(out)
@@ -2416,7 +2713,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .queue(p)
             .iter()
             .any(|e| !["after", "waits_owner", "start"].contains(&e.kind.as_str()));
-        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched || queued)
+        let waking = self.wake_waits(p);
+        Ok(marker || self.open_batch(p)?.is_some() || busy || live || sched || queued || waking)
     }
 
     fn local_offset(&self, t: f64) -> f64 {
