@@ -10,57 +10,12 @@ pub struct Config {
     pub worker_resume: Vec<String>,
     pub name: String,
     pub lead: String,
-    pub merge: Merge,
     pub test_command: Vec<String>,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
     pub pass_command: Vec<String>,
 }
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Policy {
-    pub verify: Verify,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Merge {
-    pub max_risk: String,
-    pub hold: Vec<String>,
-    pub ci: String,
-}
-
-impl Default for Merge {
-    fn default() -> Self {
-        Merge {
-            max_risk: "none".into(),
-            hold: Vec::new(),
-            ci: "none".into(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Words {
-    One(String),
-    Many(Vec<String>),
-}
-
-pub type Verify = Vec<(String, Vec<(String, Words)>)>;
-
-pub const VERIFY_KEYS: [&str; 9] = [
-    "taste",
-    "ui_viewports",
-    "ui_test",
-    "ui_paths",
-    "ui_invariants",
-    "fast_check",
-    "smoke",
-    "writes",
-    "simulator",
-];
-const CI_RULES: [&str; 2] = ["required", "none"];
-const RISKS: [&str; 4] = ["none", "low", "medium", "high"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
@@ -242,7 +197,6 @@ impl Default for Config {
             worker_resume: vec!["--resume".into(), "{session}".into()],
             name: String::new(),
             lead: String::new(),
-            merge: Merge::default(),
             test_command: Vec::new(),
             secrets: Vec::new(),
             rust: false,
@@ -337,10 +291,6 @@ pub fn parse(yaml: Yaml, text: &str) -> Result<Config, ConfigError> {
 }
 
 pub fn parse_with_pipeline(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
-    parse_all(yaml, text).map(|(c, pl, _)| (c, pl))
-}
-
-pub fn parse_all(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigError> {
     squad(yaml, text).map_err(|e| e.in_file("squad.yaml"))
 }
 
@@ -676,14 +626,13 @@ fn resource(root: Node, want: &str) -> Result<(String, Fields), ConfigError> {
     }
 }
 
-fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigError> {
+fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
     let (name, spec) = resource(checked(yaml, text)?, "Squad")?;
     let mut cfg = Config {
         name,
         ..Config::default()
     };
     let (mut pl, mut own_worker) = (Pipeline::default(), false);
-    let mut policy = Policy::default();
     let mut quiet_line = 0;
     for (no, k, v) in spec {
         match k.as_str() {
@@ -735,22 +684,11 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigErr
             "cardsDir" => cfg.cards_dir = filled(v, no, "spec.cardsDir")?,
             "repos" => cfg.repos = plain(items(v, no, "spec.repos")?)?,
             "lead" => cfg.lead = filled(v, no, "spec.lead")?,
-            "merge" => {
-                for (no, k, v) in fields(v, no, "spec.merge")? {
-                    let at = format!("spec.merge.{k}");
-                    let m = &mut cfg.merge;
-                    match k.as_str() {
-                        "max_risk" => m.max_risk = one_of(v, no, &at, &RISKS)?,
-                        "ci" => m.ci = one_of(v, no, &at, &CI_RULES)?,
-                        "hold" => m.hold = plain(items(v, no, &at)?)?,
-                        "low" | "medium" | "high" => {
-                            let why =
-                                format!("{at} is the old per-risk form; set spec.merge.max_risk");
-                            return fail(no, why);
-                        }
-                        _ => return fail(no, format!("unknown key {at}")),
-                    }
-                }
+            "merge" | "verify" => {
+                let why = format!(
+                    "spec.{k}: per-repo {k} rules live in the repo's settings.yaml, not in squad.yaml"
+                );
+                return fail(no, why);
             }
             "test" => {
                 for (no, k, v) in fields(v, no, "spec.test")? {
@@ -760,7 +698,6 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigErr
                     cfg.test_command = argv(v, no, "spec.test.command")?;
                 }
             }
-            "verify" => policy.verify = verify(v, no)?,
             "secrets" => cfg.secrets = secrets(v, no)?,
             "rust" => {
                 cfg.rust = match bare(v, no, "spec.rust")?.as_str() {
@@ -783,31 +720,7 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline, Policy), ConfigErr
     if !own_worker && !cfg.worker_command.is_empty() {
         pl.worker = cfg.worker_command.clone();
     }
-    Ok((cfg, pl, policy))
-}
-
-fn verify(v: Node, no: usize) -> Result<Verify, ConfigError> {
-    let mut out = Vec::new();
-    for (no, repo, v) in fields(v, no, "spec.verify")? {
-        let mut set = Vec::new();
-        for (no, k, v) in fields(v, no, &format!("spec.verify.{repo}"))? {
-            if !VERIFY_KEYS.contains(&k.as_str()) {
-                return fail(no, format!("unknown key spec.verify.{repo}.{k}"));
-            }
-            let words = match v {
-                Node::Scalar(s) | Node::Quoted(s) => Words::One(s),
-                Node::List(items) => Words::Many(plain(items)?),
-                Node::Map(_) => {
-                    let why =
-                        format!("spec.verify.{repo}.{k} must be a string or a list of strings");
-                    return fail(no, why);
-                }
-            };
-            set.push((k, words));
-        }
-        out.push((repo, set));
-    }
-    Ok(out)
+    Ok((cfg, pl))
 }
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {
@@ -1065,18 +978,6 @@ fn bare(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
         ),
         v => text_of(v, no, what),
     }
-}
-
-fn one_of(v: Node, no: usize, what: &str, allowed: &[&str]) -> Result<String, ConfigError> {
-    let t = text_of(v, no, what)?;
-    if !allowed.contains(&t.as_str()) {
-        let (last, rest) = allowed.split_last().unwrap_or((&"", &[]));
-        return fail(
-            no,
-            format!("{what} is {t}, not {} or {last}", rest.join(", ")),
-        );
-    }
-    Ok(t)
 }
 
 fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {

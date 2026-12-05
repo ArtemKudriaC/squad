@@ -1,7 +1,7 @@
 use squad_adapters::yaml::{lines, parse};
 use squad_core::config::{
-    check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Merge,
-    Project, Schedule,
+    check_paths, parse_jobs, parse_machine, render_machine, Config, Limits, Machine, Project,
+    Schedule,
 };
 use std::fs;
 use std::path::Path;
@@ -69,11 +69,6 @@ fn a_good_squad_yaml_parses() {
             rust: false,
             name: "ai-core".into(),
             lead: "claude-lead".into(),
-            merge: Merge {
-                max_risk: "low".into(),
-                hold: s(&["bin/**"]),
-                ci: "required".into(),
-            },
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits::default(),
@@ -127,7 +122,6 @@ fn the_skeleton_squad_yaml_still_parses() {
     let skeleton = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: ai-core\nspec:\n  workers:\n    max: 3          # 1 to 10; default 3\n  cardsDir: cards   # default cards\n  repos: [ai-core]  # default []\n  worker:\n    command: [bin/drain, --root, \"{root}\", --card, \"{card}\", --name, \"{key}\"]   # default none: no card starts\n    resume: [--resume, \"{session}\"]   # default; added to command when a worker continues its session\n";
     let cfg = parse(skeleton).unwrap();
     assert_eq!((cfg.workers_max, cfg.repos.clone()), (3, s(&["ai-core"])));
-    assert_eq!(cfg.merge, Config::default().merge);
     let minimal = parse(&blocks("yaml")[1]).unwrap();
     assert_eq!(
         minimal,
@@ -292,9 +286,8 @@ fn caps_must_be_whole_numbers_above_zero() {
 fn wrong_types_and_unknown_keys_name_their_line() {
     let cases = [
         (squad_err(&format!("{SQ}  lead: [a, b]\n")), "squad.yaml:6: spec.lead must be a single value"),
-        (squad_err(&format!("{SQ}  merge: auto\n")), "squad.yaml:6: spec.merge must be a mapping"),
-        (squad_err(&format!("{SQ}  merge:\n    urgent: auto\n")), "squad.yaml:7: unknown key spec.merge.urgent"),
-        (squad_err(&format!("{SQ}  merge:\n    low: maybe\n")), "squad.yaml:7: spec.merge.low is the old per-risk form; set spec.merge.max_risk"),
+        (squad_err(&format!("{SQ}  merge: auto\n")), "squad.yaml:6: spec.merge: per-repo merge rules live in the repo's settings.yaml, not in squad.yaml"),
+        (squad_err(&format!("{SQ}  verify:\n    web:\n      taste: personal\n")), "squad.yaml:6: spec.verify: per-repo verify rules live in the repo's settings.yaml, not in squad.yaml"),
         (squad_err(&format!("{SQ}  test:\n    cmd: x\n")), "squad.yaml:7: unknown key spec.test.cmd"),
         (squad_err(&format!("{SQ}  test:\n    command:\n      a: b\n")), "squad.yaml:7: spec.test.command must be a list"),
         (squad_err(&format!("{SQ}  lead: ''\n")), "squad.yaml:6: spec.lead is empty"),

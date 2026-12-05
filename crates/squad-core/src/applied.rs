@@ -1,6 +1,4 @@
-use crate::config::{
-    self, quoted, Config, ConfigError, Pipeline, Policy, Words, Yaml, LIMIT_KEYS, VERIFY_KEYS,
-};
+use crate::config::{self, quoted, Config, ConfigError, Pipeline, Yaml, LIMIT_KEYS};
 use crate::engine::Setting;
 use crate::journal::count_lines;
 use crate::json::{dumps, py_float, Value};
@@ -57,6 +55,31 @@ pub fn spec_file(p: &str) -> String {
     format!("{p}/squad.yaml")
 }
 
+// ponytail: blanks legacy spec.merge and spec.verify blocks at the two-space spec indent only.
+fn without_repo_rules(text: &str) -> String {
+    let mut inside = false;
+    let lines = text.split_inclusive('\n').map(|l| {
+        let indent = l.len() - l.trim_start_matches(' ').len();
+        let blank = l.trim().is_empty();
+        if indent == 2 && (l[2..].starts_with("merge:") || l[2..].starts_with("verify:")) {
+            inside = true;
+        } else if !blank && indent <= 2 {
+            inside = false;
+        }
+        match inside {
+            true => {
+                if l.ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                }
+            }
+            false => l,
+        }
+    });
+    lines.collect()
+}
+
 pub fn snapshot_file(p: &str) -> String {
     format!("{p}/applied/squad.yaml")
 }
@@ -89,9 +112,6 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
         ("workers.max".into(), Value::int(cfg.workers_max.into())),
     ];
     out.extend([
-        ("merge.max_risk".into(), Value::str(&cfg.merge.max_risk)),
-        ("merge.hold".into(), argv(&cfg.merge.hold)),
-        ("merge.ci".into(), Value::str(&cfg.merge.ci)),
         ("test.command".into(), argv(&cfg.test_command)),
         ("cardsDir".into(), Value::str(&cfg.cards_dir)),
         ("repos".into(), argv(&cfg.repos)),
@@ -111,44 +131,13 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     out
 }
 
-pub fn policy_values(policy: &Policy) -> Vec<(String, Value)> {
-    let mut out = Vec::new();
-    for (repo, set) in &policy.verify {
-        for (key, w) in set {
-            out.push((format!("verify.{repo}.{key}"), words(w)));
-        }
-    }
-    out
-}
-
-fn words(w: &Words) -> Value {
-    match w {
-        Words::One(s) => Value::str(s),
-        Words::Many(a) => Value::Arr(a.iter().map(|s| Value::str(s)).collect()),
-    }
-}
-
-pub fn show(cfg: &Config, policy: &Policy) -> Value {
+pub fn show(cfg: &Config) -> Value {
     let argv = |a: &[String]| Value::Arr(a.iter().map(|s| Value::str(s)).collect());
     let obj = |rows: Vec<(&str, Value)>| {
         Value::Obj(rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     };
-    let merge = vec![
-        ("max_risk", Value::str(&cfg.merge.max_risk)),
-        ("hold", argv(&cfg.merge.hold)),
-        ("ci", Value::str(&cfg.merge.ci)),
-    ];
-    let verify = policy.verify.iter().map(|(repo, set)| {
-        let keys = VERIFY_KEYS.iter().map(|k| {
-            let w = set.iter().find(|(have, _)| have == k);
-            (*k, w.map_or(Value::Null, |(_, w)| words(w)))
-        });
-        (repo.as_str(), obj(keys.collect()))
-    });
     let limit = |k: &str| number(cfg.limits.get(k).unwrap_or(0.0));
     obj(vec![
-        ("merge", obj(merge)),
-        ("verify", obj(verify.collect())),
         (
             "worker",
             obj(vec![
@@ -191,10 +180,9 @@ pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {
 }
 
 fn rows(yaml: Yaml, text: &str) -> Result<Vec<(String, Value)>, ConfigError> {
-    let (cfg, pl, policy) = config::parse_all(yaml, text)?;
+    let (cfg, pl) = config::parse_with_pipeline(yaml, text)?;
     let mut out = values(&cfg);
     out.extend(pipeline_values(&pl));
-    out.extend(policy_values(&policy));
     Ok(out)
 }
 
@@ -264,7 +252,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let file = snapshot_file(p);
         match self.store.read(&file) {
             Ok(b) => {
-                let text = String::from_utf8_lossy(&b).into_owned();
+                let text = without_repo_rules(&String::from_utf8_lossy(&b));
                 let cfg = config::parse(self.yaml, &text).map_err(|e| e.in_file(file.clone()))?;
                 Ok(Some((text, cfg)))
             }
@@ -274,12 +262,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn shown(&self, p: &str) -> Result<Value, ConfigError> {
-        let file = snapshot_file(p);
-        let (cfg, _, policy) = match self.applied(p)? {
-            Some((text, _)) => config::parse_all(self.yaml, &text).map_err(|e| e.in_file(file))?,
-            None => Default::default(),
-        };
-        Ok(show(&cfg, &policy))
+        let cfg = self.applied(p)?.map(|(_, cfg)| cfg).unwrap_or_default();
+        Ok(show(&cfg))
     }
 
     pub fn plan(&self, p: &str) -> Result<Plan, ConfigError> {
