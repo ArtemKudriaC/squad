@@ -486,6 +486,50 @@ impl<S: Store, C: Clock> Engine<S, C> {
         out
     }
 
+    fn worker_items(&self, ops: &dyn Ops) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (p, stem, w) in self.all_workers() {
+            let status = text(&w, "status");
+            let no_run = !w.get("task_id").is_some_and(Value::truthy);
+            if !(matches!(status, "stalled" | "needs_owner") || status == "failed" && no_run) {
+                continue;
+            }
+            let key = py_str(&get_or_null(&w, "key"));
+            let f = format!("{p}/workers/{stem}.json");
+            let created = ["finished", "started"]
+                .iter()
+                .filter_map(|k| w.get(k).filter(|v| v.truthy()).cloned())
+                .next()
+                .unwrap_or_else(|| {
+                    let mtime = ops.root_file(&ops.shown(&f)).map_or(0.0, |(_, m)| m);
+                    s(&iso(mtime))
+                });
+            let source = o(vec![
+                ("type", s("session")),
+                ("url", Value::Null),
+                ("session_id", get_or_null(&w, "session")),
+                ("task_id", get_or_null(&w, "task_id")),
+            ]);
+            let item = Item {
+                id: format!("{p}:worker-{key}"),
+                project: first_of(&[text(&w, "repo"), &p]),
+                kind: "stuck",
+                title: format!(
+                    "squad {p}: worker {key} {}",
+                    py_str(&get_or_null(&w, "status"))
+                ),
+                created,
+                risk: s("high"),
+                detail: or_str(w.get("reason")),
+                source,
+                actions: vec!["rework", "reject", "defer"],
+                extra: vec![],
+            };
+            out.push(item.value());
+        }
+        out
+    }
+
     fn hidden(&self, i: &Value, decided: &[Value], now: f64) -> bool {
         let id = get_or_null(i, "id");
         let Some(d) = decided.iter().rfind(|d| get_or_null(d, "id").py_eq(&id)) else {
@@ -505,7 +549,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
         desk: &dyn Desk,
         ops: &dyn Ops,
     ) -> Vec<Value> {
-        let mut items = self.merge_items(forge, desk, ops);
+        let mut items = self.worker_items(ops);
+        items.extend(self.merge_items(forge, desk, ops));
         items.extend(self.proposal_items(ops));
         let decided = jsonl(&self.store.read(DECISIONS).unwrap_or_default());
         let now = self.clock.now();
@@ -1154,6 +1199,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let found = match kind.as_str() {
             "merge" | "review" => self.decide_mr(&i, verb, feedback, desk, ops)?,
             "rule_change" => self.decide_rule(&i, verb, feedback, desk, ops)?,
+            "stuck" if verb == "rework" => self.rework(&i, feedback, desk, ops)?,
             _ => Found {
                 status: "applied".into(),
                 message: String::new(),
