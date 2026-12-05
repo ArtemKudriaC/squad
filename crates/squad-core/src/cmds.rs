@@ -459,7 +459,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let mut as_prior = old.clone();
             as_prior.set("status", prior.clone());
             let cut = prior.as_str() == Some("interrupted")
-                || prior.as_str() == Some("failed") && self.ended_early(&as_prior, host);
+                || prior.as_str() == Some("failed") && self.ended_early(p, &as_prior, host);
             let n = restarts.get(key).and_then(Value::as_f64).unwrap_or(0.0) as i64;
             let reasons = match restarts.get("_why").and_then(|w| w.get(key)) {
                 Some(Value::Arr(a)) => a.clone(),
@@ -551,7 +551,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 );
                 continue;
             }
-            if (status == "needs_owner" || spent(&old, lim.max_failures, host.forge) && !again)
+            if (status == "needs_owner"
+                || spent(&old, lim.max_failures, &self.in_runs(p, host.forge)) && !again)
                 && ops.agent()
             {
                 if status != "needs_owner" {
@@ -657,7 +658,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 } else {
                     only(&old, &["dispatch", "attempt", "failures", "retry_of"])
                 };
-                if !again && (spent(&old, lim.max_failures, host.forge) || status == "needs_owner")
+                if !again
+                    && (spent(&old, lim.max_failures, &self.in_runs(p, host.forge))
+                        || status == "needs_owner")
                 {
                     keep.set("failures", Value::int(0));
                 }
@@ -722,7 +725,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 data.set(k, v);
             }
             if !again
-                && (spent(&old, lim.max_failures, host.forge)
+                && (spent(&old, lim.max_failures, &self.in_runs(p, host.forge))
                     || text(&old, "status") == "needs_owner")
             {
                 data.set("failures", Value::int(0));
@@ -743,7 +746,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             // ponytail: no simulator clone per worker (Python's sim_slot); an iOS worker uses the shared simulator.
             let cfg = self.config_or_default(p);
-            let mut argv = cfg.worker_command.clone();
+            let mut argv = self.pipeline(p).worker;
             if resume {
                 argv.extend(
                     cfg.worker_resume
@@ -756,6 +759,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ("SQUAD_DISPATCH".to_string(), dispatch.clone()),
                 ("SQUAD_ATTEMPT".to_string(), attempt.to_string()),
             ];
+            env.extend(self.lease_hook_env(p, key));
             let model = fence::read(&self.store, &format!("{p}/model.json"));
             for k in ["model", "effort", "runner"] {
                 if let Some(v) = model
@@ -2012,7 +2016,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let stalls = stalls + 1;
         seen.set(&k, entry(stalls));
         if stalls == 1 {
-            let runner = cfg.worker_command;
+            let runner = self.pipeline(p).worker;
             let log = ops.ask(p, &k, w, runner.first().map_or("", String::as_str));
             if self.carded(p, &k) {
                 let to = vec![(
@@ -2100,7 +2104,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             if !pid_of(w.get("pid")).is_some_and(|n| ops.alive(n)) {
                 let why = "the worker process ended without writing its result";
-                let (end, why) = crate::result::ended(&w, why, host.forge);
+                let (end, why) = crate::result::ended(&w, why, &self.in_runs(p, host.forge));
                 self.stop_attempt(p, &w, end, &why, host)?;
                 out.push(format!("{k}: died"));
                 continue;
@@ -2129,7 +2133,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if !repos.is_empty() {
             ops.main_health(p, &repos);
         }
-        let runner = self.config_or_default(p).worker_command;
+        let runner = self.pipeline(p).worker;
         out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
         out.extend(self.advance(p, host, ops)?);
         out.extend(self.schedules_due(p, now)?);

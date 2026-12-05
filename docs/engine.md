@@ -199,7 +199,7 @@ A start (Python's `_start_cards`):
   (the card's absolute path), `status: running`, `pid: null`, `reserved`, `dispatch` (12 hex digits), `attempt`,
   `retry_of`, `prior_status`, `prior_reason`; a start that loses the compare-and-set starts nothing (blocker `start`);
 - deletes `leases/<key>.json`, then runs the command from the root (the dir that holds `.claude/squad`) in its own
-  process group, stdin closed, stdout and stderr appended to `logs/<key>.drain.log`. `{root}`, `{card}`, `{project}`
+  process group, stdin closed, stdout and stderr appended to `logs/<key>.worker.log`. `{root}`, `{card}`, `{project}`
   and `{key}` in an argument are filled in; a relative program with a `/` is the root's;
 - sets `SQUAD_PROJECT`, `SQUAD_KEY`, `SQUAD_DISPATCH`, `SQUAD_ATTEMPT`, and `SQUAD_MODEL`, `SQUAD_EFFORT`,
   `SQUAD_RUNNER` from `model.json` when set;
@@ -231,6 +231,30 @@ count. Python's check that the session's transcript exists is not made.
   ended without writing its result`. Prints `<key>: died`.
 
 A record the worker ended itself is not running, so `reap` leaves it as it is.
+
+### The pipeline the worker runs in
+
+`Engine::pipeline(p)` reads the applied `spec.pipeline` (config.md). With no `pipeline` key every value is ai-core's, so
+ai-core changes nothing:
+
+- **Run folder.** The tick, the queue's resume rule, the `after:` check and `squad status` read `verdict.json`,
+  `SHIPPED.json` and `STATE.md` from `<pipeline.runs>/<task_id>/` under the root (default `runs`), through the Forge
+  port's `run_file`, `run_has`, `run_text` and `shipped_mr_in`, each given the folder.
+- **Worker.** The start runs `pipeline.worker` when squad.yaml names it, else `spec.worker.command`; with neither the
+  card waits (`no worker command`). ai-core's default worker is never started unasked.
+- **Forge.** `squad tick`, `run` and `watch` ask the command `SQUAD_FORGE_COMMAND` names, else `pipeline.forge` when
+  squad.yaml names it, else no forge.
+- **Worker liveness.** The `WorkerLiveness` port (squad-core `ports`) holds the agent-specific signs of life: the note
+  the lease hook (`pipeline.hooks.lease`, default `squad lease`) prints when a card got new words, whether the session
+  or a subagent transcript changed since a time (the heartbeat), and the transcript size (the quiet watch).
+  `ClaudeCode` in squad-adapters is the one adapter: the `hookSpecificOutput` JSON and `~/.claude/projects/*/<session>.jsonl`.
+- **Lease hook.** When squad.yaml names `pipeline.hooks.lease`, a start passes it to the worker, `{project}` and `{key}`
+  filled in, as `SQUAD_LEASE_HOOK`; the pipeline wires that command as its lease hook. With no such key nothing is added.
+- **Worker log.** A start appends to `logs/<key>.worker.log` and links `logs/<key>.drain.log` to it, so a reader of the
+  old name still reads the log. A regular drain log an older squad wrote moves into the worker log first.
+
+Not yet through the pipeline: the owner's rework round, the board, the lead desk and the ship-held pass still read
+`runs/`.
 
 ## Byte compatibility
 

@@ -106,6 +106,12 @@ pub struct AgentExit {
     pub exit: i32,
 }
 
+pub trait WorkerLiveness {
+    fn lease_note(&self, card: &str, words: &str) -> String;
+    fn transcript_since(&self, session: &str, since: f64) -> bool;
+    fn transcript_bytes(&self, session: &str) -> u64;
+}
+
 pub trait AgentRunner {
     fn run(
         &mut self,

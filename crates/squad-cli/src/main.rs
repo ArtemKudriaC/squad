@@ -8,8 +8,8 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
-    FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
+    forge_command, home, lease_hook_output, load_machine, machine_file, wall_now, AdapterForge,
+    CommandLaunch, FileStore, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
 };
 use squad_core::applied::render;
 use squad_core::cmds::Exit;
@@ -408,7 +408,7 @@ fn tick(a: &[String]) -> ExitCode {
     };
     let forge = AdapterForge {
         root,
-        command: env::var("SQUAD_FORGE_COMMAND").ok(),
+        command: forge_command(&engine, &a[1]),
         timeout: FORGE_TIMEOUT,
     };
     let host = Host {
@@ -882,7 +882,7 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
     };
     let forge = AdapterForge {
         root: root.clone(),
-        command: env::var("SQUAD_FORGE_COMMAND").ok(),
+        command: forge_command(&engine, &a[1]),
         timeout: FORGE_TIMEOUT,
     };
     let machine = Machine::default();

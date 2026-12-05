@@ -1,9 +1,10 @@
 use crate::board::{listening, mtime};
-use crate::{home, pid_alive, wall_now, FileStore};
+use crate::{file_size, home, pid_alive, wall_now, ClaudeCode, FileStore};
 use squad_core::cmds::{fix_closed, green_row, red_row, unjudged, upto_sha, Ops, ASK};
 use squad_core::fence::{self, Want};
 use squad_core::iso;
 use squad_core::json::{dumps, parse, py_str, Value};
+use squad_core::ports::WorkerLiveness;
 use std::collections::hash_map::RandomState;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -471,31 +472,18 @@ impl Ops for SystemOps {
     }
 
     fn progress(&self, w: &Value) -> u64 {
-        let size = |f: &Path| {
-            fs::metadata(f)
-                .ok()
-                .filter(|m| m.is_file())
-                .map_or(0, |m| m.len())
-        };
         let session = w
             .get("session")
             .map(py_str)
             .unwrap_or_else(|| "None".into());
-        let projects = home()
-            .map(|h| h.join(".claude/projects"))
-            .unwrap_or_default();
-        let mine: u64 = fs::read_dir(projects)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|d| size(&d.path().join(format!("{session}.jsonl"))))
-            .sum();
+        let mine = ClaudeCode::from_env().transcript_bytes(&session);
         let log = w.get("log").and_then(Value::as_str).unwrap_or("");
-        mine + if log.is_empty() {
+        let rework = if log.is_empty() {
             0
         } else {
-            size(&self.root.join(log))
-        }
+            file_size(&self.root.join(log))
+        };
+        mine + rework
     }
 
     fn ask(&self, p: &str, key: &str, w: &Value, runner: &str) -> String {

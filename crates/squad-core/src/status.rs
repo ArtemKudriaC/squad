@@ -127,6 +127,7 @@ pub fn project_cap<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> i64 {
 
 impl<S: Store, C: Clock> Engine<S, C> {
     pub fn status(&self, p: &str, forge: &dyn Forge, lead: Value) -> io::Result<Value> {
+        let forge = &self.in_runs(p, forge);
         let workers = self.workers(p)?;
         let seen = fence::read(&self.store, &format!("{p}/watch.json"));
         let batches = self.batches(p)?;

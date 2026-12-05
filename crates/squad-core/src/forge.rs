@@ -1,6 +1,6 @@
 use crate::fence;
 use crate::json::{dumps, py_float, Value};
-use crate::queue::{after, after_url, text, Forge, Host, MrStates};
+use crate::queue::{after, after_url, k_project, text, Forge, Host, MrStates};
 use crate::{iso, Clock, Engine, Store};
 use std::collections::HashMap;
 use std::io;
@@ -36,6 +36,18 @@ impl Forge for Answered<'_> {
     }
     fn run_text(&self, task_id: &str, file: &str) -> String {
         self.inner.run_text(task_id, file)
+    }
+    fn shipped_mr_in(&self, runs: &str, task_id: &str) -> Option<String> {
+        self.inner.shipped_mr_in(runs, task_id)
+    }
+    fn run_file_in(&self, runs: &str, task_id: &str, file: &str) -> Value {
+        self.inner.run_file_in(runs, task_id, file)
+    }
+    fn run_has_in(&self, runs: &str, task_id: &str, file: &str) -> bool {
+        self.inner.run_has_in(runs, task_id, file)
+    }
+    fn run_text_in(&self, runs: &str, task_id: &str, file: &str) -> String {
+        self.inner.run_text_in(runs, task_id, file)
     }
 }
 
@@ -81,7 +93,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 if text(&w, "status") == "done" {
                     continue;
                 }
-                if let Some(url) = after_url(&w, forge) {
+                if let Some(url) = after_url(&w, &self.in_runs(k_project(p, k), forge)) {
                     asks.push((text(&w, "repo").to_string(), url));
                 }
             }
