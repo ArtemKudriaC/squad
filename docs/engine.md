@@ -35,6 +35,8 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::merged(p, key, host)` | done, or its merge request merged | `bin/squad` `merged` |
 | `Engine::status(p, forge)` | the project's cards as rows, read only: running, the queue in start order, the owner's, the rest | `bin/squad` `status` |
 | `Engine::digest(p)` | the dead ends and the cards queued over 2 hours, for the needs-you feed | new |
+| `Engine::ask(ask)` | appends one open question to `needs-you.jsonl` under its lock; the id is the next `q<n>` | new |
+| `Engine::needs_you()` | the open owner questions, grouped by project, oldest first; read only (see Needs-you feed) | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
 ## CLI
@@ -83,6 +85,36 @@ since the worker started, else Python's default per status. `queue_id` takes the
 last digits instead of the Forge `mr-ref` call. `batch` is always `null`, and the top-level `lead`, `batch`, `batches`,
 `channel`, `threads`, `coordinator`, `schedules` and `typing` are absent: the Rust squad has no lead, batches or
 threads yet, so Cockpit reads them as absent until those cards land.
+
+## Needs-you feed
+
+Every lead writes its owner questions to one file, `needs-you.jsonl` in the state root. The owner, Agent Cockpit and
+the chief read it there. No daemon or chief has to run: `squad needs-you` reads the files.
+
+`squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]`
+appends one line under `needs-you.jsonl.lock` and prints it:
+`{"id", "ts", "project", "card", "session", "question", "options", "default", "link", "status": "open"}`.
+The id is `q<n>`, one more than the highest `q` id in the file; it never changes. An unknown project or an empty
+question exits 1 and writes nothing, as does a flag with no value. A last line with no newline (a crash mid-write) gets one first, so the new line
+stays whole.
+
+A status change is a new line with the same id and a `status` (`answered`, `resolved`); the last line per id sets it.
+So a closed question drops out of the list and stays in the file. `squad answer` (a later card) writes those lines.
+
+`squad needs-you [--json]` lists the open items, grouped by project; the groups and the items in each go oldest
+first. Two older sources map onto items in place, with no rewrite of their files:
+
+- the owner's inbox of each project, as `squad status --json` lists it (a thread that asks `@owner`, a block, an
+  undecided decision): id `thread:<p>/<thread>`, `ts` of its last event, question `<why>: <last text>`. It reads the
+  threads without the fold of a continuing card's journal that `status` does: an unfolded journal shows under its own
+  card's thread id.
+- the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours): id `queue:<p>/<key>`, `ts`
+  = `queued_at`, question the tick's `waiting <key>: <kind>: <text>` line. A card that already has an open feed or thread item does not show again.
+
+A status line in the feed closes a mapped item too. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
+`tell`), not owner questions, so it does not map. Text prints `<project>`, then `  <id> <ts>[ <card>:] <question>`,
+`    options: <a> | <b>[ (default: <d>)]` and `    <link>` when set; an empty feed prints `needs-you: nothing open`.
+`--json` prints `[{"project", "items": [<line>...]}]`.
 
 ## Run ends
 
