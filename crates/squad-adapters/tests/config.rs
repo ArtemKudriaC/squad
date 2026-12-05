@@ -8,7 +8,7 @@ fn err(text: &str) -> String {
 #[test]
 fn a_full_squad_resource() {
     let cfg = parse(
-        "# project squad\napiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: ai-core\nspec:\n  workers:\n    max: 5  # five\n  cardsDir: \"my cards\"\n  repos:\n  - ai-core\n  - 'squad'\n",
+        "# project squad\napiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: acme\nspec:\n  workers:\n    max: 5  # five\n  cardsDir: \"my cards\"\n  repos:\n  - acme\n  - 'squad'\n",
     )
     .unwrap();
     assert_eq!(
@@ -16,8 +16,8 @@ fn a_full_squad_resource() {
         Config {
             workers_max: 5,
             cards_dir: "my cards".into(),
-            repos: vec!["ai-core".into(), "squad".into()],
-            name: "ai-core".into(),
+            repos: vec!["acme".into(), "squad".into()],
+            name: "acme".into(),
             ..Config::default()
         }
     );

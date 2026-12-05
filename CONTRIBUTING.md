@@ -1,0 +1,40 @@
+# Contributing to squad
+
+Thank you for your help. This file says how to build, test and send a change.
+
+## Build and test
+
+You need Rust 1.89 or later. All commands run from the repo root.
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+CI runs the same steps on macOS and Linux (`.github/workflows/ci.yml`). A pull request merges only when CI is green.
+
+## Rules for a change
+
+- **One change per pull request.** Give it a title in the Conventional Commits form, for example
+  `fix(queue): ...` or `feat(cli): ...`.
+- **Every changed behaviour has a test.** Put a new test in the crate it covers, under `crates/<crate>/tests/`.
+- **`squad-core` names no adapter.** It names no agent runner, forge, sandbox or tool path. Put adapter code in
+  `squad-adapters` behind a port. `crates/squad-core/tests/purity.rs` and `boundary.rs` check this.
+- **Do not edit the recorded fixtures** in `tests/contract/`. They pin the byte-exact output of each command. A red
+  fixture is a bug in the Rust code.
+- **No personal data in the repo.** No home path (`/Users/<name>`, `/home/<name>`), no machine or person names.
+  `cargo test -p squad-cli --test open_source` checks this. Maintainers also run it with
+  `SQUAD_DENYLIST=<a file of words, one per line>`, which fails on any word in that file.
+- **A new dependency** needs a reason in the pull request, and its license goes into the README table. The
+  open_source test fails when `Cargo.lock` names a crate the table does not.
+
+## Changelog
+
+Add one line under `## Unreleased` in `CHANGELOG.md` for a change a user can see.
+
+## License of contributions
+
+squad is licensed `MIT OR Apache-2.0`. Unless you explicitly state otherwise, any contribution you intentionally
+submit for inclusion in this work, as defined in the Apache-2.0 license, is dual licensed as above, without any
+additional terms or conditions.

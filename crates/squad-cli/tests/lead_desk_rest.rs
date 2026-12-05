@@ -45,6 +45,14 @@ fn walk(d: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn state_root_of(case: &Value) -> String {
+    let env = case.get("cmd").unwrap().get("env").unwrap();
+    s(env, "SQUAD_ROOT")
+        .strip_prefix(&format!("{TOKEN}/"))
+        .unwrap()
+        .to_string()
+}
+
 fn tmp(name: &str) -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -200,13 +208,14 @@ fn a_newer_wait_replaces_the_older_one_which_says_replaced_and_exits_6() {
     let c = case("lead-desk-wait-rearm");
     let t = tmp("replaced");
     materialize_before_at_squad_now(&c, &t);
-    let state = t.join("w/ai-core/.claude/squad/app");
+    let hub = t.join("w").join(state_root_of(&c));
+    let state = hub.join(".claude/squad/app");
     let older = Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(["wait", "app"])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", t.join("w/home"))
-        .env("SQUAD_ROOT", t.join("w/ai-core"))
+        .env("SQUAD_ROOT", &hub)
         .env("SQUAD_CLAUDE", t.join("w/stub/claude"))
         .env("SQUAD_REARM_SEC", "30")
         .env("SQUAD_WAIT_SEC", "0.05")
@@ -267,13 +276,14 @@ const PY_FREE_TELL_FILES: [(&str, &str); 7] = [
 #[test]
 fn tell_to_a_free_channel_opens_a_thread_whose_own_session_answers_as_python_does() {
     let mut c = case("lead-desk-tell-asleep-gone");
+    let hub = state_root_of(&c);
     let stub = "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/claude.log\"\ncase \"$1\" in agents) echo '[]' ;; esac\nexit 0\n";
     if let Value::Obj(m) = &mut c {
         for (k, v) in m.iter_mut() {
             match k.as_str() {
                 "before" => {
                     v.set(
-                        "ai-core/.claude/squad/free/SQUAD.md",
+                        &format!("{hub}/.claude/squad/free/SQUAD.md"),
                         Value::str("# squad: free\n\nchannel: free\n\nBe brief.\n"),
                     );
                     v.set(
@@ -312,7 +322,7 @@ fn tell_to_a_free_channel_opens_a_thread_whose_own_session_answers_as_python_doe
         "{th}"
     );
     assert!(th[18..].chars().all(|c| c.is_ascii_hexdigit()), "{th}");
-    let d = t.join("w/ai-core/.claude/squad/free");
+    let d = t.join("w").join(&hub).join(".claude/squad/free");
     let sid = fs::read_to_string(d.join(format!("threads/{th}.session")))
         .unwrap()
         .trim()

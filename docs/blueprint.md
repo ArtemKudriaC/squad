@@ -4,9 +4,6 @@ A blueprint says how one card becomes a merge request. It is a small state machi
 command or an agent session, and the outcome of a node picks the next edge. Config, not code, sets the gates and the
 CI-round limit. No code implements this yet, on purpose (see [What stays out](#what-stays-out)).
 
-Earlier plan: ai-core
-[`docs/squad-plan.md`](https://github.com/ArtemKudriaC/ai-core/blob/7fdd3008cb71711997f3c0da971f477f62927861/docs/squad-plan.md).
-
 Prior work this follows:
 
 - Stripe, Minions ([part 1](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents),
@@ -55,7 +52,7 @@ An AI review node is advisory. Its own result picks no `fail` edge and never gra
 read its answer as one input, and that node's arithmetic decides.
 
 Merge permission stays in the forge, outside blueprints: branch protection, and the client's merge policy file
-(ai-core `merge-policy.json`).
+(for the default pipeline, `merge-policy.json`).
 A blueprint can only add a wait; it can never permit a merge the forge refuses.
 
 ## CI-round limit
@@ -67,7 +64,7 @@ A blueprint can only add a wait; it can never permit a merge the forge refuses.
 
 ## Default blueprint
 
-ai-core's flow today, as one resource. Only the `run:` commands name ai-core; the engine sees argv.
+The default pipeline's flow today, as one resource. Only the `run:` commands name its tools; the engine sees argv.
 
 ```yaml
 apiVersion: squad/v1
@@ -113,17 +110,10 @@ spec:
       edges: {pass: end, fail: end, needs_owner: owner}
 ```
 
-| node | ai-core today (origin/main 7fdd3008) |
-|------|--------------------------------------|
-| claim | `bin/drain --card` (`bin/drain:1358`) runs the whole card; its claim part is `one_card()`: it checks the card's definition of done (`bin/drain:1043`), writes the fenced worker record (`:1132`) and starts the session (`launch()`, `:876`, called at `:1134`); the run dir comes from `bin/new-run` (`.claude/skills/task/references/pipeline.md:85`) |
-| contract | `/task` step 4, `## done_condition` and `## check` (`.claude/skills/task/SKILL.md:24`) |
-| implement | `/task` step 5, implement in the worktree with scoped tests (`.claude/skills/task/SKILL.md:30`) |
-| review | Phase 5, the fresh `adversarial-review` (`.claude/skills/task/references/pipeline.md:150`) |
-| evidence | `bin/evidence` runs the `## Verify` steps (`verify_steps()`, `bin/evidence:170`) and the check, red on HEAD and green on the tree (`:993`) |
-| verdict | `bin/verdict-json` sets `overall` by arithmetic (`bin/verdict-json:268`); the review answer is one criterion (`:16`) |
-| ship | `bin/drain` `ship_intent()` (`bin/drain:841`, called at `:1151`) runs `bin/ship-run` `ship()` (`bin/ship-run:1102`); it refuses a failing verdict (`:1111`), holds a merge it may not make (`merge_hold()`, `:955`), opens a squad run as a draft (`:55`) and merges only as `merge-policy.json` allows, after the pipeline succeeds (`:21`) |
+Where each node lives in the default pipeline today, with file and line: the integration doc in
+[integrations/](integrations/).
 
-Today ai-core has no CI fix loop: the forge merges when its pipeline passes, and a red pipeline waits for the owner.
+Today the default pipeline has no CI fix loop: the forge merges when its pipeline passes, and a red pipeline waits for the owner.
 The nearest setting is `maxRounds: 1` with no CI fix node.
 
 ## What stays out

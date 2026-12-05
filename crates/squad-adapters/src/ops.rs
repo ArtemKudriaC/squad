@@ -134,8 +134,11 @@ impl SystemOps {
             Err(_) => (Stdio::null(), Stdio::null()),
         };
         let mut cmd = Command::new(exe);
+        let forge =
+            env::var("SQUAD_FORGE_COMMAND").unwrap_or_else(|_| "bin/corrections adapter".into());
         cmd.args(["watch", p, "--loop"])
             .current_dir(&self.root)
+            .env("SQUAD_FORGE_COMMAND", forge)
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);

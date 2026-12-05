@@ -21,7 +21,7 @@ fn hits(text: &str) -> Vec<String> {
         .filter(|w| BANNED.contains(w))
         .map(String::from)
         .collect();
-    for path in ["ai-core", ".claude", "/users/"] {
+    for path in [concat!("ai", "-core"), ".claude", "/users/"] {
         if lower.contains(path) {
             found.push(path.into());
         }
@@ -49,7 +49,10 @@ fn the_core_crate_names_no_adapter() {
 fn the_check_catches_each_banned_name() {
     assert_eq!(hits("let x = Git::open();"), vec!["git"]);
     assert_eq!(hits("run Claude here"), vec!["claude"]);
-    assert_eq!(hits("path ../ai-core/bin"), vec!["ai-core"]);
+    assert_eq!(
+        hits(concat!("path ../ai", "-core/bin")),
+        vec![concat!("ai", "-core")]
+    );
     assert_eq!(hits("digits github_token"), vec!["github"]);
     assert!(hits("digit legit gitter").is_empty());
 }

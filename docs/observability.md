@@ -3,35 +3,18 @@
 Status: plan only. No code in this repo writes these events or enforces these budgets yet. The card
 `squad-rs-core-adapter-traits` builds the `Event` type in squad-core from this document.
 
-Citations `ai-core:<file>:<line>` point at ai-core's `origin/main` (commit `75a23f03`, 2026-12-03). Line numbers
-drift; the function name next to each one is the stable anchor.
+The event log, cost and budget below grow from the Python squad that squad replaced. Where each piece lives in that
+squad, with citations, is in the integration doc ([docs/integrations/](integrations/)); this plan names only the
+function, as `emit()` or `cost()`.
 
-## 0. Today in ai-core
+## 0. Today
 
-| What | Where | What it does |
-|------|-------|--------------|
-| Thread journal | ai-core:bin/squad:2284-2288 `journal()` | One file per card, `.claude/squad/<p>/cards/<key>.events.jsonl`; a thread with no card gets `threads/<id>.events.jsonl`. |
-| Event writer | ai-core:bin/squad:2320-2334 `emit()` | Appends one JSON line under an `flock` of the journal. Fields: `n` (line number), `ts`, `thread`, `actor`, `type`, `text`, plus free keyword fields. Empty fields are left out. |
-| Status as events | ai-core:bin/squad:3187 `sync()` | Writes `state`, `step`, `mr`, `proof`, `summary` once per change of the worker record. It runs only for a card with a thread. |
-| Start lines | ai-core:bin/squad:1502 | `run` event with the `started`, `waiting` or `refused` line of `start_cards()`. |
-| Lease loss | ai-core:bin/squad:3143-3165 `leases_due()` | Heartbeat renewal at :3156 writes the lease file only, no event. A lost lease writes `lease_lost` and `outcome` (`release`) at :3162-3163. |
-| Quiet ask | ai-core:bin/squad:1757 | `message` from `watcher` to `worker-<key>`. |
-| Outcome read | ai-core:bin/squad:3178-3184 `outcome()` | The last `outcome` event since the worker started, else a value derived from the worker status. |
-| Owner decisions | ai-core:bin/squad:169, :752-754 `decide()` | One global file `.claude/squad/decisions.jsonl`: `ts, id, verb, feedback, kind, project, status, message, actor`. Also written at :1725 (merged in the forge) and :2723 (card rework). |
-| Decision in thread | ai-core:bin/squad:757 | The same decision copied as a `decision` event into the card's thread. |
-| Fence | ai-core:bin/squad_fence.py `TRANSITIONS` | Compare-and-set on the worker record. It writes no event. |
-| Hold | ai-core:bin/squad:1623-1624 | `hold: limit` and other holds are fields on the worker record. No event of their own. |
-| Cost | ai-core:bin/drain:816-822 `cost()`, set at :1136 | After the worker exits: `{minutes, turns, tool_calls, tokens_weighted}` in the worker record. Tokens come from `bin/token-cost`. |
-| Token weights | ai-core:bin/token-cost (docstring) | Weighted tokens: input 1, 5m cache write 1.25, 1h cache write 2, cache read 0.1, output 5. Read from the session transcripts. |
-| Metrics rows | ai-core:metrics/README.md:63-71 | `tokens_weighted`, `tokens_run`, `duration_min`, `agent_min` per task in `metrics/tasks.jsonl`. |
-| Benchmark cap | ai-core:bin/replay:1034-1041 `over()`, flag at :1241 | `--budget-wtok N`: once the queue's rows spent N weighted tokens, no new run starts; started runs finish. No default value; the caller passes N (40M and 400M in ai-core's reports). |
-| Daily cap | ai-core:reports/2026-12-03-squad-worker-limit.md:36 | None. The provider's usage limit is the only stop. |
-
-Gaps: the fence itself writes no event; only a later `sync()` pass records a new status, once per change and only for a
-card. A hold writes no event of its own; for a card, the `run` start line carries its reason text (ai-core:bin/squad:1502).
-A config change writes no event. A verdict appears only as `data.verdict` inside the `summary` event
-(ai-core:bin/squad:3208-3210, read by `run_summary()`). Cost lives only in the worker record and the metrics row;
-tokens are one weighted sum, not in, out and cache; nothing stops a run for spend.
+The Python squad writes one journal per card (`<p>/cards/<key>.events.jsonl` in the state dir) with an event writer
+`emit()`, status events through `sync()`, owner decisions to one global `decisions.jsonl`, and cost only into the
+worker record. Gaps: the fence itself writes no event; only a later `sync()` pass records a new status, once per change
+and only for a card. A hold writes no event of its own. A config change writes no event. A verdict appears only as
+`data.verdict` inside the `summary` event. Cost lives only in the worker record and the metrics row; tokens are one
+weighted sum, not in, out and cache; nothing stops a run for spend.
 
 ## 1. Event schema
 
@@ -39,7 +22,7 @@ One JSON object per line, one line per transition or decision. Append only: a wr
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `n` | int | 1 + the count of non-blank lines already in its file, taken under the file lock, as ai-core's `emit()` counts. Kept from today: reactions and `reads.json` point at it. |
+| `n` | int | 1 + the count of non-blank lines already in its file, taken under the file lock, as the Python `emit()` counts. Kept from today: reactions and `reads.json` point at it. |
 | `ts` | string | UTC, `YYYY-MM-DDTHH:MM:SSZ`, as today. |
 | `project` | string | The namespace (`<p>`). |
 | `work_item_id` | string or null | The card key or thread id. Null on a project-level event. |
@@ -64,11 +47,11 @@ Writing: one writer function in squad-core (the `Store` port) holds the file loc
 Squad-core names no adapter: the `adapter` field is a string the adapter passes in.
 
 Old lines, no rewrite. Until cutover the Rust binary writes today's shape (byte compatibility). Cutover is the one
-release that retires ai-core's Python squad (the cutover step of ai-core's `reports/2026-12-03-squad-repo-plan.md`);
+release that retires the Python squad (the cutover step);
 the new writer ships in that release and in no earlier one, so the switch is the version, not a runtime flag. From
 cutover new lines use this schema and go after the old lines in the same file; `n` keeps counting across both. A
 reader tells them apart by the `project` field: an old line has none. Folding of a continuing card's journal
-(ai-core's `fold()`) keeps working the same way: folded lines are renumbered and carry `folded_from`. It maps an old
+(the Python `fold()`) keeps working the same way: folded lines are renumbered and carry `folded_from`. It maps an old
 line at read time:
 
 | Old line | New field |
@@ -84,7 +67,7 @@ line at read time:
 `decisions.jsonl` rows map at read time to `owner.decision` in the project log of their `project` field: `ts` same,
 `work_item_id` null, `id` to `data.queue_id` (a queue item id such as `<repo>:mr-<n>`, not a card key), `verb` to
 `to`, `message` to `reason`, `feedback`, `kind`, `status` to `data`, `actor` same (null when the row has none: the
-forge-merge rows written at :1725 carry no `actor`). The `decision` copies ai-core wrote into card threads (:757) stay in the card files, so `squad audit <p>
+forge-merge rows carry no `actor`). The `decision` copies the Python squad wrote into card threads stay in the card files, so `squad audit <p>
 <item>` shows each old decision once and `squad audit <p>` shows the global rows once. After cutover `decide` writes
 one `owner.decision`: to the card's file when the queue item resolves to a card (`work_item_id` = its key,
 `data.queue_id` = the item id), else to the project log. The global `decisions.jsonl` is read, never written again.
@@ -125,7 +108,7 @@ The heartbeat renewal stays silent: it fires every few minutes and changes no st
 | `tokens_out` | Output tokens |
 | `cache_read` | Cache-read tokens |
 | `cache_write` | Cache-write tokens (`data.usage.cache_write_ttl` splits them when the runner reports the split) |
-| `tokens_weighted` | Computed from the four counts with today's weights (ai-core:bin/token-cost) when the counts are present, else the runner's own weighted figure |
+| `tokens_weighted` | Computed from the four counts with today's weights (`bin/token-cost`) when the counts are present, else the runner's own weighted figure |
 | `cost` | Money, with `cost_currency`, only when the runner reports it |
 | `wall_min` | Wall-clock minutes of the run |
 | `turns`, `tool_calls` | As today's `cost()` |
@@ -133,11 +116,11 @@ The heartbeat renewal stays silent: it fires every few minutes and changes no st
 Rule: the values are what the AgentRunner reports. No field is estimated. A field the runner does not report is
 null, never a guess. `tokens_weighted` is arithmetic on reported counts, so it is not an estimate.
 
-Today's source is narrower than this table. ai-core's `cost()` returns only `minutes`, `turns`, `tool_calls` and
+Today's source is narrower than this table. The Python `cost()` returns only `minutes`, `turns`, `tool_calls` and
 `tokens_weighted`; `bin/token-cost` reads the per-message usage from the transcripts but prints only the weighted sum.
 The claude-code AgentRunner therefore starts at parity: `tokens_weighted`, `wall_min`, `turns`, `tool_calls` filled,
 the four counts and `cost` null. The transcript reader already reads the per-kind fields of each message
-(ai-core:bin/token-cost `weigh()`) but adds up only the weighted figure; summing each kind is new code in the code
+(`bin/token-cost` `weigh()`) but adds up only the weighted figure; summing each kind is new code in the code
 card, not this plan's work. `run.usage` mid-run is optional for an adapter; an
 adapter that sends it lets the watcher see spend before the run ends.
 
@@ -155,7 +138,7 @@ spec:
 ```
 
 All fields are optional; an absent field is no limit. The values above are examples, not defaults. `day` works as
-ai-core's `--budget-wtok` works today: running runs finish. `hard` is the stop that ends them too.
+The benchmark's `--budget-wtok` works today: running runs finish. `hard` is the stop that ends them too.
 
 How spend is counted:
 
@@ -196,13 +179,13 @@ Both read the log only, never the worker records.
 ## 6. Secrets
 
 An event never holds a secret value. A secret appears only as a reference, `env:NAME` or `keychain:NAME`, as in the
-config. ai-core's bin/drain filters secret-named variables out of a worker's environment (ai-core:bin/drain:803-805),
-with named exceptions: a keep list, `GIT_CONFIG_KEY_*`, and the worker's own `CLAUDE_CODE_OAUTH_TOKEN` added back at
-:812. Values in the environment are therefore never copied into an event; only the variable name may appear.
+config. The default pipeline's `bin/drain` filters secret-named variables out of a worker's environment,
+with named exceptions: a keep list, `GIT_CONFIG_KEY_*`, and the worker's own `CLAUDE_CODE_OAUTH_TOKEN` added back.
+Values in the environment are therefore never copied into an event; only the variable name may appear.
 The code card adds a test: a run with a fake secret in its environment leaves no copy of the value in any log file.
 
 ## 7. Later, not now
 
 Scorers and benchmarks will read this log: `run.end` usage per `run_id` and `attempt`, `verdict`, `ship`. Readers
-keep unknown types and unknown `data` keys, so a later `score.*` type needs no schema change. ai-core's
+keep unknown types and unknown `data` keys, so a later `score.*` type needs no schema change. the default pipeline's
 `metrics/replays.jsonl` stays the benchmark record until then.

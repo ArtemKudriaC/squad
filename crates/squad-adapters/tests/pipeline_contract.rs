@@ -11,7 +11,7 @@ fn repo() -> PathBuf {
 
 fn fixture(name: &str) -> squad_core::json::Value {
     let f = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../squad-core/tests/fixtures/ai-core")
+        .join("../squad-core/tests/fixtures/legacy")
         .join(name);
     json(&fs::read_to_string(f).unwrap()).unwrap()
 }
@@ -47,7 +47,7 @@ fn each_schema_doc_has_a_valid_and_an_invalid_example_and_the_check_agrees() {
 }
 
 #[test]
-fn ai_core_verdicts_read_as_v1() {
+fn legacy_verdicts_read_as_v1() {
     for (file, want) in [
         ("verdict-all-met.json", Overall::Met),
         (
@@ -61,7 +61,7 @@ fn ai_core_verdicts_read_as_v1() {
 }
 
 #[test]
-fn v1_and_ai_core_overall_names_both_read_and_only_met_ships() {
+fn v1_and_legacy_overall_names_both_read_and_only_met_ships() {
     for (o, want, ships) in [
         ("met", Some(Overall::Met), true),
         ("all-met", Some(Overall::Met), true),
@@ -93,10 +93,10 @@ fn v1_and_ai_core_overall_names_both_read_and_only_met_ships() {
 }
 
 #[test]
-fn ai_core_shipped_reads_as_v1() {
+fn legacy_shipped_reads_as_v1() {
     assert_eq!(
         schema::shipped_mr_url(&fixture("SHIPPED.json")),
-        Ok("https://github.com/ArtemKudriaC/ai-core/pull/165".to_string())
+        Ok("https://example.com/acme/acme/pull/165".to_string())
     );
 }
 
@@ -160,7 +160,7 @@ fn an_unknown_pipeline_key_is_an_error_with_its_line() {
 }
 
 #[test]
-fn no_pipeline_key_gives_the_values_ai_core_runs_today() {
+fn no_pipeline_key_gives_the_default_pipeline_values() {
     let today = s(&[
         "bin/drain",
         "--root",
@@ -170,7 +170,7 @@ fn no_pipeline_key_gives_the_values_ai_core_runs_today() {
         "--name",
         "{key}",
     ]);
-    let ai_core = Pipeline {
+    let legacy = Pipeline {
         runs: "runs".into(),
         new_run: s(&["bin/new-run", "{repo}"]),
         worker: today.clone(),
@@ -181,10 +181,10 @@ fn no_pipeline_key_gives_the_values_ai_core_runs_today() {
         hooks_lease: s(&["squad", "lease", "{project}", "{key}"]),
         hooks_stop: Vec::new(),
     };
-    assert_eq!(Pipeline::default(), ai_core);
+    assert_eq!(Pipeline::default(), legacy);
     let (_, pl) =
         parse_with_pipeline("apiVersion: squad/v1\nkind: Squad\nspec:\n  rust: true\n").unwrap();
-    assert_eq!(pl, ai_core);
+    assert_eq!(pl, legacy);
     let own =
         "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [bin/w, \"{card}\"]\n";
     let (cfg, pl) = parse_with_pipeline(own).unwrap();
@@ -197,7 +197,7 @@ fn no_pipeline_key_gives_the_values_ai_core_runs_today() {
             worker: today,
             ..pl
         },
-        ai_core
+        legacy
     );
 }
 
