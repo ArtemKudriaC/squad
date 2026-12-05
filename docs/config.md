@@ -37,10 +37,6 @@ spec:
   lead: claude-lead                 # who runs the project's lead session; default none
   workers:
     max: 3                          # 1 to 10; default 3
-  merge:                            # which passing run merges itself
-    max_risk: low                   # none, low, medium or high: the highest rated risk that merges itself; default none
-    hold: [bin/**]                  # globs: a run that changes one always waits; default []
-    ci: required                    # required or none; default none
   test:
     command: [bin/test-all, --pr, origin/main]   # default none
   cardsDir: cards                   # default cards
@@ -97,38 +93,14 @@ exits non-zero logs `pass command: exit <n>`; one that runs past `SQUAD_PASS_TIM
 logs `pass command: timed out after <n> s`. The pass goes on in both cases. With no `passCommand` the pass is as before.
 A project keeps a step here that the engine does not have yet, such as waking a schedule's session or a sleeping lead.
 
-## spec.merge and spec.verify: the project's merge rule and each repo's verify settings
+## Per-repo rules live in the repo's settings, not in squad.yaml
 
-```text
-spec:
-  merge:
-    max_risk: low                   # none, low, medium or high; default none
-    hold: [src/auth/**]             # default []
-    ci: required                    # required or none; default none
-  verify:
-    agent-cockpit:                  # a repo name
-      taste: agent-cockpit-canvas
-      ui_viewports: [mobile, desktop]
-      ui_test: tests
-```
-
-- `spec.merge.max_risk`: the highest risk a run may rate and still merge itself. `none`, the default, means no run
-  merges itself: a project that says nothing fails closed. Any other value is refused with its line:
-  `squad.yaml:<n>: spec.merge.max_risk is <v>, not none, low, medium or high`.
-- `spec.merge.hold`: a list of globs; a run that changes a path one matches always waits. A single value is refused:
-  `spec.merge.hold must be a list`.
-- `spec.merge.ci`: `required` holds a merge until the forge's CI check passes; `none` merges after the local verdict.
-  Any other value is refused with its line: `squad.yaml:<n>: spec.merge.ci is <v>, not required or none`.
-- A list or a map for `max_risk` or `ci` is refused: `spec.merge.<key> must be a single value`. The old per-risk keys
-  are refused: `spec.merge.low is the old per-risk form; set spec.merge.max_risk`. Any other key, a global merge rule
-  such as `doors` or `hold_paths` too, is refused: `unknown key spec.merge.<key>`.
-- `spec.verify.<repo>` takes these keys, each a string or a list of strings: `taste`, `ui_viewports`, `ui_test`,
-  `ui_paths`, `ui_invariants`, `fast_check`, `smoke`, `writes`, `simulator`. An unknown key is refused with its line:
-  `squad.yaml:<n>: unknown key spec.verify.<repo>.<key>`. A map as a value is refused:
-  `spec.verify.<repo>.<key> must be a string or a list of strings`.
-- squad stores these values and shows them; the readers (ai-core's merge and verify steps) give them their meaning.
-- `squad plan` and `squad config` list `merge.max_risk`, `merge.hold` and `merge.ci` like every project value.
-  `squad plan` lists `verify.<repo>.<key>` only when it is set. `squad config` does not list `verify`; `squad show` does.
+squad.yaml holds factory and worker settings only. Per-repo rules (merge rules such as `auto_merge`, and verify
+settings such as `taste`, `ui_viewports` and `ui_test`) live in ai-core's `repos/<repo>/settings.yaml`, read by
+`bin/ship-run` with `merge-policy.json`. squad refuses `spec.merge` and `spec.verify` with their line, in `validate`,
+`plan` and `apply`, and writes no snapshot:
+`squad.yaml:<n>: spec.merge: per-repo merge rules live in the repo's settings.yaml, not in squad.yaml` (and the same
+for `spec.verify`).
 
 ## squad show: the applied config as one JSON object
 
@@ -138,10 +110,8 @@ not applied: `squad config` shows those. Any other arguments print `usage: squad
 defaults:
 
 ```text
-{"merge": {"max_risk": "none", "hold": [], "ci": "none"}, "verify": {}, "worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}
+{"worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}
 ```
-
-`verify` holds one object per repo in `spec.verify`, with all nine keys; a key the repo does not set is `null`.
 
 ## spec.pipeline: the commands squad runs for a card
 
@@ -481,9 +451,6 @@ machine lines:
 ```text
 name: ai-core  # applied
 lead: claude-lead  # applied
-merge.max_risk: low  # applied
-merge.hold: ["bin/**"]  # applied
-merge.ci: required  # applied
 test.command: ["bin/test-all", "--pr", "origin/main"]  # applied
 rust: false  # applied
 secrets.GITLAB_TOKEN: env:GITLAB_TOKEN  # applied

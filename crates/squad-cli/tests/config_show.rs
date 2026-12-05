@@ -37,6 +37,10 @@ fn spec_file(root: &Path) -> PathBuf {
     root.join(".claude/squad/p/squad.yaml")
 }
 
+fn snapshot(root: &Path) -> PathBuf {
+    root.join(".claude/squad/p/applied/squad.yaml")
+}
+
 fn write_spec(root: &Path, body: &str) {
     let head = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\nspec:\n";
     fs::write(spec_file(root), format!("{head}{body}")).unwrap();
@@ -55,7 +59,7 @@ fn shown(root: &Path) -> Value {
     parse(&text).unwrap()
 }
 
-const DEFAULTS: &str = r#"{"merge": {"max_risk": "none", "hold": [], "ci": "none"}, "verify": {}, "worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}"#;
+const DEFAULTS: &str = r#"{"worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}"#;
 
 #[test]
 fn a_project_with_no_applied_file_shows_every_default() {
@@ -66,101 +70,22 @@ fn a_project_with_no_applied_file_shows_every_default() {
 #[test]
 fn show_reads_the_applied_file_not_the_unapplied_spec() {
     let root = tmp("unapplied");
-    write_spec(&root, "  merge:\n    ci: required\n");
+    write_spec(&root, "  worker:\n    command: [claude, -p]\n");
     assert_eq!(shown(&root), parse(DEFAULTS).unwrap());
 }
 
 #[test]
-fn an_applied_file_shows_merge_verify_worker_and_watch() {
+fn an_applied_file_shows_worker_and_watch() {
     let root = tmp("applied");
     write_spec(
         &root,
-        "  merge:\n    max_risk: low\n    ci: required\n  verify:\n    web:\n      taste: \"off\"\n      ui_viewports: [mobile, desktop]\n      ui_test: tests\n    app:\n      ui_paths:\n      - src/ui\n      - src/screens\n      ui_invariants: [no-scroll]\n      fast_check: npm run lint\n      smoke: [bin/smoke, --quick]\n      writes: [db]\n      simulator: Bodr iPhone\n  worker:\n    command: [claude, -p]\n  watch:\n    passSeconds: 120\n    passCommand: [bin/pass]\n",
+        "  worker:\n    command: [claude, -p]\n  watch:\n    passSeconds: 120\n    passCommand: [bin/pass]\n",
     );
     let o = squad(&root, &["apply", "p"]);
     assert!(o.status.success(), "{}", err(&o));
-    let want = r#"{"merge": {"max_risk": "low", "hold": [], "ci": "required"},
-      "verify": {
-        "web": {"taste": "off", "ui_viewports": ["mobile", "desktop"], "ui_test": "tests", "ui_paths": null, "ui_invariants": null, "fast_check": null, "smoke": null, "writes": null, "simulator": null},
-        "app": {"taste": null, "ui_viewports": null, "ui_test": null, "ui_paths": ["src/ui", "src/screens"], "ui_invariants": ["no-scroll"], "fast_check": "npm run lint", "smoke": ["bin/smoke", "--quick"], "writes": ["db"], "simulator": "Bodr iPhone"}},
-      "worker": {"command": ["claude", "-p"], "resume": ["--resume", "{session}"]},
+    let want = r#"{"worker": {"command": ["claude", "-p"], "resume": ["--resume", "{session}"]},
       "watch": {"passSeconds": 120, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": ["bin/pass"]}}"#;
     assert_eq!(shown(&root), parse(want).unwrap());
-}
-
-#[test]
-fn merge_ci_applies_and_a_change_shows_in_plan() {
-    let root = tmp("ci");
-    write_spec(&root, "  merge:\n    ci: none\n");
-    assert!(squad(&root, &["apply", "p"]).status.success());
-    let v = shown(&root);
-    assert_eq!(v.get("merge").unwrap().get("ci"), Some(&Value::str("none")));
-
-    write_spec(
-        &root,
-        "  merge:\n    ci: required\n  verify:\n    web:\n      taste: personal\n",
-    );
-    let o = squad(&root, &["plan", "p"]);
-    assert_eq!(err(&o), "");
-    let plan = out(&o);
-    assert!(plan.contains("merge.ci none -> required\n"), "{plan}");
-    assert!(
-        plan.contains("verify.web.taste (none) -> personal\n"),
-        "{plan}"
-    );
-    assert!(squad(&root, &["apply", "p"]).status.success());
-    let v = shown(&root);
-    assert_eq!(
-        v.get("merge").unwrap().get("ci"),
-        Some(&Value::str("required"))
-    );
-}
-
-fn refused(root: &Path, args: &[&str], line: &str) {
-    let o = squad(root, args);
-    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
-    assert_eq!(err(&o), format!("{}:{line}\n", spec_file(root).display()));
-    assert_eq!(out(&o), "");
-}
-
-#[test]
-fn a_bad_merge_or_verify_value_is_refused_with_its_line() {
-    let root = tmp("bad");
-    for (body, line) in [
-        (
-            "  merge:\n    ci: maybe\n",
-            "7: spec.merge.ci is maybe, not required or none",
-        ),
-        (
-            "  merge:\n    ci: [required]\n",
-            "7: spec.merge.ci must be a single value",
-        ),
-        (
-            "  verify:\n    web:\n      colour: red\n",
-            "8: unknown key spec.verify.web.colour",
-        ),
-        (
-            "  verify:\n    web: personal\n",
-            "7: spec.verify.web must be a mapping",
-        ),
-        (
-            "  verify:\n    web:\n      taste:\n        name: x\n",
-            "8: spec.verify.web.taste must be a string or a list of strings",
-        ),
-        ("  verify: [web]\n", "6: spec.verify must be a mapping"),
-        (
-            "  verify:\n    web:\n      taste: a\n      taste: b\n",
-            "9: taste is set twice",
-        ),
-        (
-            "  verify:\n    web:\n      taste: a\n    web:\n      ui_test: b\n",
-            "9: web is set twice",
-        ),
-    ] {
-        write_spec(&root, body);
-        refused(&root, &["validate", "p"], line);
-        refused(&root, &["apply", "p"], line);
-    }
 }
 
 #[test]
@@ -184,7 +109,7 @@ fn the_docs_defaults_are_what_show_prints() {
     let doc = include_str!("../../../docs/config.md");
     let want = doc
         .split("```text\n")
-        .find(|b| b.starts_with("{\"merge\""))
+        .find(|b| b.starts_with("{\"worker\""))
         .unwrap()
         .split("```")
         .next()
@@ -192,4 +117,28 @@ fn the_docs_defaults_are_what_show_prints() {
     let o = squad(&tmp("docs"), &["show", "p", "--json"]);
     assert_eq!(out(&o), want);
     assert_eq!(parse(want).unwrap(), parse(DEFAULTS).unwrap());
+}
+
+#[test]
+fn a_snapshot_applied_before_the_refusal_still_reads_and_reapplies() {
+    let root = tmp("legacy");
+    fs::create_dir_all(snapshot(&root).parent().unwrap()).unwrap();
+    let old = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\nspec:\n  merge:\n    max_risk: low\n    hold: [bin/**]\n  verify:\n    web:\n      taste: personal\n  lead: x\n";
+    fs::write(snapshot(&root), old).unwrap();
+    write_spec(&root, "  lead: y\n");
+    let o = squad(&root, &["show", "p", "--json"]);
+    assert!(o.status.success(), "show: {}", err(&o));
+    assert!(parse(&out(&o)).unwrap().get("merge").is_none());
+    let o = squad(&root, &["config", "p", "--json"]);
+    assert!(o.status.success(), "config: {}", err(&o));
+    let lead = parse(&out(&o)).unwrap().get("lead").unwrap().clone();
+    let at = format!("{}:12", snapshot(&root).display());
+    assert_eq!(lead.get("at").and_then(|v| v.as_str()), Some(at.as_str()));
+    let o = squad(&root, &["plan", "p"]);
+    assert_eq!(o.status.code(), Some(2), "plan: {}", err(&o));
+    assert_eq!(out(&o), "lead x -> y\naffects no running worker\n");
+    let o = squad(&root, &["apply", "p"]);
+    assert!(o.status.success(), "apply: {}", err(&o));
+    let o = squad(&root, &["plan", "p"]);
+    assert_eq!(o.status.code(), Some(0), "plan after apply: {}", err(&o));
 }

@@ -1,10 +1,10 @@
-use squad_core::json::{parse, Value};
+use squad_core::json::parse;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("squad-maxrisk-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("squad-norepo-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join(".claude/squad/p")).unwrap();
     d
@@ -38,21 +38,13 @@ fn spec_file(root: &Path) -> PathBuf {
     root.join(".claude/squad/p/squad.yaml")
 }
 
+fn snapshot(root: &Path) -> PathBuf {
+    root.join(".claude/squad/p/applied/squad.yaml")
+}
+
 fn write_spec(root: &Path, body: &str) {
     let head = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\nspec:\n";
     fs::write(spec_file(root), format!("{head}{body}")).unwrap();
-}
-
-fn merge(root: &Path) -> Value {
-    let o = squad(root, &["show", "p", "--json"]);
-    assert_eq!(err(&o), "");
-    assert!(o.status.success());
-    parse(&out(&o)).unwrap().get("merge").unwrap().clone()
-}
-
-fn applied(root: &Path) {
-    let o = squad(root, &["apply", "p"]);
-    assert!(o.status.success(), "{}", err(&o));
 }
 
 fn refused(root: &Path, args: &[&str], line: &str) {
@@ -62,169 +54,51 @@ fn refused(root: &Path, args: &[&str], line: &str) {
     assert_eq!(out(&o), "");
 }
 
-const NOTHING: &str = r#"{"max_risk": "none", "hold": [], "ci": "none"}"#;
-
 #[test]
-fn merge_takes_max_risk_hold_and_ci_and_show_prints_them() {
-    let root = tmp("accepts");
-    for risk in ["none", "low", "medium", "high"] {
-        write_spec(
-            &root,
-            &format!(
-                "  merge:\n    max_risk: {risk}\n    hold: [docs/**, bin/*]\n    ci: required\n"
-            ),
-        );
-        applied(&root);
-        let want =
-            format!(r#"{{"max_risk": "{risk}", "hold": ["docs/**", "bin/*"], "ci": "required"}}"#);
-        assert_eq!(merge(&root), parse(&want).unwrap(), "{risk}");
-    }
-    write_spec(
-        &root,
-        "  merge:\n    max_risk: low\n    hold:\n    - src/auth/**\n    ci: none\n",
-    );
-    applied(&root);
-    let want = r#"{"max_risk": "low", "hold": ["src/auth/**"], "ci": "none"}"#;
-    assert_eq!(merge(&root), parse(want).unwrap());
-}
-
-#[test]
-fn a_project_that_says_nothing_merges_nothing_by_itself() {
-    let root = tmp("closed");
-    assert_eq!(merge(&root), parse(NOTHING).unwrap(), "no squad.yaml");
-    applied(&root);
-    assert_eq!(merge(&root), parse(NOTHING).unwrap(), "applied minimal");
-    write_spec(&root, "  lead: lead-1\n");
-    applied(&root);
-    assert_eq!(merge(&root), parse(NOTHING).unwrap(), "no spec.merge");
-    write_spec(&root, "  merge:\n");
-    applied(&root);
-    assert_eq!(merge(&root), parse(NOTHING).unwrap(), "empty spec.merge");
-    write_spec(&root, "  merge:\n    hold: [docs/**]\n");
-    applied(&root);
-    let want = r#"{"max_risk": "none", "hold": ["docs/**"], "ci": "none"}"#;
-    assert_eq!(merge(&root), parse(want).unwrap(), "hold only");
-}
-
-#[test]
-fn old_per_risk_keys_other_keys_and_wrong_shapes_are_refused_with_their_line() {
-    let root = tmp("refused");
-    for (body, line) in [
+fn validate_plan_and_apply_refuse_merge_and_verify_with_their_line() {
+    for (key, body, line) in [
         (
-            "  merge:\n    low: auto\n",
-            "7: spec.merge.low is the old per-risk form; set spec.merge.max_risk",
+            "merge",
+            "  workers:\n    max: 2\n  merge:\n    max_risk: low\n",
+            8,
         ),
-        (
-            "  merge:\n    max_risk: low\n    medium: lead\n",
-            "8: spec.merge.medium is the old per-risk form; set spec.merge.max_risk",
-        ),
-        (
-            "  merge:\n    high: owner\n",
-            "7: spec.merge.high is the old per-risk form; set spec.merge.max_risk",
-        ),
-        (
-            "  merge:\n    colour: red\n",
-            "7: unknown key spec.merge.colour",
-        ),
-        (
-            "  merge:\n    max_risk: urgent\n",
-            "7: spec.merge.max_risk is urgent, not none, low, medium or high",
-        ),
-        (
-            "  merge:\n    max_risk: auto\n",
-            "7: spec.merge.max_risk is auto, not none, low, medium or high",
-        ),
-        (
-            "  merge:\n    max_risk: [low]\n",
-            "7: spec.merge.max_risk must be a single value",
-        ),
-        (
-            "  merge:\n    max_risk:\n      low: x\n",
-            "7: spec.merge.max_risk must be a single value",
-        ),
-        (
-            "  merge:\n    ci: [required]\n",
-            "7: spec.merge.ci must be a single value",
-        ),
-        (
-            "  merge:\n    ci:\n      a: b\n",
-            "7: spec.merge.ci must be a single value",
-        ),
-        (
-            "  merge:\n    hold: docs/**\n",
-            "7: spec.merge.hold must be a list",
-        ),
-        (
-            "  merge:\n    hold:\n      docs: x\n",
-            "7: spec.merge.hold must be a list",
-        ),
-        (
-            "  merge:\n    hold:\n    - a: b\n",
-            "8: a list item must be a plain value",
-        ),
-        ("  merge: low\n", "6: spec.merge must be a mapping"),
+        ("merge", "  merge:\n", 6),
+        ("merge", "  merge: low\n", 6),
+        ("verify", "  verify:\n    web:\n      taste: \"off\"\n", 6),
+        ("verify", "  lead: l\n  verify: [web]\n", 7),
     ] {
+        let root = tmp(&format!("{key}-{line}"));
         write_spec(&root, body);
-        refused(&root, &["validate", "p"], line);
-        refused(&root, &["plan", "p"], line);
+        let want = format!(
+            "{line}: spec.{key}: per-repo {key} rules live in the repo's settings.yaml, not in squad.yaml"
+        );
+        for cmd in ["validate", "plan", "apply"] {
+            refused(&root, &[cmd, "p"], &want);
+        }
+        assert!(!snapshot(&root).exists(), "{key}: apply wrote a snapshot");
     }
 }
 
 #[test]
-fn global_merge_policy_keys_are_refused_by_plan_with_their_line() {
-    let root = tmp("global");
-    for key in ["doors", "judge_paths", "hold_paths", "personal_owners"] {
-        write_spec(&root, &format!("  {key}: [x]\n"));
-        refused(&root, &["plan", "p"], &format!("6: unknown key spec.{key}"));
-        write_spec(
-            &root,
-            &format!("  merge:\n    max_risk: low\n    {key}: [x]\n"),
-        );
-        refused(
-            &root,
-            &["plan", "p"],
-            &format!("8: unknown key spec.merge.{key}"),
-        );
+fn show_and_config_print_no_merge_or_verify() {
+    let root = tmp("show");
+    write_spec(&root, "  workers:\n    max: 2\n");
+    for (cmd, code) in [("validate", 0), ("plan", 2), ("apply", 0), ("plan", 0)] {
+        let o = squad(&root, &[cmd, "p"]);
+        assert_eq!(o.status.code(), Some(code), "{cmd}: {}", err(&o));
     }
-}
-
-#[test]
-fn config_lists_the_merge_values_with_their_source() {
-    let root = tmp("config");
-    let o = squad(&root, &["config", "p", "--json"]);
-    assert_eq!(err(&o), "");
+    assert!(snapshot(&root).exists());
+    let o = squad(&root, &["show", "p", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
     let v = parse(&out(&o)).unwrap();
-    for (key, want) in [
-        ("merge.max_risk", Value::str("none")),
-        ("merge.hold", Value::Arr(vec![])),
-        ("merge.ci", Value::str("none")),
-    ] {
-        let row = v.get(key).unwrap_or_else(|| panic!("{key} missing"));
-        assert_eq!(row.get("value"), Some(&want), "{key}");
-        assert_eq!(row.get("source"), Some(&Value::str("default")), "{key}");
-    }
-    for old in ["merge.low", "merge.medium", "merge.high"] {
-        assert!(v.get(old).is_none(), "{old} still listed");
-    }
-
-    write_spec(
-        &root,
-        "  merge:\n    max_risk: medium\n    hold: [docs/**]\n    ci: required\n",
-    );
-    applied(&root);
-    let o = squad(&root, &["config", "p", "--json"]);
-    assert_eq!(err(&o), "");
-    let v = parse(&out(&o)).unwrap();
-    let snap = root.join(".claude/squad/p/applied/squad.yaml");
-    for (key, want, n) in [
-        ("merge.max_risk", Value::str("medium"), 7),
-        ("merge.hold", Value::Arr(vec![Value::str("docs/**")]), 8),
-        ("merge.ci", Value::str("required"), 9),
-    ] {
-        let row = v.get(key).unwrap();
-        assert_eq!(row.get("value"), Some(&want), "{key}");
-        assert_eq!(row.get("source"), Some(&Value::str("applied")), "{key}");
-        let at = format!("{}:{n}", snap.display());
-        assert_eq!(row.get("at"), Some(&Value::str(&at)), "{key}");
+    assert!(v.get("merge").is_none(), "show prints merge");
+    assert!(v.get("verify").is_none(), "show prints verify");
+    assert!(v.get("worker").is_some() && v.get("watch").is_some());
+    for args in [&["config", "p", "--json"][..], &["config", "p"][..]] {
+        let o = squad(&root, args);
+        assert!(o.status.success(), "{}", err(&o));
+        let text = out(&o);
+        assert!(!text.contains("merge."), "{args:?} lists merge: {text}");
+        assert!(!text.contains("verify."), "{args:?} lists verify: {text}");
     }
 }
