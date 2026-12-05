@@ -5,6 +5,7 @@ pub mod card;
 pub mod cmds;
 pub mod config;
 pub mod engine;
+pub mod feed;
 pub mod fence;
 pub mod forge;
 pub mod journal;

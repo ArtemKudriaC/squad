@@ -202,6 +202,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn threads(&self, p: &str) -> io::Result<Vec<(String, String)>> {
+        self.threads_with(p, true)
+    }
+
+    fn threads_with(&self, p: &str, fold: bool) -> io::Result<Vec<(String, String)>> {
         let mut out: Vec<(String, String)> = Vec::new();
         for d in THREAD_DIRS {
             let mut names = self.store.list(&format!("{p}/{d}"))?;
@@ -211,7 +215,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     continue;
                 };
                 let f = format!("{p}/{d}/{name}");
-                if d == "cards" && self.thread(p, t) != t {
+                if fold && d == "cards" && self.thread(p, t) != t {
                     self.fold(p, t, &f)?;
                 } else if let Some(slot) = out.iter_mut().find(|(have, _)| have == t) {
                     slot.1 = f;
@@ -425,6 +429,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn inbox_items(&self, p: &str) -> io::Result<Vec<Value>> {
+        self.inbox_items_with(p, true)
+    }
+
+    pub(crate) fn inbox_items_with(&self, p: &str, fold: bool) -> io::Result<Vec<Value>> {
         let now = self.clock.now();
         let reads = fence::read(&self.store, &format!("{p}/reads.json"));
         let board = fence::read(&self.store, &format!("{p}/board.json"));
@@ -446,7 +454,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let settled_at = or_empty(board.get("settled"));
         let owner = or_empty(reads.get("owner"));
         let mut out = Vec::new();
-        for (t, f) in self.threads(p)? {
+        for (t, f) in self.threads_with(p, fold)? {
             let evs = jsonl(&self.store.read(&f).unwrap_or_default());
             if evs.is_empty() || resolved(&evs) || iso_epoch(text(&snoozed, &t)) > now {
                 continue;
