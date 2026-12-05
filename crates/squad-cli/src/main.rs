@@ -16,7 +16,7 @@ use squad_core::applied::render;
 use squad_core::cmds::Exit;
 use squad_core::cmds::Ops;
 use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
-use squad_core::feed::{needs_you_text, Ask};
+use squad_core::feed::{needs_you_text, Ask, SURFACES};
 use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::owner::Front;
@@ -58,6 +58,7 @@ fn main() -> ExitCode {
             | "report" | "unread" | "unarchive" | "revive" | "snooze" | "schedule",
         ) => lead(&a),
         Some("ask") => ask(&a),
+        Some("answer") => answer(&a),
         Some("needs-you") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => {
             needs_you(a.len() == 2)
         }
@@ -65,7 +66,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id>"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief]"
             );
             ExitCode::from(2)
         }
@@ -583,6 +584,35 @@ fn ask(a: &[String]) -> ExitCode {
     match engine.ask(&q) {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(Exit(format!("squad: ask: {e}"))),
+    }
+    ExitCode::SUCCESS
+}
+
+fn answer(a: &[String]) -> ExitCode {
+    let usage = "usage: squad answer <feed-id> <text> [--via cli|cockpit|chief]";
+    let mut a = a[1..].to_vec();
+    let n = a.len();
+    let mut surface = "cli".to_string();
+    if n >= 3 && a[n - 2] == "--via" {
+        if !SURFACES.contains(&a[n - 1].as_str()) {
+            eprintln!("squad: answer: --via is cli, cockpit or chief");
+            return ExitCode::from(2);
+        }
+        surface = a.pop().unwrap_or_default();
+        a.pop();
+    }
+    let words = a.get(1..).unwrap_or_default().join(" ");
+    if words.trim().is_empty() {
+        eprintln!("{usage}");
+        return ExitCode::from(2);
+    }
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.answer(&a[0], &words, &surface) {
+        Ok(line) => println!("{}", dumps(&line, None)),
+        Err(e) => return fail(e),
     }
     ExitCode::SUCCESS
 }

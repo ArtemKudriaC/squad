@@ -1,3 +1,4 @@
+use crate::cmds::Exit;
 use crate::journal::{jsonl_lines, obj};
 use crate::json::{dumps, Value};
 use crate::queue::{text, Step};
@@ -5,6 +6,7 @@ use crate::{iso, slug, Clock, Engine, Store};
 use std::io;
 
 pub const FEED: &str = "needs-you.jsonl";
+pub const SURFACES: [&str; 3] = ["cli", "cockpit", "chief"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
@@ -64,11 +66,73 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("options", Value::Arr(options));
         line.set("default", Value::str(&a.default));
         line.set("link", Value::str(&a.link));
-        let row = dumps(&line, None);
+        self.append_feed(&line)?;
+        Ok(line)
+    }
+
+    fn append_feed(&self, line: &Value) -> io::Result<()> {
+        let row = dumps(line, None);
         self.store.append(FEED, &mut |had| {
             let torn = !had.is_empty() && !had.ends_with(b"\n");
             format!("{}{row}\n", if torn { "\n" } else { "" }).into_bytes()
-        })?;
+        })
+    }
+
+    pub fn answer(&self, id: &str, words: &str, surface: &str) -> Result<Value, Exit> {
+        let _lock = self.store.lock(FEED)?;
+        let groups = match self.needs_you()? {
+            Value::Arr(groups) => groups,
+            _ => Vec::new(),
+        };
+        let open = groups
+            .iter()
+            .filter_map(|g| match g.get("items") {
+                Some(Value::Arr(items)) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .find(|i| text(i, "id") == id);
+        let Some(item) = open else {
+            let lines = self.feed()?;
+            let closed = lines
+                .iter()
+                .rev()
+                .find(|l| text(l, "id") == id && l.get("status").is_some())
+                .map(|l| text(l, "status"))
+                .filter(|s| *s != "open");
+            return Err(Exit(match closed {
+                Some(s) => format!("squad: answer: {id} is already {s}"),
+                None => format!("squad: answer: no feed item {id}"),
+            }));
+        };
+        let (p, card) = (text(item, "project"), text(item, "card"));
+        let now = self.clock.now();
+        let safe: String = id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let inbox = format!("{p}/inbox/{}-answer-{safe}.md", self.clock.stamp(now));
+        self.store.write(&inbox, words.as_bytes())?;
+        let mut line = obj();
+        for (k, s) in [
+            ("id", id),
+            ("ts", &iso(now)),
+            ("project", p),
+            ("card", card),
+            ("status", "answered"),
+            ("surface", surface),
+            ("answer", words),
+        ] {
+            line.set(k, Value::str(s));
+        }
+        self.append_feed(&line)?;
+        line.set("inbox", Value::Str(inbox));
         Ok(line)
     }
 
@@ -89,14 +153,16 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 items.push(l.clone());
             }
         }
-        let status = |id: &str| {
+        let status = |i: &Value| {
+            let (id, since) = (text(i, "id"), text(i, "ts"));
             lines
                 .iter()
                 .rev()
+                .filter(|l| text(l, "ts").is_empty() || text(l, "ts") >= since)
                 .find(|l| text(l, "id") == id && l.get("status").is_some())
                 .map_or("open", |l| text(l, "status"))
         };
-        items.retain(|i| status(text(i, "id")) == "open");
+        items.retain(|i| status(i) == "open");
         for p in self.store.list("")? {
             if !self.store.is_dir(&p) {
                 continue;
@@ -130,7 +196,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 items.push(item(id, &at, &p, &key, Step::Waiting(e).to_string()));
             }
         }
-        items.retain(|i| status(text(i, "id")) == "open");
+        items.retain(|i| status(i) == "open");
         items.sort_by(|a, b| text(a, "ts").cmp(text(b, "ts")));
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for i in items {
