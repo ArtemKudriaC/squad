@@ -1,3 +1,4 @@
+use crate::cmds::MERGE_ENDS;
 use crate::fence;
 use crate::json::{dumps, py_float, Value};
 use crate::queue::{after, after_url, k_project, text, Forge, Host, MrStates};
@@ -72,7 +73,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let workers = self.workers(p)?;
         let mut asks: Vec<(String, String)> = workers
             .iter()
-            .filter(|w| text(w, "status") == "waits_owner" && !text(w, "mr_url").is_empty())
+            .filter(|w| {
+                let s = text(w, "status");
+                (s == "waits_owner" || MERGE_ENDS.contains(&s)) && !text(w, "mr_url").is_empty()
+            })
             .map(|w| (text(w, "repo").to_string(), text(w, "mr_url").to_string()))
             .collect();
         let mut keys: Vec<String> = self.queue(p).into_iter().map(|e| e.key).collect();
@@ -174,5 +178,104 @@ impl<S: Store, C: Clock> Engine<S, C> {
             },
             out,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{ConfigError, Node};
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Mem(RefCell<BTreeMap<String, Vec<u8>>>);
+
+    impl Store for Mem {
+        type Lock = ();
+        fn lock(&self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+        fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+            self.0
+                .borrow()
+                .get(path)
+                .cloned()
+                .ok_or(io::ErrorKind::NotFound.into())
+        }
+        fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+            self.0.borrow_mut().insert(path.into(), bytes.to_vec());
+            Ok(())
+        }
+        fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+            Ok(self.0.borrow_mut().remove(path))
+        }
+        fn is_dir(&self, _: &str) -> bool {
+            false
+        }
+        fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+            let pre = format!("{dir}/");
+            Ok(self
+                .0
+                .borrow()
+                .keys()
+                .filter_map(|k| k.strip_prefix(&pre))
+                .map(String::from)
+                .collect())
+        }
+    }
+
+    struct At;
+
+    impl Clock for At {
+        fn now(&self) -> f64 {
+            1_764_700_000.0
+        }
+    }
+
+    #[derive(Default)]
+    struct Merged(RefCell<Vec<String>>);
+
+    impl Forge for Merged {
+        fn mr_state(&self, _: &str, url: &str) -> Option<String> {
+            self.0.borrow_mut().push(url.into());
+            Some("merged".into())
+        }
+        fn shipped_mr(&self, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    fn no_yaml(_: &str) -> Result<Node, ConfigError> {
+        unreachable!("forge_pass reads no yaml")
+    }
+
+    #[test]
+    fn a_lone_merged_failed_record_is_asked_and_answered_merged() {
+        let e = Engine {
+            store: Mem::default(),
+            clock: At,
+            yaml: no_yaml,
+        };
+        let url = "https://forge.example/app/pull/134";
+        let rec =
+            |s: &str, mr: &str| format!(r#"{{"key": "k", "repo": "app", "status": "{s}"{mr}}}"#);
+        let with = format!(r#", "mr_url": "{url}""#);
+        e.store
+            .write("p/workers/k.json", rec("failed", &with).as_bytes())
+            .unwrap();
+        e.store
+            .write("p/workers/bare.json", rec("failed", "").as_bytes())
+            .unwrap();
+        let forge = Merged::default();
+
+        let (answers, _) = e.forge_pass("p", &forge, 60).unwrap();
+
+        assert_eq!(
+            *forge.0.borrow(),
+            [url],
+            "only the record with an mr_url is sent"
+        );
+        assert_eq!(answers.mr_state("app", url).as_deref(), Some("merged"));
     }
 }

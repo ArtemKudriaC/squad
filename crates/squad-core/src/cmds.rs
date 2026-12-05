@@ -33,6 +33,7 @@ const FIX_CLOSED: [&str; 7] = [
     "needs_owner",
 ];
 const SUPERSEDED: [&str; 3] = ["failed", "unmet", "stopped"];
+pub(crate) const MERGE_ENDS: [&str; 3] = ["failed", "unmet", "verified"];
 pub const ASK: &str =
     "squad asks: your session showed no progress for 15 minutes. In at most 3 lines: what are you \
                        waiting for, and what would unblock you? Run no tool.";
@@ -2001,14 +2002,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "{k}: closed in the forge, rejected by the owner"
             )));
         }
-        let mine = attempt_of(w);
+        let was = w.clone();
+        let why = "approved by the owner: merged in the forge";
         w.set("status", Value::str("done"));
-        w.set(
-            "reason",
-            Value::str("approved by the owner: merged in the forge"),
-        );
+        w.set("reason", Value::str(why));
         w.set("finished", Value::str(&iso(now)));
-        if !self.put(p, &k, w.clone(), &mine)? {
+        let ended = if text(&was, "status") == "waits_owner" {
+            self.put(p, &k, w.clone(), &attempt_of(&was))?
+        } else {
+            let prior = was.get("reason").cloned().unwrap_or(Value::Null);
+            self.close_done(p, &k, &was, prior, why)?
+        };
+        if !ended {
             return Ok(None);
         }
         let id = queue_id(p, w);
@@ -2258,9 +2263,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         for mut w in self.workers(p)? {
             let k = text(&w, "key").to_string();
             self.answered(p, &w, ops)?;
-            if text(&w, "status") == "waits_owner" && truthy(&w, "mr_url") {
+            let waits = text(&w, "status") == "waits_owner";
+            if (waits || MERGE_ENDS.contains(&text(&w, "status"))) && truthy(&w, "mr_url") {
                 let state = host.forge.mr_state(text(&w, "repo"), text(&w, "mr_url"));
-                if let Some(s @ ("merged" | "closed")) = state.as_deref() {
+                if let Some(s @ ("merged" | "closed")) =
+                    state.as_deref().filter(|s| waits || *s == "merged")
+                {
                     if s == "merged" {
                         out.extend(self.supersede(p, &w, host.forge)?);
                     }
