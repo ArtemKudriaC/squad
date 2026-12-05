@@ -1,0 +1,350 @@
+use crate::{wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use squad_core::card::Card;
+use squad_core::fence::{self, Want};
+use squad_core::json::{dumps, Value};
+use squad_core::result::by_verdict;
+use squad_core::{iso, Engine, Store};
+use std::env;
+use std::fs::{self, File};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+
+const NO_FORGE: &str =
+    "ship stopped: neither gh nor glab is on PATH; install one, then run the card again";
+const TAIL_LINES: usize = 20;
+
+type End = (&'static str, Vec<(&'static str, Value)>);
+
+struct Worker<'a> {
+    root: &'a Path,
+    engine: Engine<FileStore, SystemClock>,
+    p: &'a str,
+    key: &'a str,
+    dispatch: String,
+    task: String,
+}
+
+pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
+    let dispatch = env::var("SQUAD_DISPATCH").unwrap_or_default();
+    let stamp = match dispatch.as_str() {
+        "" => format!("{}", wall_now() as u64),
+        d => d.to_string(),
+    };
+    let w = Worker {
+        root,
+        engine: Engine {
+            store: FileStore::new(root.join(STATE_DIR)),
+            clock: SystemClock,
+            yaml: crate::yaml::node,
+        },
+        p,
+        key,
+        dispatch,
+        task: format!("{}-{stamp}", key.chars().take(100).collect::<String>()),
+    };
+    let (status, mut fields) = w
+        .go()
+        .unwrap_or_else(|why| ("failed", vec![("reason", Value::Str(why))]));
+    fields.push(("pid", Value::Null));
+    fields.push(("finished", Value::str(&iso(wall_now()))));
+    let reason = fields
+        .iter()
+        .find(|(k, _)| *k == "reason")
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    eprintln!("squad work: {key}: {status}: {reason}");
+    match w.record(Some(status), fields) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("squad work: {p}/{key}: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+impl Worker<'_> {
+    fn record(&self, status: Option<&str>, fields: Vec<(&str, Value)>) -> Result<(), String> {
+        let path = format!("{}/workers/{}.json", self.p, self.key);
+        let store = &self.engine.store;
+        let _held = store.lock(&path).map_err(|e| e.to_string())?;
+        let mut data = fence::read(store, &path);
+        data.set("task_id", Value::str(&self.task));
+        if let Some(s) = status {
+            data.set("status", Value::str(s));
+        }
+        for (k, v) in fields {
+            data.set(k, v);
+        }
+        let mut expect = vec![("status", Want::Is(Value::str("running")))];
+        if !self.dispatch.is_empty() {
+            expect.push(("dispatch", Want::Is(Value::str(&self.dispatch))));
+        }
+        fence::put(&Held(store), &path, data, &expect)
+            .map(|_| ())
+            .map_err(|e| format!("transition refused: {e}"))
+    }
+
+    fn go(&self) -> Result<End, String> {
+        let (p, key) = (self.p, self.key);
+        let card_file = format!("{p}/cards/{key}.md");
+        let card = Card::parse(&self.engine.text_of(&card_file))
+            .ok_or_else(|| format!("no card {card_file} with front matter"))?;
+        let title = card.get("title").unwrap_or(key).to_string();
+        let cfg = self.engine.config(p).map_err(|e| e.to_string())?;
+        let run = self
+            .root
+            .join(self.engine.pipeline(p).runs)
+            .join(&self.task);
+        fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
+        self.record(None, Vec::new())?;
+
+        let (wt, branch) = (run.join("worktree"), format!("squad/{}", self.task));
+        let wt_s = wt.to_string_lossy().into_owned();
+        let base = match git(self.root, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
+            Ok(_) => "origin/HEAD",
+            Err(_) => "HEAD",
+        };
+        git(
+            self.root,
+            &["worktree", "add", "-q", "-b", &branch, &wt_s, base],
+        )
+        .map_err(|e| format!("git worktree add failed: {e}"))?;
+        let end = self.in_worktree(&wt, &branch, &card, &title, &cfg.test_command, &run);
+        if end.is_ok() {
+            let _ = git(self.root, &["worktree", "remove", "--force", &wt_s]);
+            let ahead = git(
+                self.root,
+                &["rev-list", "--count", &format!("{base}..{branch}")],
+            );
+            if ahead.is_ok_and(|n| n.trim() == "0") {
+                let _ = git(self.root, &["branch", "-D", &branch]);
+            }
+        }
+        end
+    }
+
+    fn in_worktree(
+        &self,
+        wt: &Path,
+        branch: &str,
+        card: &Card,
+        title: &str,
+        test_command: &[String],
+        run: &Path,
+    ) -> Result<End, String> {
+        let test = test_command.join(" ");
+        let after = match test.as_str() {
+            "" => "squad commits your changes and opens a pull request.".to_string(),
+            t => format!("squad then runs `{t}` here and opens a pull request when it passes."),
+        };
+        let prompt = format!(
+            "{title}\n\n{}\nWork in this directory, a git worktree of the repo, and do not commit or push: {after}",
+            card.body
+        );
+        let claude = Command::new("claude")
+            .args(["-p", &prompt, "--permission-mode", "acceptEdits"])
+            .current_dir(wt)
+            .stdin(Stdio::null())
+            .status()
+            .map_err(|e| format!("claude did not start: {e}"))?;
+        if !claude.success() {
+            return Err(format!("claude {}", ended(claude.code())));
+        }
+
+        git(wt, &["add", "-A"])?;
+        let changed = git(wt, &["diff", "--cached", "--quiet"]).is_err();
+        let change = match changed {
+            true => criterion("change", "MET", "the worker changed files"),
+            false => criterion("change", "UNMET", "the worker changed no file"),
+        };
+        let (status, why) = run_test(test_command, wt, &run.join("test.log"));
+        let criteria = vec![change, criterion("test", status, &why)];
+        let verdict = self.verdict(criteria, status == "not-verified");
+        if changed {
+            git(wt, &["commit", "-q", "-m", title]).map_err(|e| {
+                format!(
+                    "git commit failed; the change stays in {}: {e}",
+                    wt.display()
+                )
+            })?;
+        }
+        fs::write(run.join("verdict.json"), dumps(&verdict, Some(1)))
+            .map_err(|e| format!("verdict.json: {e}"))?;
+        match by_verdict(&verdict, "") {
+            Some(("verified", _)) => {}
+            Some((end, why)) => return Ok((end, vec![("reason", Value::Str(why))])),
+            None => return Err("the verdict has no overall".into()),
+        }
+        self.ship(wt, branch, title, &card.body, &test, run)
+    }
+
+    fn verdict(&self, criteria: Vec<Value>, untested: bool) -> Value {
+        let unmet = criteria
+            .iter()
+            .any(|c| c.get("status").and_then(Value::as_str) == Some("UNMET"));
+        let overall = match (unmet, untested) {
+            (true, _) => "unmet",
+            (false, true) => "met-with-unverified",
+            (false, false) => "met",
+        };
+        let not_verified = match untested {
+            true => vec![Value::str("test: no spec.test.command in squad.yaml")],
+            false => Vec::new(),
+        };
+        Value::Obj(vec![
+            ("schema".into(), Value::str("squad.verdict/v1")),
+            ("task_id".into(), Value::str(&self.task)),
+            ("overall".into(), Value::str(overall)),
+            ("criteria".into(), Value::Arr(criteria)),
+            ("not_verified".into(), Value::Arr(not_verified)),
+        ])
+    }
+
+    fn ship(
+        &self,
+        wt: &Path,
+        branch: &str,
+        title: &str,
+        body: &str,
+        test: &str,
+        run: &Path,
+    ) -> Result<End, String> {
+        let sha = git(wt, &["rev-parse", "HEAD"])?.trim().to_string();
+        let stop = |why: String| Ok(("verified", vec![("reason", Value::Str(why))]));
+        let Some(forge) = ["gh", "glab"].into_iter().find(|n| on_path(n)) else {
+            return stop(NO_FORGE.to_string());
+        };
+        if let Err(e) = git(wt, &["push", "-q", "-u", "origin", branch]) {
+            return stop(format!("ship stopped: git push failed: {e}"));
+        }
+        let body = match test {
+            "" => format!("{body}\nOpened by squad's built-in pipeline; no test command ran."),
+            t => format!("{body}\nOpened by squad's built-in pipeline after `{t}` passed."),
+        };
+        let args: Vec<&str> = match forge {
+            "gh" => vec![
+                "pr", "create", "--head", branch, "--title", title, "--body", &body,
+            ],
+            _ => vec![
+                "mr",
+                "create",
+                "--source-branch",
+                branch,
+                "--title",
+                title,
+                "--description",
+                &body,
+                "--yes",
+            ],
+        };
+        let out = run_out(Command::new(forge).args(&args).current_dir(wt))
+            .map_err(|e| format!("ship stopped: {forge} {} {} failed: {e}", args[0], args[1]));
+        let url = match out {
+            Ok(text) => text
+                .split_whitespace()
+                .rfind(|w| w.starts_with("http"))
+                .map(String::from),
+            Err(why) => return stop(why),
+        };
+        let Some(url) = url else {
+            return stop(format!("ship stopped: {forge} printed no pull request URL"));
+        };
+        let shipped = Value::Obj(vec![
+            ("schema".into(), Value::str("squad.shipped/v1")),
+            ("task_id".into(), Value::str(&self.task)),
+            ("branch".into(), Value::str(branch)),
+            ("commit".into(), Value::str(&sha)),
+            ("ts".into(), Value::str(&iso(wall_now()))),
+            ("mr_url".into(), Value::str(&url)),
+        ]);
+        fs::write(run.join("SHIPPED.json"), dumps(&shipped, Some(1)))
+            .map_err(|e| format!("SHIPPED.json: {e}"))?;
+        Ok((
+            "waits_owner",
+            vec![
+                ("mr_url", Value::str(&url)),
+                ("reason", Value::Str(format!("opened {url}"))),
+            ],
+        ))
+    }
+}
+
+fn criterion(name: &str, status: &str, why: &str) -> Value {
+    Value::Obj(vec![
+        ("name".into(), Value::str(name)),
+        ("status".into(), Value::str(status)),
+        ("why".into(), Value::str(why)),
+    ])
+}
+
+fn ended(code: Option<i32>) -> String {
+    match code {
+        Some(n) => format!("exited {n}"),
+        None => "was stopped by a signal".into(),
+    }
+}
+
+fn tail(text: &str) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+}
+
+fn run_out(cmd: &mut Command) -> Result<String, String> {
+    let o = cmd
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match o.status.success() {
+        true => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        false => Err(format!(
+            "{}: {}",
+            ended(o.status.code()),
+            tail(&String::from_utf8_lossy(&o.stderr))
+        )),
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    run_out(Command::new("git").args(args).current_dir(dir))
+}
+
+fn run_test(cmd: &[String], wt: &Path, log: &Path) -> (&'static str, String) {
+    let Some(prog) = cmd.first() else {
+        return ("not-verified", "no spec.test.command in squad.yaml".into());
+    };
+    let shown = cmd.join(" ");
+    let prog = match prog.contains('/') {
+        true => wt.join(prog),
+        false => PathBuf::from(prog),
+    };
+    let status = File::create(log).and_then(|out| {
+        let err = out.try_clone()?;
+        Command::new(prog)
+            .args(&cmd[1..])
+            .current_dir(wt)
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err)
+            .status()
+    });
+    let last = tail(&fs::read_to_string(log).unwrap_or_default());
+    match status {
+        Ok(s) if s.success() => ("MET", format!("`{shown}` exited 0")),
+        Ok(s) => (
+            "UNMET",
+            format!("`{shown}` {}; its last lines:\n{last}", ended(s.code())),
+        ),
+        Err(e) => ("UNMET", format!("`{shown}` did not start: {e}")),
+    }
+}
+
+fn on_path(name: &str) -> bool {
+    env::var_os("PATH").is_some_and(|path| {
+        env::split_paths(&path).any(|d| {
+            fs::metadata(d.join(name))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
+    })
+}

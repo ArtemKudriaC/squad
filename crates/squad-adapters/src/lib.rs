@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod board;
+pub mod builtin;
 pub mod desk;
 pub mod doctor;
 pub mod gaps;
@@ -380,6 +381,8 @@ impl Launch for CommandLaunch {
         env: &[(String, String)],
     ) -> Result<u32, String> {
         let (root, card) = (self.root.to_string_lossy(), self.card(p, key));
+        let squad = std::env::current_exe().unwrap_or_default();
+        let squad = squad.to_string_lossy();
         let argv: Vec<String> = argv
             .iter()
             .map(|a| {
@@ -387,6 +390,7 @@ impl Launch for CommandLaunch {
                     .replace("{card}", &card)
                     .replace("{project}", p)
                     .replace("{key}", key)
+                    .replace("{squad}", &squad)
             })
             .collect();
         let Some(prog) = argv.first() else {
@@ -799,6 +803,30 @@ impl Forge for AdapterForge {
 
     fn run_has_in(&self, runs: &str, task_id: &str, file: &str) -> bool {
         slug(task_id, 120) && self.root.join(runs).join(task_id).join(file).is_file()
+    }
+}
+
+pub struct Held<'a>(pub &'a FileStore);
+
+impl Store for Held<'_> {
+    type Lock = ();
+    fn lock(&self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn read(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.0.read(path)
+    }
+    fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(path, bytes)
+    }
+    fn take(&self, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.0.take(path)
+    }
+    fn is_dir(&self, path: &str) -> bool {
+        self.0.is_dir(path)
+    }
+    fn list(&self, dir: &str) -> io::Result<Vec<String>> {
+        self.0.list(dir)
     }
 }
 

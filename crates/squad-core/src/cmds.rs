@@ -398,7 +398,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
     ) -> io::Result<Vec<String>> {
         let _slots = self.store.lock("slots")?;
         let lim = self.config_or_default(p).limits;
-        let allowed = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
+        let mut allowed = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
+        if self.pipeline(p).is_builtin() {
+            allowed.extend(self.config_or_default(p).repos);
+        }
         let cap = project_cap(self, p);
         let mcap = whole(
             fence::read(&self.store, "config.json").get("max_workers"),

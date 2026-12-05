@@ -178,6 +178,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
 
     pub fn pipeline(&self, p: &str) -> Pipeline {
         let (cfg, lines, mut pl) = self.project(p).unwrap_or_default();
+        if pl.is_builtin() {
+            return pl;
+        }
         let named = |k: &str| lines.iter().any(|(l, _)| l == k);
         if !named("spec.pipeline.worker") {
             pl.worker = cfg.worker_command;

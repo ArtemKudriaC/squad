@@ -1,0 +1,472 @@
+use squad_core::json::{parse, Value};
+use squad_core::schema::{self, Overall};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant};
+
+const PASSES: &str = r#"[sh, -c, "test -f done.txt"]"#;
+const FAILS: &str = r#"[sh, -c, "echo early line; echo the last line; exit 3"]"#;
+const PR_URL: &str = "https://forge.example/fx/pull/7";
+
+struct Fx {
+    dir: PathBuf,
+    root: PathBuf,
+    bin: PathBuf,
+}
+
+fn sh(dir: &Path, cmd: &str) {
+    let o = Command::new("/bin/sh")
+        .args(["-c", cmd])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "{cmd}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+fn script(dir: &Path, name: &str, body: &str) {
+    let f = dir.join(name);
+    fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn real(tool: &str) -> PathBuf {
+    let o = Command::new("/bin/sh")
+        .args(["-c", &format!("command -v {tool}")])
+        .output()
+        .unwrap();
+    PathBuf::from(String::from_utf8_lossy(&o.stdout).trim())
+}
+
+fn fixture_with_path_of(name: &str, test: &str, fakes: &[&str]) -> Fx {
+    let dir = std::env::temp_dir().join(format!("squad-builtin-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let (root, bin) = (dir.join("fx"), dir.join("bin"));
+    for d in [&root, &bin, &dir.join("home"), &dir.join("log")] {
+        fs::create_dir_all(d).unwrap();
+    }
+    for tool in ["git", "sh"] {
+        std::os::unix::fs::symlink(real(tool), bin.join(tool)).unwrap();
+    }
+    if fakes.contains(&"claude") {
+        script(
+            &bin,
+            "claude",
+            "echo \"$*\" > \"$FAKE_LOG/claude\"\npwd >> \"$FAKE_LOG/claude\"\necho done > done.txt",
+        );
+    }
+    if fakes.contains(&"gh") {
+        script(
+            &bin,
+            "gh",
+            &format!(
+                "echo \"$*\" >> \"$FAKE_LOG/gh\"\necho 'Creating pull request'\necho {PR_URL}"
+            ),
+        );
+    }
+    let state = root.join(".claude/squad/fx");
+    fs::create_dir_all(state.join("cards")).unwrap();
+    fs::write(
+        state.join("squad.yaml"),
+        format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {test}\n"),
+    )
+    .unwrap();
+    fs::write(
+        state.join("cards/add-done.md"),
+        "---\ntitle: Add done.txt at the repo root\nrepo: fx\n---\nAdd a file done.txt at the repo root.\n",
+    )
+    .unwrap();
+    fs::write(root.join("README.md"), "fixture\n").unwrap();
+    sh(&dir, "git init -q --bare origin.git");
+    sh(
+        &root,
+        "git init -q -b main && git config user.email fx@example.test && git config user.name fx \
+         && git add -A && git commit -qm init && git remote add origin \"$PWD/../origin.git\" && git push -q origin main",
+    );
+    Fx { dir, root, bin }
+}
+
+fn squad(fx: &Fx, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(args)
+        .current_dir(&fx.root)
+        .env_clear()
+        .env("PATH", &fx.bin)
+        .env("HOME", fx.dir.join("home"))
+        .env("SQUAD_ROOT", &fx.root)
+        .env("SQUAD_LOAD_MAX", "1000")
+        .env("FAKE_LOG", fx.dir.join("log"))
+        .output()
+        .unwrap()
+}
+
+fn ok(o: &Output) -> String {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn run_card_and_stop_the_watcher(fx: &Fx) -> Value {
+    ok(&squad(fx, &["apply", "fx"]));
+    let out = ok(&squad(fx, &["run", "fx", "add-done"]));
+    assert!(out.starts_with("started add-done (fx)"), "{out}");
+    let wf = fx.root.join(".claude/squad/fx/workers/add-done.json");
+    let t = Instant::now();
+    let read = || parse(&fs::read_to_string(&wf).unwrap_or_default()).unwrap_or(Value::Null);
+    while s(&read(), "status") == "running" && t.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if let Ok(pid) = fs::read_to_string(fx.root.join(".claude/squad/fx/watch.pid")) {
+        let _ = Command::new("/bin/kill").arg(pid.trim()).status();
+    }
+    read()
+}
+
+fn run_json(fx: &Fx, w: &Value, file: &str) -> Value {
+    let f = fx.root.join("runs").join(s(w, "task_id")).join(file);
+    parse(&fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()))).unwrap()
+}
+
+fn log(fx: &Fx, name: &str) -> String {
+    fs::read_to_string(fx.dir.join("log").join(name)).unwrap_or_default()
+}
+
+fn worker_log(fx: &Fx) -> String {
+    fs::read_to_string(fx.root.join(".claude/squad/fx/logs/add-done.worker.log"))
+        .unwrap_or_default()
+}
+
+fn paths(dir: &Path, out: &mut Vec<String>, base: &Path) {
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.file_name().is_some_and(|n| n == ".git") {
+            continue;
+        }
+        out.push(p.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+        if p.is_dir() && !p.is_symlink() {
+            paths(&p, out, base);
+        }
+    }
+}
+
+#[test]
+fn a_repo_with_no_ai_core_runs_a_card_to_a_pull_request() {
+    let fx = fixture_with_path_of("pr", PASSES, &["claude", "gh"]);
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(s(&w, "mr_url"), PR_URL);
+
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Met), "{verdict:?}");
+    assert_eq!(s(&verdict, "task_id"), s(&w, "task_id"));
+    let shipped = run_json(&fx, &w, "SHIPPED.json");
+    assert_eq!(schema::shipped_mr_url(&shipped), Ok(PR_URL.to_string()));
+
+    let claude = log(&fx, "claude");
+    assert!(
+        claude.contains("Add a file done.txt at the repo root."),
+        "{claude}"
+    );
+    let worktree = claude.lines().last().unwrap_or("");
+    assert_ne!(
+        Path::new(worktree),
+        fx.root.as_path(),
+        "the worker runs in a worktree"
+    );
+    assert!(
+        !fx.root.join("done.txt").exists(),
+        "the worker wrote into the main checkout"
+    );
+    let gh = log(&fx, "gh");
+    assert!(gh.starts_with("pr create --head "), "{gh}");
+    assert!(gh.contains("Add done.txt at the repo root"), "{gh}");
+
+    let branch = s(&shipped, "branch");
+    let pushed = Command::new(real("git"))
+        .args([
+            "--git-dir",
+            "origin.git",
+            "show",
+            &format!("{branch}:done.txt"),
+        ])
+        .current_dir(&fx.dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&pushed.stdout),
+        "done\n",
+        "branch {branch} not pushed"
+    );
+
+    let mut all = Vec::new();
+    paths(&fx.root, &mut all, &fx.root);
+    for p in &all {
+        let parts: Vec<&str> = p.split('/').collect();
+        assert!(!parts.contains(&"bin"), "a bin/ path: {p}");
+        assert!(!p.contains(".claude/skills"), "a skills path: {p}");
+        assert!(
+            !(parts[0] == "runs" && p.ends_with("/STATE.md")),
+            "a STATE.md: {p}"
+        );
+    }
+}
+
+#[test]
+fn a_failing_test_command_ends_the_card_unmet_with_its_last_lines_in_the_verdict() {
+    let fx = fixture_with_path_of("unmet", FAILS, &["claude", "gh"]);
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(s(&w, "reason"), "verdict unmet: test");
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Unmet));
+    let Some(Value::Arr(criteria)) = verdict.get("criteria") else {
+        panic!("{verdict:?}")
+    };
+    let test = criteria.iter().find(|c| s(c, "name") == "test").unwrap();
+    assert_eq!(s(test, "status"), "UNMET");
+    let why = s(test, "why");
+    assert!(why.contains("exited 3"), "{why}");
+    assert!(why.ends_with("early line\nthe last line"), "{why}");
+    assert_eq!(log(&fx, "gh"), "", "an unmet card opened a pull request");
+    let run = fx.root.join("runs").join(s(&w, "task_id"));
+    assert!(!run.join("worktree").exists(), "the worktree stayed");
+    assert!(run.join("test.log").is_file());
+    let kept = Command::new(real("git"))
+        .args(["show", &format!("squad/{}:done.txt", s(&w, "task_id"))])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&kept.stdout),
+        "done\n",
+        "the work is not on its branch"
+    );
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new(real("git"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn the_pull_request_holds_the_workers_change_on_the_default_branch_and_no_test_output() {
+    let fx = fixture_with_path_of(
+        "base",
+        r#"[sh, -c, "test -f done.txt && echo junk > coverage.out"]"#,
+        &["claude", "gh"],
+    );
+    sh(
+        &fx.root,
+        "git remote set-head origin main && git checkout -q -b feature \
+         && echo wip > feature.txt && git add feature.txt && git commit -qm wip",
+    );
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let branch = s(&run_json(&fx, &w, "SHIPPED.json"), "branch");
+    let files = git_out(
+        &fx.dir,
+        &["--git-dir", "origin.git", "ls-tree", "--name-only", &branch],
+    );
+    assert!(files.lines().any(|f| f == "done.txt"), "{files}");
+    assert!(
+        !files.lines().any(|f| f == "feature.txt"),
+        "the local feature commit shipped: {files}"
+    );
+    assert!(
+        !files.lines().any(|f| f == "coverage.out"),
+        "test output shipped: {files}"
+    );
+    assert!(!fx
+        .root
+        .join("runs")
+        .join(s(&w, "task_id"))
+        .join("worktree")
+        .exists());
+}
+
+#[test]
+fn no_gh_or_glab_on_path_stops_at_ship_with_one_message() {
+    let fx = fixture_with_path_of("no-forge", PASSES, &["claude"]);
+    let w = run_card_and_stop_the_watcher(&fx);
+    let msg = "ship stopped: neither gh nor glab is on PATH; install one, then run the card again";
+    assert_eq!(s(&w, "status"), "verified", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(s(&w, "reason"), msg);
+    assert_eq!(s(&w, "mr_url"), "");
+    assert_eq!(
+        worker_log(&fx).matches("ship stopped").count(),
+        1,
+        "{}",
+        worker_log(&fx)
+    );
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Met));
+}
+
+#[test]
+fn a_worker_that_changes_nothing_opens_no_pull_request() {
+    let fx = fixture_with_path_of("no-change", r#"[sh, -c, "true"]"#, &["gh"]);
+    script(&fx.bin, "claude", "exit 0");
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(s(&w, "reason"), "verdict unmet: change");
+    assert_eq!(log(&fx, "gh"), "");
+}
+
+#[test]
+fn pipeline_takes_builtin_or_a_block_and_refuses_another_word() {
+    let fx = fixture_with_path_of("parse", PASSES, &[]);
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    ok(&squad(&fx, &["validate", "fx"]));
+    fs::write(
+        &f,
+        "apiVersion: squad/v1\nkind: Squad\nspec:\n  pipeline: \"builtin\"\n",
+    )
+    .unwrap();
+    ok(&squad(&fx, &["validate", "fx"]));
+    fs::write(
+        &f,
+        "apiVersion: squad/v1\nkind: Squad\nspec:\n  pipeline: built-in\n",
+    )
+    .unwrap();
+    let o = squad(&fx, &["validate", "fx"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.ends_with("squad.yaml:4: spec.pipeline is built-in, not builtin or a block of keys\n"),
+        "{err}"
+    );
+}
+
+fn setup_home(name: &str) -> PathBuf {
+    let home =
+        std::env::temp_dir().join(format!("squad-builtin-setup-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    for d in [
+        "blog/.git",
+        "core/.git",
+        "core/.claude/squad/core",
+        "kept/.git",
+        "kept/.claude/squad/kept",
+    ] {
+        fs::create_dir_all(home.join(d)).unwrap();
+    }
+    fs::write(home.join("kept/.claude/squad/kept/squad.yaml"), "mine\n").unwrap();
+    script(&home, "fake-ctl", "exit 0");
+    fs::write(
+        home.join("a"),
+        "name: mac\nprojects: blog=~/blog core=~/core kept=~/kept\njobs: none\n",
+    )
+    .unwrap();
+    home
+}
+
+fn setup(home: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(["setup", "--answers", "a"])
+        .current_dir(home)
+        .env("HOME", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("SQUAD_MACHINE")
+        .env_remove("SQUAD_ROOT")
+        .env("SQUAD_SERVICE_MANAGER", "launchd")
+        .env("SQUAD_SERVICE_COMMAND", home.join("fake-ctl"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn setup_offers_pipeline_builtin_to_a_checkout_with_no_ai_core() {
+    let home = setup_home("offer");
+    let out = ok(&setup(&home));
+    let file = home.join("blog/.claude/squad/blog/squad.yaml");
+    let line = format!(
+        "wrote {}: pipeline: builtin runs each card's worker, the repo's tests and a pull request; set spec.test.command, then run `squad apply blog`",
+        file.display()
+    );
+    assert!(out.lines().any(|l| l == line), "{out}");
+    assert!(fs::read_to_string(&file)
+        .unwrap()
+        .contains("  pipeline: builtin\n"));
+    assert!(
+        !home.join("core/.claude/squad/core/squad.yaml").exists(),
+        "a project with squad state got a squad.yaml"
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("kept/.claude/squad/kept/squad.yaml")).unwrap(),
+        "mine\n"
+    );
+
+    let v = Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(["validate", "blog"])
+        .env("SQUAD_ROOT", home.join("blog"))
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
+
+    assert!(
+        !ok(&setup(&home)).contains("pipeline: builtin"),
+        "a second setup offered it again"
+    );
+}
+
+#[test]
+fn the_builtin_example_in_the_config_doc_validates() {
+    let doc = include_str!("../../../docs/config.md");
+    let block = doc
+        .split("```yaml builtin\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("docs/config.md has a ```yaml builtin block");
+    let home = setup_home("doc");
+    fs::create_dir_all(home.join("blog/.claude/squad/blog")).unwrap();
+    fs::write(home.join("blog/.claude/squad/blog/squad.yaml"), block).unwrap();
+    let v = Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(["validate", "blog"])
+        .env("SQUAD_ROOT", home.join("blog"))
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
+}
+
+#[test]
+fn a_failed_commit_keeps_the_worktree_and_writes_no_verdict() {
+    let fx = fixture_with_path_of("hook", PASSES, &["claude", "gh"]);
+    script(
+        &fx.root.join(".git/hooks"),
+        "pre-commit",
+        "echo hook says no >&2; exit 1",
+    );
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "failed", "{w:?}\n{}", worker_log(&fx));
+    assert!(
+        s(&w, "reason").starts_with("git commit failed; the change stays in "),
+        "{w:?}"
+    );
+    let run = fx.root.join("runs").join(s(&w, "task_id"));
+    assert_eq!(
+        fs::read_to_string(run.join("worktree/done.txt")).unwrap(),
+        "done\n"
+    );
+    assert!(!run.join("verdict.json").exists());
+}
+
+#[test]
+fn a_run_with_no_commit_leaves_no_branch() {
+    let fx = fixture_with_path_of("no-branch", r#"[sh, -c, "true"]"#, &["gh"]);
+    script(&fx.bin, "claude", "exit 0");
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}");
+    assert_eq!(git_out(&fx.root, &["branch", "--list", "squad/*"]), "");
+}

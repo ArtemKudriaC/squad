@@ -147,7 +147,7 @@ fn an_unknown_pipeline_key_is_an_error_with_its_line() {
             "squad.yaml:7: unknown key spec.pipeline.hooks.start",
         ),
         (
-            "apiVersion: squad/v1\nkind: Squad\nspec:\n  pipeline: builtin\n",
+            "apiVersion: squad/v1\nkind: Squad\nspec:\n  pipeline: [builtin]\n",
             "squad.yaml:4: spec.pipeline must be a mapping",
         ),
         (
