@@ -663,3 +663,394 @@ fn stuck_worker_rework_resumes_the_worker_s_session() {
     );
     assert!(!root.join("acme/.claude/squad/decisions.jsonl").exists());
 }
+
+const STOPPED_NOW: &str = "2026-12-05T20:00:00Z";
+
+fn stopped_world(name: &str) -> PathBuf {
+    let root = world(name);
+    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/owner/stopped.json");
+    let Some(Value::Obj(before)) = parse(&fs::read_to_string(f).unwrap())
+        .unwrap()
+        .get("before")
+        .cloned()
+    else {
+        panic!("stopped.json has a before map")
+    };
+    for (rel, v) in before {
+        let f = root.join(rel);
+        fs::create_dir_all(f.parent().unwrap()).unwrap();
+        fs::write(&f, v.as_str().unwrap()).unwrap();
+    }
+    let live_watcher_pid = std::process::id().to_string();
+    fs::write(
+        root.join("acme/.claude/squad/brain/watch.pid"),
+        live_watcher_pid,
+    )
+    .unwrap();
+    root
+}
+
+fn at_now(root: &Path, argv: &[&str]) -> Out {
+    squad(root, argv, &[("SQUAD_NOW", STOPPED_NOW)])
+}
+
+fn of_kind(out: &Out, kind: &str) -> Vec<Value> {
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    items(out)
+        .into_iter()
+        .filter(|i| field(i, "kind").and_then(Value::as_str) == Some(kind))
+        .collect()
+}
+
+fn str_at(i: &Value, f: &str) -> String {
+    field(i, f)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn record(root: &Path, p: &str, key: &str) -> Value {
+    let f = root.join(format!("acme/.claude/squad/{p}/workers/{key}.json"));
+    parse(&fs::read_to_string(f).unwrap()).unwrap()
+}
+
+fn events_of(root: &Path, p: &str, key: &str) -> Vec<Value> {
+    let f = root.join(format!("acme/.claude/squad/{p}/cards/{key}.events.jsonl"));
+    fs::read_to_string(f)
+        .unwrap_or_default()
+        .lines()
+        .map(|l| parse(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn stopped_cards_from_today_s_records_are_one_item_each_and_the_running_card_is_not() {
+    let root = stopped_world("stopped-today");
+    let got = of_kind(&at_now(&root, &["queue", "--json"]), "stopped");
+    let ids: Vec<String> = got.iter().map(|i| str_at(i, "id")).collect();
+    assert_eq!(
+        ids,
+        [
+            "brain:stopped-squad-one-review-low-risk",
+            "brain:stopped-squad-board-hygiene"
+        ],
+        "oldest first: {got:?}"
+    );
+    let low = &got[0];
+    assert_eq!(str_at(low, "key"), "squad-one-review-low-risk");
+    assert_eq!(str_at(low, "label"), "progressed_failed");
+    assert_eq!(str_at(low, "reason"), "verdict unmet: gate:check");
+    assert_eq!(str_at(low, "detail"), "verdict unmet: gate:check");
+    assert_eq!(str_at(low, "run"), "2026-12-03-brain-17");
+    assert_eq!(str_at(low, "source.task_id"), "2026-12-03-brain-17");
+    assert_eq!(field(low, "hours").and_then(Value::as_f64), Some(11.0));
+    assert_eq!(str_at(low, "created_at"), "2026-12-05T08:20:14Z");
+    assert_eq!(str_at(low, "project"), "brain");
+    let hyg = &got[1];
+    assert_eq!(str_at(hyg, "key"), "squad-board-hygiene");
+    assert_eq!(str_at(hyg, "label"), "verified");
+    assert_eq!(str_at(hyg, "run"), "2026-12-05-squad-21");
+    assert!(
+        str_at(hyg, "reason").starts_with("bin/ship-run exit 1: ship-run: refused: main is red")
+    );
+    assert_eq!(field(hyg, "hours").and_then(Value::as_f64), Some(2.0));
+    for i in &got {
+        let acts: Vec<&str> = match i.get("actions") {
+            Some(Value::Arr(a)) => a.iter().map(|x| x.as_str().unwrap()).collect(),
+            _ => panic!("no actions"),
+        };
+        assert_eq!(acts, ["restart", "cancel"]);
+        assert_eq!(field(i, "priority").and_then(Value::as_f64), Some(4.0));
+        for f in [
+            "id",
+            "project",
+            "title",
+            "source.type",
+            "risk",
+            "review_round",
+            "diff",
+        ] {
+            assert!(field(i, f).is_some(), "{f} missing in {i:?}");
+        }
+    }
+    let all = items(&at_now(&root, &["queue", "--json"]));
+    assert!(
+        !all.iter()
+            .any(|i| str_at(i, "id").contains("squad-rs-queue-stopped-cards")),
+        "the running card is listed: {all:?}"
+    );
+}
+
+#[test]
+fn stopped_items_show_in_the_text_queue_under_the_existing_list_oldest_first() {
+    let root = stopped_world("stopped-text");
+    workers(&root, "e2e", &[NEEDS_OWNER]);
+    let out = at_now(&root, &["queue"]);
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    let pos = |needle: &str| {
+        lines
+            .iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle} not in {}", out.stdout))
+    };
+    let (low, hyg) = (
+        pos("brain:stopped-squad-one-review-low-risk"),
+        pos("brain:stopped-squad-board-hygiene"),
+    );
+    for other in ["e2e:worker-n", "app:mr-7", "app:proposal-2026-12-02-tidy"] {
+        assert!(
+            pos(other) < low,
+            "{other} after a stopped item: {}",
+            out.stdout
+        );
+    }
+    assert!(low < hyg, "{}", out.stdout);
+    assert_eq!(hyg, lines.len() - 1, "{}", out.stdout);
+    assert!(
+        lines[low]
+            .contains("[progressed_failed] brain:stopped-squad-one-review-low-risk stopped, 0d: "),
+        "{}",
+        lines[low]
+    );
+}
+
+#[test]
+fn stopped_lists_only_cards_no_other_item_holds_and_the_watch_will_not_start() {
+    let root = stopped_world("stopped-skip");
+    let p = "skip";
+    let label = |key: &str, label: &str| {
+        format!(
+            "{{\"n\": 1, \"ts\": \"2026-12-05T10:00:00Z\", \"thread\": \"{key}\", \"actor\": \"squad\", \"type\": \"outcome_label\", \"label\": \"{label}\", \"task_id\": \"t-{key}\", \"dispatch\": \"d\", \"attempt\": 1}}\n"
+        )
+    };
+    let rec = |key: &str, status: &str, more: &str| {
+        format!(
+            "{{\"key\": \"{key}\", \"status\": \"{status}\", \"task_id\": \"t-{key}\", \"dispatch\": \"d\", \"attempt\": 1, \"reason\": \"r-{key}\", \"finished\": \"2026-12-05T10:00:00Z\"{more}}}"
+        )
+    };
+    let cards = [
+        ("keep", "failed", "", "progressed_failed"),
+        ("refused", "failed", "", "format_refused"),
+        ("blocked", "failed", "", "blocked"),
+        ("cut", "interrupted", "", "interrupted"),
+        ("plan", "failed", "", "plan_only"),
+        ("nothing", "failed", "", "did_nothing"),
+        ("stalled", "stalled", "", "interrupted"),
+        (
+            "mr",
+            "failed",
+            ", \"mr_url\": \"https://forge.example/r/pull/9\"",
+            "progressed_failed",
+        ),
+        ("asked", "failed", "", "progressed_failed"),
+        (
+            "after",
+            "queued",
+            ", \"hold\": \"after\"",
+            "progressed_failed",
+        ),
+        (
+            "main",
+            "queued",
+            ", \"hold\": \"main\"",
+            "progressed_failed",
+        ),
+        (
+            "red",
+            "waits_owner",
+            ", \"waits_main\": true",
+            "progressed_failed",
+        ),
+        ("run", "running", "", "progressed_failed"),
+        ("done", "done", "", "progressed_failed"),
+        ("gone", "cancelled", "", "progressed_failed"),
+        ("owner", "needs_owner", "", "progressed_failed"),
+    ];
+    let records: Vec<String> = cards.iter().map(|(k, s, m, _)| rec(k, s, m)).collect();
+    let refs: Vec<&str> = records.iter().map(String::as_str).collect();
+    workers(&root, p, &refs);
+    let dir = root.join(format!("acme/.claude/squad/{p}/cards"));
+    fs::create_dir_all(&dir).unwrap();
+    for (k, _, _, l) in cards {
+        fs::write(
+            dir.join(format!("{k}.md")),
+            format!("---\nrepo: app\ntitle: {k}\n---\n"),
+        )
+        .unwrap();
+        fs::write(dir.join(format!("{k}.events.jsonl")), label(k, l)).unwrap();
+    }
+    let ask = "{\"n\": 2, \"ts\": \"2026-12-05T11:00:00Z\", \"thread\": \"asked\", \"actor\": \"squad\", \"type\": \"message\", \"text\": \"asked waits after x, which is failed. Restart it or cancel it?\", \"schema\": \"decision@1\", \"data\": {\"id\": \"skip:after-asked\", \"actions\": [\"restart\", \"cancel\"]}}\n";
+    let f = dir.join("asked.events.jsonl");
+    fs::write(&f, format!("{}{ask}", fs::read_to_string(&f).unwrap())).unwrap();
+    let out = at_now(&root, &["queue", "--json"]);
+    let mut ids: Vec<String> = of_kind(&out, "stopped")
+        .iter()
+        .map(|i| str_at(i, "id"))
+        .filter(|i| i.starts_with("skip:"))
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "skip:stopped-blocked",
+            "skip:stopped-cut",
+            "skip:stopped-keep",
+            "skip:stopped-refused"
+        ]
+    );
+    let stuck: Vec<String> = of_kind(&out, "stuck")
+        .iter()
+        .map(|i| str_at(i, "id"))
+        .collect();
+    assert!(
+        stuck.contains(&"skip:worker-stalled".to_string()),
+        "{stuck:?}"
+    );
+}
+
+#[test]
+fn restart_of_a_stopped_card_puts_it_back_in_the_queue_to_continue_its_run() {
+    let root = stopped_world("stopped-restart");
+    let id = "brain:stopped-squad-one-review-low-risk";
+    let out = at_now(&root, &["decide", id, "restart"]);
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    let v = parse(&out.stdout).unwrap();
+    assert_eq!(str_at(&v, "status"), "applied", "{}", out.stdout);
+    let w = record(&root, "brain", "squad-one-review-low-risk");
+    assert_eq!(str_at(&w, "status"), "queued");
+    assert_eq!(str_at(&w, "hold"), "owner");
+    assert_eq!(str_at(&w, "reason"), "restarted by owner");
+    assert_eq!(str_at(&w, "prior_status"), "interrupted");
+    assert_eq!(str_at(&w, "task_id"), "2026-12-03-brain-17");
+    assert_eq!(
+        str_at(&w, "session"),
+        "ffef35a6-c033-4789-8455-cc1945bf0d36"
+    );
+    assert_eq!(str_at(&w, "queued_at"), STOPPED_NOW);
+    assert!(w.get("finished").is_none(), "{w:?}");
+    let batch = root.join("acme/.claude/squad/brain/batches/1.json");
+    let b = parse(&fs::read_to_string(&batch).expect("a batch for the restart")).unwrap();
+    assert_eq!(b.get("finished"), Some(&Value::Null), "{b:?}");
+    assert_eq!(
+        b.get("keys"),
+        Some(&Value::Arr(vec![Value::Str(
+            "squad-one-review-low-risk".into()
+        )]))
+    );
+    let evs = events_of(&root, "brain", "squad-one-review-low-risk");
+    let last = evs.last().unwrap();
+    assert_eq!(str_at(last, "type"), "decision");
+    assert_eq!(str_at(last, "actor"), "owner");
+    assert_eq!(str_at(last, "verb"), "restart");
+    let log = fs::read_to_string(root.join("acme/.claude/squad/decisions.jsonl")).unwrap();
+    assert!(log.contains(&format!("\"id\": \"{id}\"")), "{log}");
+    let ids: Vec<String> = of_kind(&at_now(&root, &["queue", "--json"]), "stopped")
+        .iter()
+        .map(|i| str_at(i, "id"))
+        .collect();
+    assert_eq!(ids, ["brain:stopped-squad-board-hygiene"]);
+}
+
+#[test]
+fn restart_joins_the_open_batch_and_leaves_a_finished_one_alone() {
+    let root = stopped_world("stopped-batch");
+    let dir = root.join("acme/.claude/squad/brain/batches");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("1.json"),
+        r#"{"id": 1, "keys": ["old"], "finished": "2026-12-05T09:00:00Z"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("2.json"),
+        r#"{"id": 2, "keys": ["squad-rs-queue-stopped-cards"], "finished": null}"#,
+    )
+    .unwrap();
+    for key in ["squad-one-review-low-risk", "squad-board-hygiene"] {
+        let out = at_now(
+            &root,
+            &["decide", &format!("brain:stopped-{key}"), "restart"],
+        );
+        assert_eq!(out.exit, 0, "{}", out.stderr);
+    }
+    let b = parse(&fs::read_to_string(dir.join("2.json")).unwrap()).unwrap();
+    let keys: Vec<&str> = match b.get("keys") {
+        Some(Value::Arr(a)) => a.iter().map(|k| k.as_str().unwrap()).collect(),
+        _ => panic!("no keys: {b:?}"),
+    };
+    assert_eq!(
+        keys,
+        [
+            "squad-rs-queue-stopped-cards",
+            "squad-one-review-low-risk",
+            "squad-board-hygiene"
+        ]
+    );
+    assert!(fs::read_to_string(dir.join("1.json"))
+        .unwrap()
+        .contains("[\"old\"]"));
+    assert!(!dir.join("3.json").exists());
+}
+
+#[test]
+fn cancel_of_a_stopped_card_ends_it_as_squad_end_cancel_by_the_owner() {
+    let root = stopped_world("stopped-cancel");
+    let id = "brain:stopped-squad-board-hygiene";
+    let out = at_now(&root, &["decide", id, "cancel"]);
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    let w = record(&root, "brain", "squad-board-hygiene");
+    assert_eq!(str_at(&w, "status"), "cancelled");
+    assert_eq!(str_at(&w, "reason"), "cancelled by owner");
+    assert_eq!(str_at(&w, "finished"), STOPPED_NOW);
+    assert_eq!(w.get("hold"), Some(&Value::Null));
+    let evs = events_of(&root, "brain", "squad-board-hygiene");
+    let ended = evs
+        .iter()
+        .find(|e| str_at(e, "type") == "outcome")
+        .expect("an outcome event");
+    assert_eq!(str_at(ended, "outcome"), "cancel");
+    assert_eq!(str_at(ended, "actor"), "owner");
+    assert_eq!(str_at(evs.last().unwrap(), "type"), "decision");
+    let ids: Vec<String> = of_kind(&at_now(&root, &["queue", "--json"]), "stopped")
+        .iter()
+        .map(|i| str_at(i, "id"))
+        .collect();
+    assert_eq!(ids, ["brain:stopped-squad-one-review-low-risk"]);
+    let again = at_now(&root, &["decide", id, "cancel"]);
+    assert_eq!(again.exit, 1);
+    assert_eq!(again.stderr, format!("squad: no queue item {id}\n"));
+}
+
+#[test]
+fn a_stopped_item_takes_only_restart_and_cancel() {
+    let root = stopped_world("stopped-verbs");
+    let id = "brain:stopped-squad-board-hygiene";
+    let out = at_now(&root, &["decide", id, "approve"]);
+    assert_eq!(out.exit, 1, "{}", out.stdout);
+    assert_eq!(out.stderr, "squad: stopped takes restart, cancel\n");
+    assert_eq!(
+        str_at(&record(&root, "brain", "squad-board-hygiene"), "status"),
+        "failed"
+    );
+    let running = at_now(
+        &root,
+        &[
+            "decide",
+            "brain:stopped-squad-rs-queue-stopped-cards",
+            "cancel",
+        ],
+    );
+    assert_eq!(running.exit, 1);
+    assert_eq!(
+        running.stderr,
+        "squad: no queue item brain:stopped-squad-rs-queue-stopped-cards\n"
+    );
+    assert_eq!(
+        str_at(
+            &record(&root, "brain", "squad-rs-queue-stopped-cards"),
+            "status"
+        ),
+        "running"
+    );
+}
