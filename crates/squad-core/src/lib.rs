@@ -2,6 +2,7 @@ pub mod api;
 pub mod applied;
 pub mod board;
 pub mod card;
+pub mod chief;
 pub mod cmds;
 pub mod config;
 pub mod engine;

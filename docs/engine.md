@@ -37,6 +37,8 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::digest(p)` | the dead ends and the cards queued over 2 hours, for the needs-you feed | new |
 | `Engine::ask(ask)` | appends one open question to `needs-you.jsonl` under its lock; the id is the next `q<n>` | new |
 | `Engine::needs_you()` | the open owner questions, grouped by project, oldest first; read only (see Needs-you feed) | new |
+| `Engine::chief_act(rules, item, forge)` | applies the first rule whose match is exact for one feed item, logs one line to `chief.jsonl`, returns its id (see Chief) | new |
+| `Engine::chief_undo(id)` | reverses one logged chief action and logs the undo (see Chief) | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
 ## CLI
@@ -115,6 +117,31 @@ A status line in the feed closes a mapped item too. `<p>/inbox/` holds the lead'
 `tell`), not owner questions, so it does not map. Text prints `<project>`, then `  <id> <ts>[ <card>:] <question>`,
 `    options: <a> | <b>[ (default: <d>)]` and `    <link>` when set; an empty feed prints `needs-you: nothing open`.
 `--json` prints `[{"project", "items": [<line>...]}]`.
+
+## Chief
+
+The chief makes only the fixes the owner's `chief-rules.yaml` lists (docs/config.md). `load_chief_rules(path)` in
+squad-adapters reads it: a missing file is no rules, and with no rules `Engine::chief_act` changes nothing.
+
+`Engine::chief_act(rules, item, forge)` takes one needs-you item (`project`, `card`, `id`). It tries the rules whose
+`match.project` equals the item's project and whose `match.card` is unset or equals its card, in file order, and
+applies the first whose kind's facts hold; it reads them with the queue's own `after:`, merged and record rules.
+It holds the `chief.jsonl` lock and the project's run lock, so it never races a tick. It appends one line to
+`chief.jsonl` in the state root and returns its id, `c<n>`:
+`{"id", "ts", "rule", "kind", "item", "card": "<p>/<key>", "changed", "undo"}`. `changed` and `undo` are one sentence each,
+for the owner. The line also keeps what undo needs: `queued_at` and `before` (the record's old bytes, or `null`) for a
+requeue or retry, plus `suite` for a retry; `line`, `old` and `new` (`null` when the line went) for an `after:` edit.
+
+- A requeue or retry sets the record to `queued` (hold `chief`, `prior_status`, `prior_reason`, `queued_at`, no
+  `finished`), or adds a `queue.json` entry with blocker kind `chief` when the card has no record.
+- A dropped `after:` name rewrites that front-matter line of `<p>/cards/<key>.md` in place.
+
+`squad undo <id>` (`Engine::chief_undo`) reverses one action under the same locks: it writes the record's old bytes back
+and takes the card out of `queue.json`, or puts the old `after:` line back at its place. It appends
+`{"id", "ts", "undone": "<what it did>"}`, prints `undone <id>: <what it did>` and exits 0. It exits 1 with one line,
+`squad: undo: <why>`, and changes nothing when the id is unknown (`no chief action <id>`) or already undone
+(`<id> is already undone (<ts>)`). It does the same when the state moved on since: the card left the queue or
+started, or someone edited the `after:` line.
 
 ## Run ends
 
