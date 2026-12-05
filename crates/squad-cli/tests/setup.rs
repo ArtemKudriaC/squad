@@ -1,9 +1,9 @@
 use squad_core::config::parse_machine;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-setup-{}-{name}", std::process::id()));
@@ -34,13 +34,18 @@ fn run(home: &Path, args: &[&str], stdin: &str, env: &[(&str, &str)]) -> Output 
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = c.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    feed(c.spawn().unwrap(), stdin)
+}
+
+fn feed(mut child: Child, stdin: &str) -> Output {
+    let w = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    if let Err(e) = w {
+        assert_eq!(
+            e.kind(),
+            ErrorKind::BrokenPipe,
+            "stdin write failed; only a closed pipe (the child read all it needed) is fine: {e}"
+        );
+    }
     child.wait_with_output().unwrap()
 }
 
