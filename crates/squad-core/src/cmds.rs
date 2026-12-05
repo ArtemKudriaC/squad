@@ -529,10 +529,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             let now = self.clock.now();
             if over && ops.agent() {
-                let why = format!(
-                    "stopped {} times before its result; it goes to the owner",
-                    n + 1
-                );
+                let why = crate::result::cap_reason(&old, &self.in_runs(p, host.forge), n + 1);
                 let was: Vec<String> = reasons
                     .iter()
                     .chain(old.get("reason"))

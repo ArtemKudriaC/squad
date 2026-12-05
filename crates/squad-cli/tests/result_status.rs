@@ -137,6 +137,18 @@ fn a_run_whose_verdict_passed_but_did_not_ship_ends_verified_with_the_refusal_li
 }
 
 fn start_after(root: &Path, status: &str, task: &str) -> (String, String) {
+    let (state, seen) = ready_to_start(root, status, task);
+    let started = ok(&squad(root, &["run", "p", "k"]));
+    assert!(started.starts_with("started k"), "{status}: {started}");
+    let t = Instant::now();
+    while !seen.exists() && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let restarts = fs::read_to_string(state.join("restarts.json")).unwrap_or_default();
+    (fs::read_to_string(&seen).unwrap_or_default(), restarts)
+}
+
+fn ready_to_start(root: &Path, status: &str, task: &str) -> (PathBuf, PathBuf) {
     let state = root.join(".claude/squad/p");
     fs::create_dir_all(state.join("cards")).unwrap();
     fs::create_dir_all(state.join("applied")).unwrap();
@@ -176,14 +188,41 @@ fn start_after(root: &Path, status: &str, task: &str) -> (String, String) {
             r#"{{"key": "k", "repo": "r", "status": "{status}", "session": "sess-9", "dispatch": "d0", "attempt": 1, "failures": 1{task}}}"#
         ),
     );
-    let started = ok(&squad(root, &["run", "p", "k"]));
-    assert!(started.starts_with("started k"), "{status}: {started}");
-    let t = Instant::now();
-    while !seen.exists() && t.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(20));
+    (state, seen)
+}
+
+#[test]
+fn a_capped_card_whose_run_passed_and_did_not_ship_goes_to_the_owner_saying_so() {
+    for (name, verdict_body, reason) in [
+        (
+            "cap-passed-unshipped",
+            Some(MET),
+            "its run passed and did not ship; stopped 4 times; it goes to the owner (was: ",
+        ),
+        (
+            "cap-unjudged",
+            None,
+            "stopped 4 times before its result; it goes to the owner (was: ",
+        ),
+    ] {
+        let root = tmp(name);
+        if let Some(v) = verdict_body {
+            verdict(&root, "t-1", v);
+        }
+        let (state, seen) = ready_to_start(&root, "failed", "t-1");
+        fs::write(state.join("restarts.json"), r#"{"k": 3}"#).unwrap();
+        let o = squad_as(&root, &["run", "p", "k"], &[("CLAUDECODE", "1")]);
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.starts_with("refused k: "), "{name}: {out}");
+        let w = record(&root, "k");
+        assert_eq!(s(&w, "status"), "needs_owner", "{name}");
+        assert!(
+            s(&w, "reason").starts_with(reason),
+            "{name}: {}",
+            s(&w, "reason")
+        );
+        assert!(!seen.exists(), "{name}: no worker started");
     }
-    let restarts = fs::read_to_string(state.join("restarts.json")).unwrap_or_default();
-    (fs::read_to_string(&seen).unwrap_or_default(), restarts)
 }
 
 #[test]
@@ -192,11 +231,11 @@ fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
     let (_, restarts) = start_after(&root, "failed", "");
     assert!(restarts.contains("\"k\": 1"), "{restarts}");
 
-    for (name, status, verdict_body) in [
-        ("retry-unmet", "unmet", None),
-        ("retry-verified", "verified", None),
-        ("retry-python-unmet", "failed", Some(UNMET)),
-        ("retry-python-verified", "failed", Some(MET)),
+    for (name, status, verdict_body, resumes) in [
+        ("retry-unmet", "unmet", None, false),
+        ("retry-verified", "verified", None, false),
+        ("retry-python-unmet", "failed", Some(UNMET), false),
+        ("retry-python-verified", "failed", Some(MET), true),
     ] {
         let root = tmp(name);
         if let Some(v) = verdict_body {
@@ -204,7 +243,7 @@ fn only_failed_starts_a_retry_and_counts_toward_the_restart_cap() {
         }
         let (args, restarts) = start_after(&root, status, "t-1");
         assert!(!args.contains("--resume"), "{name}: {args}");
-        assert!(!restarts.contains("\"k\""), "{name}: {restarts}");
+        assert_eq!(restarts.contains("\"k\": 1"), resumes, "{name}: {restarts}");
     }
 }
 
