@@ -61,10 +61,11 @@ fn main() -> ExitCode {
         Some("needs-you") if a.len() == 1 || a.len() == 2 && a[1] == "--json" => {
             needs_you(a.len() == 2)
         }
+        Some("undo") if a.len() == 2 => undo(&a[1]),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id>"
             );
             ExitCode::from(2)
         }
@@ -595,6 +596,18 @@ fn needs_you(json: bool) -> ExitCode {
         Ok(v) if json => println!("{}", dumps(&v, None)),
         Ok(v) => println!("{}", needs_you_text(&v)),
         Err(e) => return fail(Exit(format!("squad: needs-you: {e}"))),
+    }
+    ExitCode::SUCCESS
+}
+
+fn undo(id: &str) -> ExitCode {
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.chief_undo(id) {
+        Ok(line) => println!("{line}"),
+        Err(e) => return fail(Exit(format!("squad: undo: {e}"))),
     }
     ExitCode::SUCCESS
 }

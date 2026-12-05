@@ -1,12 +1,13 @@
 # Config: squad.yaml and machine.yaml
 
-Two files set every limit the engine uses. Both are Kubernetes-style resources: `apiVersion: squad/v1`, a `kind`,
+Two files set every limit the engine uses; a third, chief-rules.yaml, lists what the chief may do alone. All are Kubernetes-style resources: `apiVersion: squad/v1`, a `kind`,
 `metadata.name` and a `spec`.
 
 | file | kind | where | one per |
 |---|---|---|---|
 | `squad.yaml` | `Squad` | `<state>/<project>/squad.yaml`, committed with the project | project |
 | `machine.yaml` | `Machine` | `$SQUAD_MACHINE`, else `~/.config/squad/machine.yaml` | machine |
+| `chief-rules.yaml` | `ChiefRules` | `$SQUAD_CHIEF_RULES`, else `~/.config/squad/chief-rules.yaml` | machine |
 
 A missing file gives the defaults below, except a machine file named by `$SQUAD_MACHINE`: that one must exist. Every yaml block in this document is a test fixture
 (`crates/squad-adapters/tests/layout.rs` parses each one), so an example here always parses. The plan output, the
@@ -23,6 +24,7 @@ so a `status:` block is an error.
 | `Squad` | a project's squad.yaml |
 | `Machine` | machine.yaml |
 | `Jobs` | a project's jobs.yaml (setup) |
+| `ChiefRules` | chief-rules.yaml |
 | `Blueprint`, `Worker`, `Automation`, `Runner`, `Scorer` | reserved: `kind <K>: reserved, not supported yet` |
 | any other | `unknown kind <K>` |
 
@@ -231,6 +233,44 @@ spec:
 `spec.schedules` and `spec.projects` are checked here; `squad setup` writes them and `squad apply` installs the
 schedules (below). A schedule's `project` must be one of `spec.projects`. With no `log`, a Mac unit logs to
 `~/Library/Logs/squad/<name>.log` and a Linux unit to the journal.
+
+## chief-rules.yaml
+
+The owner's list of the only fixes the chief may make alone. With no file the chief may act on nothing. The
+example below is a test fixture too (`crates/squad-adapters/tests/chief_doc.rs`).
+
+```yaml chief-rules.yaml
+apiVersion: squad/v1
+kind: ChiefRules
+metadata:
+  name: owner
+spec:
+  rules:
+  - id: unblock                     # the id each logged action names
+    kind: requeue-after-merged
+    match:
+      project: acme                 # exact project name; required
+  - id: cancelled-after
+    kind: drop-after-cancelled
+    match:
+      project: acme
+      card: fix-login               # exact card key; default every card of the project
+  - id: flaky-once
+    kind: retry-flaky
+    match:
+      project: acme
+```
+
+| kind | the fix | its match: all must hold for the feed item's card |
+|---|---|---|
+| `requeue-after-merged` | queue the card again | the card has an `after:` line, every card it names merged, the card is not in the queue and its record is absent, `stopped` or `needs_owner` |
+| `drop-after-cancelled` | drop the cancelled names from its `after:` line (the line goes when none is left) | a card its `after:` names is `cancelled` |
+| `retry-flaky` | queue the card again, once per suite | its record is `failed` or `unmet` and holds `flaky: {suite, branch: failed, alone: passed}`; the chief log holds no retry of that card and suite that is not undone |
+
+Any other kind, a key other than `id`, `kind` and `match`, a match key other than `project` and `card`, a rule with
+no id, kind or `match.project`, or an id set twice is an error that names its line:
+`chief-rules.yaml:<line>: unknown rule kind <k>; known: requeue-after-merged, drop-after-cancelled, retry-flaky`.
+`Engine::chief_act` and `squad undo` (docs/engine.md, Chief) apply and reverse the fixes.
 
 ## squad validate, plan, diff and apply for a project
 

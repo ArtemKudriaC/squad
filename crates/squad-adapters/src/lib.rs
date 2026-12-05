@@ -1,4 +1,6 @@
-use squad_core::config::{check_paths, parse_machine, ConfigError, Machine, Pipeline};
+use squad_core::config::{
+    check_paths, parse_chief_rules, parse_machine, ChiefRule, ConfigError, Machine, Pipeline,
+};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::ports::WorkerLiveness;
 use squad_core::queue::{Forge, Launch, Load, MrStates};
@@ -33,6 +35,28 @@ pub fn machine_file() -> (PathBuf, bool) {
                 .join(".config/squad/machine.yaml"),
             false,
         ),
+    }
+}
+
+pub fn chief_rules_file() -> PathBuf {
+    match std::env::var_os("SQUAD_CHIEF_RULES").filter(|f| !f.is_empty()) {
+        Some(f) => PathBuf::from(f),
+        None => home()
+            .unwrap_or_default()
+            .join(".config/squad/chief-rules.yaml"),
+    }
+}
+
+pub fn load_chief_rules(path: &Path) -> Result<Vec<ChiefRule>, ConfigError> {
+    let file = path.display().to_string();
+    match fs::read_to_string(path) {
+        Ok(t) => parse_chief_rules(&t).map_err(|e| e.in_file(file)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(ConfigError {
+            file,
+            line: 0,
+            msg: e.to_string(),
+        }),
     }
 }
 
