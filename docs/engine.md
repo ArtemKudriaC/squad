@@ -437,8 +437,15 @@ count. Python's check that the session's transcript exists is not made.
   works with no tool call, up to `spec.lease.heartbeatMaxSeconds` (3600 s) after its last step: a process below the worker's child that leads its own
   process group (`ps`), or its `log`, session transcript or subagent transcript changed since the lease's `at`.
   `SQUAD_HEARTBEAT_MAX_SEC` overrides that cap;
-- a process that is gone (`kill(pid, 0)` fails, or no pid): the same stop, ending `failed` with `the worker process
-  ended without writing its result`. Prints `<key>: died`.
+- a process that is gone (`kill(pid, 0)` fails, or no pid), with a session and a run (`task_id`), no `verdict.json` in that run, fewer than
+  `restart_max` restarts in `restarts.json`, and no earlier loss in that restart chain (its reason not yet in `_why`): the same
+  stop, ending `interrupted`, then back to `queued` (hold `lost`, reason `the worker process ended without writing its
+  result; back in the queue`, `prior_status: interrupted`, `failures` unchanged). Its next start resumes the session,
+  and `restarts.json` keeps the reason, so a second loss before a fresh start fails. Prints
+  `<key>: died, back in the queue`. Python ends it `failed` at once. The watch's own dead-pid step (a one-shot
+  `squad watch`, or a pass whose tick fails) applies the same rule;
+- any other process that is gone: the same stop, ending `failed` with `the worker process ended without writing its
+  result` (`failures` plus 1), or with the run's verdict when it has one. Prints `<key>: died`.
 
 A record the worker ended itself is not running, so `reap` leaves it as it is.
 

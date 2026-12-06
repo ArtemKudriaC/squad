@@ -108,6 +108,7 @@ pub fn failures(w: &Value, forge: &dyn Forge) -> f64 {
 }
 
 pub const DIED: &str = "the worker process ended without writing its result";
+pub const LOST: &str = "the worker process ended without writing its result; back in the queue";
 const FINISHED: [&str; 8] = [
     "done",
     "cancelled",
