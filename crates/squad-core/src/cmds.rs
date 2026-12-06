@@ -1258,6 +1258,124 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(())
     }
 
+    pub fn reopen(&self, p: &str, key: &str, reason: &str, ops: &dyn Ops) -> Result<Value, Exit> {
+        let reason = reason.trim();
+        if !slug(p, 61) || !slug(key, 81) || reason.is_empty() {
+            return Err(Exit(
+                "usage: squad reopen <project> <key> --reason <why>".into(),
+            ));
+        }
+        if !self.store.is_dir(p) {
+            return Err(Exit(format!("squad: {p}: no such project")));
+        }
+        let w = self.record(p, key);
+        if !w.truthy() {
+            return Err(Exit(format!("squad: card {key} of {p} has no worker")));
+        }
+        if let Some(card) = self.card(p, key) {
+            let res = card
+                .get("resolution")
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if matches!(res.as_str(), "wontfix" | "rejected") {
+                return Err(Exit(format!(
+                    "squad: card {key} has resolution: {res} and cannot be reopened"
+                )));
+            }
+        }
+        let status = text(&w, "status");
+        if status == "cancelled" {
+            return Err(Exit(format!(
+                "squad: card {key} is cancelled and cannot be reopened"
+            )));
+        }
+        if status == "stopped" {
+            let why = text(&w, "reason").to_ascii_lowercase();
+            if why.contains("reject") || why.contains("wontfix") {
+                return Err(Exit(format!(
+                    "squad: card {key} was rejected by the owner and cannot be reopened"
+                )));
+            }
+        }
+        if status != "done" {
+            return Err(Exit(format!(
+                "squad: card {key} has status {status}; only done cards can be reopened"
+            )));
+        }
+        let now_iso = iso(self.clock.now());
+        let mut data = without(&w, &["finished", "mr_url", "hold", "until"]);
+        for (k, v) in [
+            ("status", Value::str("queued")),
+            ("prior_status", Value::str("done")),
+            ("reason", Value::str(reason)),
+            ("queued_at", Value::str(&now_iso)),
+            ("pid", Value::Null),
+        ] {
+            data.set(k, v);
+        }
+        let updated = match fence::reopen(&self.store, &format!("{p}/workers/{key}.json"), data) {
+            Ok(v) => v,
+            Err(FenceError::Refused(why)) => {
+                return Err(Exit(format!("squad: {p}/{key}: reopen refused: {why}")))
+            }
+            Err(FenceError::Io(e)) => return Err(Exit(format!("squad: {p}/{key}: reopen: {e}"))),
+        };
+        let who = ops.actor();
+        let reopens = updated.get("reopens").cloned().unwrap_or(Value::int(1));
+        self.journal_event(
+            p,
+            key,
+            "reopened",
+            &who,
+            Value::str(reason),
+            vec![("prior_status", Value::str("done")), ("reopens", reopens)],
+        )?;
+        let mut q = self.queue(p);
+        let qf = format!("{p}/queue.json");
+        let missing = self.store.read(&qf).is_err();
+        let added = if !q.iter().any(|e| e.key == key) {
+            let prio = self
+                .card(p, key)
+                .and_then(|c| c.get("priority").and_then(|s| s.parse::<i64>().ok()))
+                .unwrap_or(0);
+            q.push(crate::queue::Entry {
+                project: p.into(),
+                key: key.into(),
+                priority: prio,
+                queued_at: now_iso,
+                kind: "reopened".into(),
+                text: reason.into(),
+            });
+            true
+        } else {
+            false
+        };
+        if added || missing {
+            let entries: Vec<Value> = q
+                .iter()
+                .map(|e| {
+                    Value::Obj(vec![
+                        ("project".into(), Value::str(&e.project)),
+                        ("key".into(), Value::str(&e.key)),
+                        ("priority".into(), Value::int(e.priority)),
+                        ("queued_at".into(), Value::str(&e.queued_at)),
+                        (
+                            "blocker".into(),
+                            Value::Obj(vec![
+                                ("kind".into(), Value::str(&e.kind)),
+                                ("text".into(), Value::str(&e.text)),
+                            ]),
+                        ),
+                    ])
+                })
+                .collect();
+            self.save(&qf, &Value::Arr(entries))?;
+        }
+        self.rejoin(p, key, ops)?;
+        Ok(updated)
+    }
+
     pub fn end(
         &self,
         p: &str,

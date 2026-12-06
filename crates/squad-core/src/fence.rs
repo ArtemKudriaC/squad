@@ -154,6 +154,31 @@ pub fn put<S: Store>(
     Ok(data)
 }
 
+pub fn reopen<S: Store>(store: &S, path: &str, mut data: Value) -> Result<Value, FenceError> {
+    let _lock = store.lock(path)?;
+    let cur = read(store, path);
+    let status = cur.get("status").and_then(Value::as_str);
+    if status != Some("done") {
+        let name = status.unwrap_or("no record");
+        return Err(FenceError::Refused(format!(
+            "cannot reopen: status is {name}, expected done"
+        )));
+    }
+    data.set("status", Value::str("queued"));
+    let reopens = plus_one(cur.get("reopens").filter(|v| v.truthy()));
+    data.set("reopens", reopens);
+    if data.get("failures").is_none() {
+        let failures = cur
+            .get("failures")
+            .filter(|v| v.truthy())
+            .cloned()
+            .unwrap_or_else(|| Value::int(0));
+        data.set("failures", failures);
+    }
+    store.write(path, dumps(&data, Some(1)).as_bytes())?;
+    Ok(data)
+}
+
 fn plus_one(v: Option<&Value>) -> Value {
     match v {
         None => Value::int(1),
