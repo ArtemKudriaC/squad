@@ -39,8 +39,8 @@ fn main() -> ExitCode {
         Some("record") => record(&a),
         Some("work") => work(&a),
         Some(
-            cmd @ ("run" | "end" | "tell" | "inbox" | "watch" | "post" | "read" | "react"
-            | "resolve" | "settle"),
+            cmd @ ("run" | "end" | "reopen" | "tell" | "inbox" | "watch" | "post" | "read"
+            | "react" | "resolve" | "settle"),
         ) => board_cmd(cmd, a.clone()),
         Some("tick") => tick(&a),
         Some("context") => context(&a),
@@ -1072,6 +1072,21 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
             }
             let reason = a[4..].join(" ");
             match engine.end(&p, &a[2], &a[3], reason.trim(), &host, &ops) {
+                Ok(r) => println!("{}", dumps(&r, None)),
+                Err(e) => return fail(e),
+            }
+        }
+        "reopen" => {
+            if a.len() < 5 || a[3] != "--reason" {
+                eprintln!("usage: squad reopen <project> <key> --reason <why>");
+                return ExitCode::from(2);
+            }
+            let reason = a[4..].join(" ");
+            if reason.trim().is_empty() {
+                eprintln!("usage: squad reopen <project> <key> --reason <why>");
+                return ExitCode::from(2);
+            }
+            match engine.reopen(&p, &a[2], reason.trim(), &ops) {
                 Ok(r) => println!("{}", dumps(&r, None)),
                 Err(e) => return fail(e),
             }
