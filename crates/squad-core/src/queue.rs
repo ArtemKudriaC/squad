@@ -447,7 +447,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .list(&format!("{p}/workers"))?
             .iter()
             .filter_map(|f| f.strip_suffix(".json"))
-            .filter(|k| text(&self.record(p, k), "status") == "running")
+            .filter(|k| matches!(text(&self.record(p, k), "status"), "running" | "stopping"))
             .map(String::from)
             .collect();
         if running.is_empty() {

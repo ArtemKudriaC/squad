@@ -160,6 +160,7 @@ fn ready_to_start(root: &Path, status: &str, task: &str) -> (PathBuf, PathBuf) {
     )
     .unwrap();
     fs::write(state.join("SQUAD.md"), "# p\nrepos: r\n").unwrap();
+    fs::write(state.join("watch.pid"), format!("{}\n", std::process::id())).unwrap();
     let seen = root.join("seen");
     let worker = root.join("worker");
     fs::write(
