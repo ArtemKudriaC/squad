@@ -3,6 +3,7 @@ use crate::config::Machine;
 use crate::engine::setting;
 use crate::fence::{self, FenceError, Want};
 use crate::json::{dumps, parse, py_float, Value};
+use crate::result::{DIED, LOST};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
@@ -128,7 +129,6 @@ pub const DIGEST_WAIT_SEC: f64 = 2.0 * 3600.0;
 pub const TICK_SEC: f64 = 60.0;
 pub(crate) const PROJECT_CAP: (i64, i64, i64) = (3, 1, 10);
 pub const MACHINE_CAP: (i64, i64, i64) = (6, 1, 20);
-const DIED: &str = "the worker process ended without writing its result";
 pub(crate) const DEAD_ENDS: [&str; 2] = ["cancelled", "needs_owner"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -493,7 +493,8 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 }
                 let why = format!("lease lost: no step since its lease ran out at {until}");
                 if self.stop_worker(p, &key, &w, "interrupted", &why, host)? {
-                    self.requeue(p, &key, "lease", &format!("{why}; back in the queue"), now)?;
+                    let back = format!("{why}; back in the queue");
+                    self.requeue(p, &key, "lease", &back, now, None)?;
                     self.store.take(&lf)?;
                     self.emit(
                         p,
@@ -517,6 +518,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             let pid = w.get("pid").and_then(Value::as_f64);
             if !pid.is_some_and(|pid| host.launch.alive(pid as i64)) {
+                if let Some(back) = self.lost_back(p, &key, &w, lim.restart_max, host)? {
+                    if back {
+                        steps.push(Step::Note(format!("{key}: died, back in the queue")));
+                    }
+                    continue;
+                }
                 let (end, why) = crate::result::ended(&w, DIED, &self.in_runs(p, host.forge));
                 self.stop_worker(p, &key, &w, end, &why, host)?;
                 steps.push(Step::Note(format!("{key}: died")));
@@ -622,9 +629,60 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
     }
 
-    fn requeue(&self, p: &str, key: &str, hold: &str, reason: &str, now: f64) -> io::Result<()> {
+    pub(crate) fn lost_back(
+        &self,
+        p: &str,
+        key: &str,
+        w: &Value,
+        restart_max: f64,
+        host: &Host,
+    ) -> io::Result<Option<bool>> {
+        if !self.lost_once(p, key, w, restart_max, host) {
+            return Ok(None);
+        }
+        if !self.stop_worker(p, key, w, "interrupted", DIED, host)? {
+            return Ok(Some(false));
+        }
+        let kept = w.get("failures").cloned().unwrap_or(Value::int(0));
+        let now = self.clock.now();
+        Ok(Some(self.requeue(
+            p,
+            key,
+            "lost",
+            LOST,
+            now,
+            Some(&kept),
+        )?))
+    }
+
+    fn lost_once(&self, p: &str, key: &str, w: &Value, restart_max: f64, host: &Host) -> bool {
+        let restarts = fence::read(&self.store, &format!("{p}/restarts.json"));
+        let n = restarts.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        let lost_before = matches!(
+            restarts.get("_why").and_then(|w| w.get(key)),
+            Some(Value::Arr(a)) if a.iter().any(|r| r.as_str() == Some(LOST))
+        );
+        !text(w, "session").is_empty()
+            && !text(w, "task_id").is_empty()
+            && !crate::result::judged(w, &self.in_runs(p, host.forge))
+            && n < restart_max
+            && !lost_before
+    }
+
+    fn requeue(
+        &self,
+        p: &str,
+        key: &str,
+        hold: &str,
+        reason: &str,
+        now: f64,
+        failures: Option<&Value>,
+    ) -> io::Result<bool> {
         let w = self.record(p, key);
         let mut data = without(&w, &["finished"]);
+        if let Some(n) = failures {
+            data.set("failures", n.clone());
+        }
         for (k, v) in [
             ("status", Value::str("queued")),
             ("hold", Value::str(hold)),
@@ -643,7 +701,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             &[mine("dispatch"), mine("attempt")],
         ) {
             Err(FenceError::Io(e)) => return Err(e),
-            Err(FenceError::Refused(_)) => return Ok(()),
+            Err(FenceError::Refused(_)) => return Ok(false),
             Ok(_) => {}
         }
         let mut q = self.queue(p);
@@ -660,7 +718,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             self.store
                 .write(&format!("{p}/queue.json"), all.as_bytes())?;
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn ended_early(&self, p: &str, w: &Value, host: &Host) -> bool {

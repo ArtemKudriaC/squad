@@ -1241,13 +1241,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if !self.put(p, &key, data, &attempt_of(w))? {
             return Ok(());
         }
+        self.rejoin(p, &key, ops)
+    }
+
+    fn rejoin(&self, p: &str, key: &str, ops: &dyn Ops) -> io::Result<()> {
         {
             let _run = self.store.lock(&format!("{p}/run"))?;
             let mut b = match self.open_batch(p)? {
                 Some(b) => b,
                 None => self.new_batch(p)?,
             };
-            Self::join_batch(&mut b, std::slice::from_ref(&key));
+            Self::join_batch(&mut b, &[key.to_string()]);
             self.save_batch(p, &b)?;
         }
         ops.watcher(p);
@@ -2580,6 +2584,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 continue;
             }
             if !pid_of(w.get("pid")).is_some_and(|n| ops.alive(n)) {
+                let max = self.config_or_default(p).limits.restart_max;
+                if let Some(back) = self.lost_back(p, &k, &w, max, host)? {
+                    if back {
+                        self.rejoin(p, &k, ops)?;
+                        out.push(format!("{k}: died, back in the queue"));
+                    }
+                    continue;
+                }
                 let why = crate::result::DIED;
                 let (end, why) = crate::result::ended(&w, why, &self.in_runs(p, host.forge));
                 if self.stop_attempt(p, &w, end, &why, host)? {
