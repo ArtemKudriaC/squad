@@ -375,6 +375,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn enqueue(&self, p: &str, key: &str, host: &Host) -> io::Result<Step> {
+        if !self.project_initialized(p) {
+            return Ok(Step::Refused(
+                key.into(),
+                format!("project {p} is not initialized (no {p}/SQUAD.md or {p}/squad.yaml)"),
+            ));
+        }
         let merged = self.merged_before_lock(p, Some(key), host);
         let _run = self.store.lock(&format!("{p}/run"))?;
         let _slots = self.store.lock("slots")?;
@@ -429,6 +435,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn tick(&self, p: &str, host: &Host) -> io::Result<Vec<Step>> {
+        if !self.project_initialized(p) {
+            return Ok(Vec::new());
+        }
         let mut steps = self.reap(p, host)?;
         if self.queue(p).is_empty() {
             return Ok(steps);

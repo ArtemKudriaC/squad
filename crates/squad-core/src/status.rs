@@ -248,8 +248,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .cloned()
                 .unwrap_or(Value::Arr(Vec::new())),
         );
-        self.store
-            .write(&state_file, crate::json::dumps(&state, Some(1)).as_bytes())?;
+        if self.project_initialized(p) {
+            self.store
+                .write(&state_file, crate::json::dumps(&state, Some(1)).as_bytes())?;
+        }
         Ok(state)
     }
 
