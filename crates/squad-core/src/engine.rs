@@ -159,6 +159,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(cfg)
     }
 
+    pub fn project_initialized(&self, p: &str) -> bool {
+        self.store.read(&format!("{p}/SQUAD.md")).is_ok()
+            || self.store.read(&format!("{p}/squad.yaml")).is_ok()
+            || self.store.read(&format!("{p}/applied/squad.yaml")).is_ok()
+            || self.store.is_dir(&format!("{p}/cards"))
+            || self.store.is_dir(&format!("{p}/workers"))
+    }
+
     pub fn config_or_default(&self, p: &str) -> Config {
         let cfg = self.project(p).map(|(c, _, _)| c).unwrap_or_default();
         let limits = cfg.limits.with_valid_env(&|name| std::env::var(name).ok());

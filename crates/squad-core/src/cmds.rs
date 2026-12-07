@@ -646,6 +646,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         host: &Host,
         ops: &dyn Ops,
     ) -> io::Result<Vec<String>> {
+        if !self.project_initialized(p) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("project {p} is not initialized (no {p}/SQUAD.md or {p}/squad.yaml)"),
+            ));
+        }
         let run = self.store.lock(&format!("{p}/run"))?;
         let mut out = self.start_cards(p, keys, host, ops)?;
         for k in keys {
@@ -1395,6 +1401,100 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         self.rejoin(p, key, ops)?;
         Ok(updated)
+    }
+
+    pub fn gc(&self, days: u64, apply: bool) -> io::Result<Value> {
+        let cutoff = self.clock.now() - (days as f64) * 86_400.0;
+        let mut total_archived: i64 = 0;
+        let mut total_locks: i64 = 0;
+        let mut projects_out = Vec::new();
+        for p in self.store.list("")? {
+            if p.starts_with('.') || !self.store.is_dir(&p) {
+                continue;
+            }
+            let wdir = format!("{p}/workers");
+            let files = self.store.list(&wdir).unwrap_or_default();
+            let mut archived_keys: Vec<String> = Vec::new();
+            let mut removed_locks: i64 = 0;
+            for f in &files {
+                let Some(key) = f.strip_suffix(".json") else {
+                    continue;
+                };
+                let path = format!("{wdir}/{f}");
+                let w = fence::read(&self.store, &path);
+                let st = text(&w, "status");
+                if !matches!(st, "done" | "cancelled" | "failed") {
+                    continue;
+                }
+                let ts_str = ["finished", "updated", "started"]
+                    .into_iter()
+                    .map(|k| text(&w, k))
+                    .find(|s| !s.is_empty())
+                    .unwrap_or("");
+                let ts = iso_epoch(ts_str);
+                if ts <= 0.0 || ts >= cutoff {
+                    continue;
+                }
+                archived_keys.push(key.to_string());
+                if apply {
+                    if let Ok(raw) = self.store.read(&path) {
+                        self.store.write(&format!("{wdir}/.archive/{f}"), &raw)?;
+                        let _ = self.store.take(&path)?;
+                    }
+                }
+            }
+            for f in &files {
+                let Some(base) = f.strip_suffix(".lock") else {
+                    continue;
+                };
+                let lock_path = format!("{wdir}/{f}");
+                let bytes = match self.store.read(&lock_path) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                };
+                if !bytes.is_empty() {
+                    continue;
+                }
+                let target_key = base.strip_suffix(".json").unwrap_or(base);
+                let target_missing = !files.iter().any(|x| x == base)
+                    || archived_keys.iter().any(|k| k == target_key);
+                if target_missing {
+                    removed_locks += 1;
+                    if apply {
+                        let _ = self.store.take(&lock_path)?;
+                    }
+                }
+            }
+            if apply && !archived_keys.is_empty() {
+                let sf = format!("{p}/state.json");
+                let mut state = fence::read(&self.store, &sf);
+                if let Some(Value::Arr(rows)) = state.get("workers").cloned() {
+                    let kept: Vec<Value> = rows
+                        .into_iter()
+                        .filter(|r| !archived_keys.iter().any(|k| k == text(r, "key")))
+                        .collect();
+                    state.set("workers", Value::Arr(kept));
+                    self.store
+                        .write(&sf, crate::json::dumps(&state, Some(1)).as_bytes())?;
+                }
+            }
+            total_archived += archived_keys.len() as i64;
+            total_locks += removed_locks;
+            if !archived_keys.is_empty() || removed_locks > 0 {
+                projects_out.push(Value::Obj(vec![
+                    ("project".into(), Value::str(&p)),
+                    ("archived".into(), Value::int(archived_keys.len() as i64)),
+                    ("locks_removed".into(), Value::int(removed_locks)),
+                ]));
+            }
+        }
+        Ok(Value::Obj(vec![
+            ("days".into(), Value::int(days as i64)),
+            ("apply".into(), Value::Bool(apply)),
+            ("archived".into(), Value::int(total_archived)),
+            ("locks_removed".into(), Value::int(total_locks)),
+            ("projects".into(), Value::Arr(projects_out)),
+        ]))
     }
 
     pub fn end(

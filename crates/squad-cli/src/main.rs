@@ -66,10 +66,11 @@ fn main() -> ExitCode {
         }
         Some("undo") if a.len() == 2 => undo(&a[1]),
         Some("chief") if a.len() == 1 || a.len() == 2 && a[1] == "--once" => chief(a.len() == 2),
+        Some("gc") => gc(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -359,9 +360,25 @@ fn commands() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn normalize_squad_root(p: PathBuf) -> PathBuf {
+    let is_squad = p.file_name().and_then(|s| s.to_str()) == Some("squad");
+    let is_claude = p
+        .parent()
+        .and_then(|d| d.file_name())
+        .and_then(|s| s.to_str())
+        == Some(".claude");
+    if is_squad && is_claude {
+        match p.parent().and_then(Path::parent) {
+            Some(base) if !base.as_os_str().is_empty() => return base.to_path_buf(),
+            _ => return PathBuf::from("."),
+        }
+    }
+    p
+}
+
 fn state_root() -> Option<PathBuf> {
     if let Some(r) = env::var_os("SQUAD_ROOT").filter(|r| !r.is_empty()) {
-        return Some(PathBuf::from(r));
+        return Some(normalize_squad_root(PathBuf::from(r)));
     }
     let exe = env::current_exe().ok()?.canonicalize().ok()?;
     let cwd = env::current_dir().ok()?;
@@ -371,6 +388,44 @@ fn state_root() -> Option<PathBuf> {
             .find(|d| d.join(STATE_DIR).is_dir())
             .map(PathBuf::from)
     })
+}
+
+fn gc(a: &[String]) -> ExitCode {
+    let (mut days, mut apply, mut i) = (14u64, false, 1usize);
+    while i < a.len() {
+        match a[i].as_str() {
+            "--apply" => {
+                apply = true;
+                i += 1;
+            }
+            "--days" => {
+                let Some(val) = a.get(i + 1).and_then(|s| s.parse::<u64>().ok()) else {
+                    eprintln!("usage: squad gc [--days <n>] [--apply]");
+                    return ExitCode::from(2);
+                };
+                days = val;
+                i += 2;
+            }
+            _ => {
+                eprintln!("usage: squad gc [--days <n>] [--apply]");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.gc(days, apply) {
+        Ok(out) => {
+            println!("{}", dumps(&out, Some(1)));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("squad: gc: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn tick(a: &[String]) -> ExitCode {
