@@ -517,6 +517,24 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(out)
     }
 
+    pub fn reap_stale_coordinator_lock(&self, ops: &dyn Ops) -> io::Result<bool> {
+        let lf = "coordinator.lock";
+        if self.store.read(lf).is_err() {
+            return Ok(false);
+        }
+        let _guard = self.store.lock(lf)?;
+        let holder = fence::read(&self.store, lf);
+        if !holder.truthy() {
+            return Ok(false);
+        }
+        let alive = pid_of(holder.get("pid")).is_some_and(|n| ops.alive(n));
+        if alive {
+            return Ok(false);
+        }
+        let _ = self.store.take(lf)?;
+        Ok(true)
+    }
+
     fn start_coordinator(
         &self,
         p: &str,
@@ -535,6 +553,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "coordinator: one runs for {} (pid {pid}); {p} waits for the next pass",
                 text(&holder, "project")
             ));
+        }
+        if holder.truthy() {
+            let _ = self.store.take(lf);
         }
         let pid = ops
             .coordinator(p, &cfg.coordinator, &wake::prompt(p, files))
@@ -1397,7 +1418,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 OUTCOMES.join(", ")
             )));
         }
-        if matches!(what, "fail" | "block") && reason.is_empty() {
+        if matches!(what, "fail" | "block") && reason.trim().is_empty() {
             return Err(Exit(format!("squad: {what} needs its reason")));
         }
         if what == "cancel" && !boss.contains(&who) {
@@ -2672,6 +2693,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         lead: Value,
     ) -> io::Result<Vec<String>> {
         let now = self.clock.now();
+        let _ = self.reap_stale_coordinator_lock(ops);
         let wf = format!("{p}/watch.json");
         let mut seen = fence::read(&self.store, &wf);
         self.slept(p, &mut seen, now)?;

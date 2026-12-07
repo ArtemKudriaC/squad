@@ -472,7 +472,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
             };
             let asks: Vec<&Value> = new
                 .iter()
-                .filter(|e| mentions_owner(e) && text(e, "actor") != "owner")
+                .filter(|e| {
+                    mentions_owner(e)
+                        && text(e, "actor") != "owner"
+                        && !(text(e, "type") == "state"
+                            && text(e, "text") == "approved by the owner: merged in the forge")
+                })
                 .collect();
             let unmerged = |e: &&Value| {
                 let links = mr_links(text(e, "text"));

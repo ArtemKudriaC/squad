@@ -69,13 +69,15 @@ pub fn configs(file: &Path, units: &Units) -> (Option<Machine>, Vec<Row>) {
         Err(e) => return (None, vec![Row::bad_file(e)]),
     };
     let mut rows = Vec::new();
+    let mut seen_roots = Vec::new();
     for p in &m.projects {
         // ponytail: a project's state dir is <path>/.claude/squad/<name>, as setup writes it; a project that names it otherwise is not checked.
         let dir = units.resolve(&units.base, &p.path);
-        let f = dir.join(STATE_DIR).join(&p.name).join("squad.yaml");
+        let state_root = dir.join(STATE_DIR);
+        let f = state_root.join(&p.name).join("squad.yaml");
         let at = f.display().to_string();
         let checked = match fs::read_to_string(&f) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(ConfigError {
                 file: at,
                 line: 0,
@@ -86,6 +88,41 @@ pub fn configs(file: &Path, units: &Units) -> (Option<Machine>, Vec<Row>) {
                 .map_err(|e| e.in_file(at)),
         };
         rows.extend(checked.err().map(Row::bad_file));
+        let pid_file = state_root.join(&p.name).join("watch.pid");
+        if let Ok(raw) = fs::read_to_string(&pid_file) {
+            if let Ok(pid) = raw.trim().parse::<i64>() {
+                if !crate::pid_alive(pid) {
+                    let fix = format!("run `squad watch {} --loop`", p.name);
+                    rows.push(Row::fail(
+                        format!("{}:watch.pid", p.name),
+                        format!("dead watchdog (pid {pid})"),
+                        Some(&fix),
+                    ));
+                }
+            }
+        }
+        if !seen_roots.contains(&state_root) {
+            seen_roots.push(state_root.clone());
+            let lock_file = state_root.join("coordinator.lock");
+            if let Ok(raw) = fs::read_to_string(&lock_file) {
+                if let Ok(v) = squad_core::json::parse(&raw) {
+                    if let Some(pid) = v
+                        .get("pid")
+                        .and_then(Value::as_f64)
+                        .filter(|n| *n > 0.0)
+                        .map(|n| n as i64)
+                    {
+                        if !crate::pid_alive(pid) {
+                            rows.push(Row::fail(
+                                "coordinator.lock".into(),
+                                format!("stale coordinator lock (dead pid {pid})"),
+                                Some("run `squad watch` or remove the stale lock"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
     (Some(m), rows)
 }
