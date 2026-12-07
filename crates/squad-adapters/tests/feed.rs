@@ -316,3 +316,59 @@ fn an_answered_question_on_a_card_lets_its_queue_dead_end_show_again() {
     );
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn needs_you_auto_closes_done_and_cancelled_cards() {
+    let dir = tmp("terminal-auto-close");
+    fs::create_dir_all(dir.join("p/workers")).unwrap();
+    fs::create_dir_all(dir.join("p/cards")).unwrap();
+    fs::write(
+        dir.join("p/workers/c-done.json"),
+        r#"{"key": "c-done", "status": "done"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("p/workers/c-cancel.json"),
+        r#"{"key": "c-cancel", "status": "cancelled"}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("p/workers/c-open.json"),
+        r#"{"key": "c-open", "status": "running"}"#,
+    )
+    .unwrap();
+    for k in ["c-done", "c-cancel", "c-open"] {
+        fs::write(
+            dir.join(format!("p/cards/{k}.events.jsonl")),
+            format!(
+                r#"{{"n": 1, "ts": "2026-12-06T10:00:00Z", "thread": "{k}", "actor": "worker-{k}", "type": "outcome", "outcome": "block", "text": "need input", "mentions": ["owner"]}}"#
+            ) + "\n",
+        )
+        .unwrap();
+    }
+    let e = files(&dir);
+    let mut q = ask("p", "stale question on done card");
+    q.card = "c-done".into();
+    e.ask(&q).unwrap();
+    assert_eq!(
+        ids(&e),
+        [("p".to_string(), vec!["thread:p/c-open".to_string()])]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn merged_in_forge_state_event_never_creates_owner_mention() {
+    let dir = tmp("merged-forge-no-mention");
+    fs::create_dir_all(dir.join("p/cards")).unwrap();
+    fs::write(
+        dir.join("p/cards/c1.events.jsonl"),
+        r#"{"n": 1, "ts": "2026-12-06T10:00:00Z", "thread": "c1", "actor": "squad", "type": "state", "text": "approved by the owner: merged in the forge", "mentions": ["owner"]}"#
+            .to_string()
+            + "\n",
+    )
+    .unwrap();
+    let e = files(&dir);
+    assert!(ids(&e).is_empty(), "got {:?}", ids(&e));
+    let _ = fs::remove_dir_all(&dir);
+}

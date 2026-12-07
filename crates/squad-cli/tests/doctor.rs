@@ -440,3 +440,30 @@ fn usage_errors_exit_2() {
         assert_eq!(squad(&home, "launchd", args).status.code(), Some(2));
     }
 }
+
+#[test]
+fn doctor_reports_dead_watchdog_and_stale_coordinator_lock() {
+    let home = tmp("dead-watch");
+    fs::write(home.join(".config/squad/machine.yaml"), MACHINE).unwrap();
+    fs::write(
+        home.join("work/acme/.claude/squad/acme/watch.pid"),
+        "999999\n",
+    )
+    .unwrap();
+    fs::write(
+        home.join("work/acme/.claude/squad/coordinator.lock"),
+        r#"{"pid": 999999, "project": "acme"}"#,
+    )
+    .unwrap();
+    let o = squad(&home, "launchd", &["doctor"]);
+    let text = out(&o);
+    assert!(
+        text.contains("FAIL acme:watch.pid: dead watchdog (pid 999999)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("FAIL coordinator.lock: stale coordinator lock (dead pid 999999)"),
+        "{text}"
+    );
+    assert_eq!(o.status.code(), Some(1));
+}

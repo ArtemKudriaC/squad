@@ -143,6 +143,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
     }
 
+    fn card_terminal(&self, p: &str, card: &str) -> bool {
+        if p.is_empty() || card.is_empty() {
+            return false;
+        }
+        let w = crate::fence::read(&self.store, &format!("{p}/workers/{card}.json"));
+        matches!(text(&w, "status"), "done" | "cancelled")
+    }
+
     pub fn needs_you(&self) -> io::Result<Value> {
         let lines = self.feed()?;
         let mut items: Vec<Value> = Vec::new();
@@ -162,7 +170,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .find(|l| text(l, "id") == id && l.get("status").is_some())
                 .map_or("open", |l| text(l, "status"))
         };
-        items.retain(|i| status(i) == "open");
+        items.retain(|i| {
+            status(i) == "open" && !self.card_terminal(text(i, "project"), text(i, "card"))
+        });
         for p in self.store.list("")? {
             if !self.store.is_dir(&p) {
                 continue;
@@ -196,7 +206,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 items.push(item(id, &at, &p, &key, Step::Waiting(e).to_string()));
             }
         }
-        items.retain(|i| status(i) == "open");
+        items.retain(|i| {
+            status(i) == "open" && !self.card_terminal(text(i, "project"), text(i, "card"))
+        });
         items.sort_by(|a, b| text(a, "ts").cmp(text(b, "ts")));
         let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
         for i in items {

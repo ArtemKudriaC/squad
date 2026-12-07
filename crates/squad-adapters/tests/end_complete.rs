@@ -63,8 +63,8 @@ impl Launch for FakeLaunch {
         self.started.lock().unwrap().push(key.into());
         Ok(4242)
     }
-    fn alive(&self, _pid: i64) -> bool {
-        true
+    fn alive(&self, pid: i64) -> bool {
+        pid != 999999
     }
     fn kill(&self, pid: i64) {
         self.killed.lock().unwrap().push(pid);
@@ -86,8 +86,8 @@ impl Ops for As {
     fn pid(&self) -> u32 {
         1
     }
-    fn alive(&self, _pid: i64) -> bool {
-        true
+    fn alive(&self, pid: i64) -> bool {
+        pid != 999999
     }
     fn main_red(&self, _repo: &str) -> Option<Value> {
         None
@@ -359,4 +359,33 @@ fn a_running_card_that_moved_on_during_the_stop_is_not_completed() {
     let out = w.end("owner", "a", "complete").unwrap();
     assert!(!s(&out, "message").contains("is done"), "{out:?}");
     assert_eq!(w.raw("a"), next, "the new attempt's record was overwritten");
+}
+
+#[test]
+fn end_block_refuses_whitespace_only_reason_and_reaps_stale_coordinator_lock() {
+    let w = World::new("block-ws-coord");
+    w.card("a", "");
+    w.worker("a", r#"{"key": "a", "status": "running"}"#);
+    let e = w.engine(T0);
+    let ops = As("owner".into());
+    let err = e
+        .end("p", "a", "block", "   \t\n ", &w.host(), &ops)
+        .unwrap_err();
+    assert_eq!(err.0, "squad: block needs its reason");
+
+    fs::write(
+        w.dir.join("coordinator.lock"),
+        r#"{"pid": 999999, "project": "p"}"#,
+    )
+    .unwrap();
+    assert!(e.reap_stale_coordinator_lock(&ops).unwrap());
+    assert!(!w.dir.join("coordinator.lock").exists());
+
+    fs::write(
+        w.dir.join("coordinator.lock"),
+        r#"{"pid": 42, "project": "p"}"#,
+    )
+    .unwrap();
+    assert!(!e.reap_stale_coordinator_lock(&ops).unwrap());
+    assert!(w.dir.join("coordinator.lock").exists());
 }
