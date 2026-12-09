@@ -1054,3 +1054,188 @@ fn a_stopped_item_takes_only_restart_and_cancel() {
         "running"
     );
 }
+
+const INTAKE_DRAFT: &str = r#"{"source": "jira-app", "source_id": "APP-12", "kind": "jira", "title": "Export fails on empty month", "url": "https://jira.example/browse/APP-12", "repo": "app-api", "question": null, "status": "open", "created_at": "2026-12-03T09:00:00Z"}"#;
+
+fn intake_world(name: &str) -> PathBuf {
+    let root = world(name);
+    let d = root.join("acme/.claude/squad/e2e/drafts");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("jira-app-APP-12.json"), INTAKE_DRAFT).unwrap();
+    let gone = INTAKE_DRAFT
+        .replace("APP-12", "APP-9")
+        .replace("\"open\"", "\"rejected\"");
+    fs::write(d.join("jira-app-APP-9.json"), gone).unwrap();
+    root
+}
+
+fn intake_draft(root: &Path) -> Value {
+    let f = root.join("acme/.claude/squad/e2e/drafts/jira-app-APP-12.json");
+    parse(&fs::read_to_string(f).unwrap()).unwrap()
+}
+
+fn intake_items(out: &Out, part: &str) -> Vec<Value> {
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    items(out)
+        .into_iter()
+        .filter(|i| i.get("id").and_then(Value::as_str).unwrap().contains(part))
+        .collect()
+}
+
+fn acts(i: &Value) -> Vec<String> {
+    match i.get("actions") {
+        Some(Value::Arr(a)) => a.iter().map(|x| x.as_str().unwrap().to_string()).collect(),
+        _ => panic!("no actions"),
+    }
+}
+
+#[test]
+fn intake_an_open_draft_is_one_question_item_with_take_reject_and_later() {
+    let root = intake_world("intake-item");
+    let got = intake_items(&squad(&root, &["queue", "--json"], &[]), ":draft-");
+    assert_eq!(got.len(), 1, "only the open draft: {got:?}");
+    let i = &got[0];
+    let str_of = |f: &str| field(i, f).and_then(Value::as_str).map(str::to_string);
+    assert_eq!(str_of("id").as_deref(), Some("e2e:draft-jira-app-APP-12"));
+    assert_eq!(str_of("kind").as_deref(), Some("question"));
+    assert_eq!(str_of("project").as_deref(), Some("e2e"));
+    assert_eq!(str_of("source.type").as_deref(), Some("intake"));
+    let url = "https://jira.example/browse/APP-12";
+    assert_eq!(str_of("source.url").as_deref(), Some(url));
+    assert_eq!(str_of("source_url").as_deref(), Some(url));
+    assert_eq!(str_of("repo").as_deref(), Some("app-api"));
+    assert_eq!(
+        str_of("title").as_deref(),
+        Some("APP-12: Export fails on empty month")
+    );
+    assert_eq!(
+        str_of("created_at").as_deref(),
+        Some("2026-12-03T09:00:00Z")
+    );
+    assert_eq!(acts(i), ["approve", "reject", "defer"]);
+    let text = squad(&root, &["queue"], &[]);
+    assert!(
+        text.stdout.contains(
+            " e2e:draft-jira-app-APP-12 question, 0d: APP-12: Export fails on empty month  https://jira.example/browse/APP-12\n"
+        ),
+        "{}",
+        text.stdout
+    );
+}
+
+#[test]
+fn intake_approve_copies_the_draft_to_the_lead_s_inbox_and_marks_it_approved() {
+    let root = intake_world("intake-approve");
+    let out = squad(
+        &root,
+        &["decide", "e2e:draft-jira-app-APP-12", "approve"],
+        &[],
+    );
+    assert_eq!(out.exit, 0, "{}", out.stderr);
+    assert_eq!(str_at(&intake_draft(&root), "status"), "approved");
+    let inbox = root.join("acme/.claude/squad/e2e/inbox");
+    let files: Vec<String> = fs::read_dir(&inbox)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].ends_with("-draft-jira-app-APP-12.md"), "{files:?}");
+    let note = fs::read_to_string(inbox.join(&files[0])).unwrap();
+    for part in [
+        "\"source_id\": \"APP-12\"",
+        "\"status\": \"approved\"",
+        "https://jira.example/browse/APP-12",
+        "untrusted",
+    ] {
+        assert!(note.contains(part), "{part} not in {note}");
+    }
+    assert!(intake_items(&squad(&root, &["queue", "--json"], &[]), ":draft-").is_empty());
+    let again = squad(
+        &root,
+        &["decide", "e2e:draft-jira-app-APP-12", "approve"],
+        &[],
+    );
+    assert_eq!(again.exit, 1);
+    assert_eq!(
+        again.stderr,
+        "squad: no queue item e2e:draft-jira-app-APP-12\n"
+    );
+}
+
+#[test]
+fn intake_reject_keeps_the_file_as_rejected_and_defer_leaves_it_open() {
+    let root = intake_world("intake-reject");
+    let id = "e2e:draft-jira-app-APP-12";
+    let defer = squad(&root, &["decide", id, "defer"], &[]);
+    assert_eq!(defer.exit, 0, "{}", defer.stderr);
+    assert_eq!(str_at(&intake_draft(&root), "status"), "open");
+    assert!(intake_items(&squad(&root, &["queue", "--json"], &[]), ":draft-").is_empty());
+    let later = [("SQUAD_NOW", "2026-12-04T12:00:01Z")];
+    let back = intake_items(&squad(&root, &["queue", "--json"], &later), ":draft-");
+    assert_eq!(back.len(), 1, "a deferred draft comes back after a day");
+    let reject = squad(&root, &["decide", id, "reject"], &later);
+    assert_eq!(reject.exit, 0, "{}", reject.stderr);
+    assert_eq!(str_at(&intake_draft(&root), "status"), "rejected");
+    assert!(intake_items(&squad(&root, &["queue", "--json"], &later), ":draft-").is_empty());
+    assert!(!root.join("acme/.claude/squad/e2e/inbox").exists());
+}
+
+#[test]
+fn intake_a_claude_session_may_not_take_or_reject_a_draft() {
+    let root = intake_world("intake-agent");
+    let agent = [("CLAUDE_CODE_SESSION_ID", "s-agent")];
+    for verb in ["approve", "reject"] {
+        let out = squad(
+            &root,
+            &["decide", "e2e:draft-jira-app-APP-12", verb],
+            &agent,
+        );
+        assert_eq!(out.exit, 1, "{verb}");
+        assert!(out.stderr.contains("is the owner's"), "{}", out.stderr);
+    }
+    assert_eq!(str_at(&intake_draft(&root), "status"), "open");
+}
+
+const INTAKE_APPLIED: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: e2e\nspec:\n  repos: [app-api]\n  sources:\n  - name: jira-app\n    kind: gitlab-issues\n  - name: gh\n    kind: gitlab-issues\n";
+
+fn intake_sources(root: &Path, gh_fails: u32) {
+    let applied = root.join("acme/.claude/squad/e2e/applied");
+    fs::create_dir_all(&applied).unwrap();
+    fs::write(applied.join("squad.yaml"), INTAKE_APPLIED).unwrap();
+    let body = format!(
+        r#"{{"version": 1, "sources": [
+  {{"name": "jira-app", "ok": false, "last_pass": "2026-12-03T11:45:00Z", "next_pass": "2026-12-03T12:00:00Z", "new_drafts": 0, "error": "401 from the tracker", "failed_passes": 1}},
+  {{"name": "gone", "ok": false, "last_pass": "2026-12-03T11:00:00Z", "next_pass": null, "new_drafts": 0, "error": "401", "failed_passes": 5}},
+  {{"name": "gh", "ok": false, "last_pass": "2026-12-03T11:30:00Z", "next_pass": "2026-12-03T12:00:00Z", "new_drafts": 0, "error": "no network", "failed_passes": {gh_fails}}}]}}"#
+    );
+    fs::write(root.join("acme/.claude/squad/e2e/sources.json"), body).unwrap();
+}
+
+#[test]
+fn intake_a_source_failed_two_passes_in_a_row_is_one_stuck_item() {
+    let root = intake_world("intake-stuck");
+    intake_sources(&root, 2);
+    let out = squad(&root, &["queue", "--json"], &[]);
+    let got = intake_items(&out, ":source-");
+    assert_eq!(
+        got.len(),
+        1,
+        "one failed pass is not stuck, nor a source no longer applied: {got:?}"
+    );
+    let i = &got[0];
+    let str_of = |f: &str| field(i, f).and_then(Value::as_str).map(str::to_string);
+    assert_eq!(str_of("id").as_deref(), Some("e2e:source-gh"));
+    assert_eq!(str_of("kind").as_deref(), Some("stuck"));
+    assert_eq!(str_of("detail").as_deref(), Some("no network"));
+    assert_eq!(str_of("source.type").as_deref(), Some("intake"));
+    assert_eq!(
+        str_of("title").as_deref(),
+        Some("squad e2e: source gh failed 2 passes in a row")
+    );
+    assert_eq!(field(i, "priority").and_then(Value::as_f64), Some(0.0));
+    assert_eq!(acts(i), ["defer"]);
+    let v = parse(&out.stdout).unwrap();
+    assert_eq!(v.get("version").and_then(Value::as_f64), Some(1.0));
+    intake_sources(&root, 0);
+    assert!(intake_items(&squad(&root, &["queue", "--json"], &[]), ":source-").is_empty());
+}

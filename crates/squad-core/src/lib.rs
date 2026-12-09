@@ -17,6 +17,7 @@ pub mod ports;
 pub mod queue;
 pub mod result;
 pub mod schema;
+pub mod sources;
 pub mod status;
 pub mod wake;
 

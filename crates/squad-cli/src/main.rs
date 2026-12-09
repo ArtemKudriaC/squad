@@ -49,6 +49,7 @@ fn main() -> ExitCode {
         Some("status") => status(&a),
         Some("config") => config(&a),
         Some("show") => show_config(&a),
+        Some("sources") => sources(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
@@ -69,7 +70,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -812,6 +813,37 @@ fn show_config(a: &[String]) -> ExitCode {
         Err(e) => return refused(&root.join(STATE_DIR), e),
     }
     ExitCode::SUCCESS
+}
+
+fn sources(a: &[String]) -> ExitCode {
+    if a.len() != 3 || !slug(&a[1], 61) || a[2] != "--json" {
+        eprintln!("usage: squad sources <project> --json");
+        return ExitCode::from(2);
+    }
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.sources(&a[1], &secret_resolves) {
+        Ok(v) => println!("{}", dumps(&v, None)),
+        Err(e) => return refused(&root.join(STATE_DIR), e),
+    }
+    ExitCode::SUCCESS
+}
+
+// ponytail: keychain is macOS `security` asked for the item's attributes only (never -w); elsewhere it does not resolve.
+fn secret_resolves(reference: &str) -> bool {
+    match reference.split_once(':') {
+        Some(("env", name)) => env::var_os(name).is_some_and(|v| !v.is_empty()),
+        Some(("keychain", name)) => Command::new("security")
+            .args(["find-generic-password", "-s", name])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success()),
+        _ => false,
+    }
 }
 
 fn project_cmd(cmd: &str, a: &[String]) -> ExitCode {
