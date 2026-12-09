@@ -1213,6 +1213,16 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
         }
         _ => {
             let looping = a.iter().any(|x| x == "--loop");
+            // A tied loop (SQUAD_WATCH_UNTIL_PID, or SQUAD_WATCH_TIED: the process that started it) ends with it.
+            let owner = env::var("SQUAD_WATCH_UNTIL_PID")
+                .ok()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+                .or_else(|| {
+                    env::var_os("SQUAD_WATCH_TIED")
+                        .map(|_| i64::from(std::os::unix::process::parent_id()))
+                })
+                .filter(|_| looping);
+            let orphaned = || owner.is_some_and(|pid| !squad_adapters::pid_alive(pid));
             let exe = env::current_exe().ok();
             let mut built = exe.as_deref().and_then(build_of);
             let rebuilt = |built| {
@@ -1255,13 +1265,16 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                     .iter()
                     .for_each(|l| println!("{l}"));
                 let more = looping && engine.watch_more(&p).unwrap_or(false);
-                if !more {
+                if !more || orphaned() {
                     break;
                 }
                 let every = engine.config_or_default(&p).limits.pass_seconds;
                 let until = (wall_now() + every).min(engine.next_schedule(&p));
-                while wall_now() < until && !rebuilt(built) {
+                while wall_now() < until && !rebuilt(built) && !orphaned() {
                     std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                if orphaned() {
+                    break;
                 }
                 if let Some(exe) = exe.as_deref().filter(|_| rebuilt(built)) {
                     let mut seen = build_of(exe);

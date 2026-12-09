@@ -1,0 +1,4 @@
+# Tests run the real `squad`, and `squad run` / `squad watch` start a detached `watch --loop`. Tied, that loop
+# ends with the test binary that started it instead of outliving every test world (crates/squad-cli/src/main.rs).
+[env]
+SQUAD_WATCH_TIED = "1"

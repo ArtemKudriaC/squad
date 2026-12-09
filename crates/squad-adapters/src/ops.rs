@@ -168,6 +168,14 @@ impl SystemOps {
             .stdin(Stdio::null())
             .stdout(out)
             .stderr(err);
+        // Under `cargo test` (.cargo/config.toml sets SQUAD_WATCH_TIED) the watcher ends with the process that ran
+        // this squad, the test binary: a detached loop per test world piled up by the dozen otherwise.
+        if env::var_os("SQUAD_WATCH_TIED").is_some() {
+            cmd.env(
+                "SQUAD_WATCH_UNTIL_PID",
+                std::os::unix::process::parent_id().to_string(),
+            );
+        }
         unsafe {
             cmd.pre_exec(|| match setsid() {
                 -1 => Err(io::Error::last_os_error()),

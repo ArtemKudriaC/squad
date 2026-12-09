@@ -139,3 +139,60 @@ fn squad_run_holds_a_card_at_the_weekly_cap_and_starts_a_fix_main_card() {
     let fix = run("fix-main-app-abc");
     assert!(fix.contains("started fix-main-app-abc"), "{fix}");
 }
+
+fn alive(pid: &str) -> bool {
+    Command::new("/bin/kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[test]
+fn a_tied_watcher_ends_with_the_process_that_started_it() {
+    // The held card keeps the watch loop busy for 7 days: untied, it outlived the test (2026-12-09, dozens left).
+    let root = batch_with_a_held_card("tied", "week");
+    put(
+        &root,
+        ".claude/squad/p/cards/fix-main-app-abc.md",
+        "---\ntitle: fix\nrepo: app\nkind: fix-main\n---\nfix\n",
+    );
+    let o = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "\"$0\" run p fix-main-app-abc > /dev/null; true",
+            env!("CARGO_BIN_EXE_squad"),
+        ])
+        .current_dir(&root)
+        .env("HOME", &root)
+        .env("PATH", "/usr/bin:/bin")
+        .env("SQUAD_ROOT", &root)
+        .env("SQUAD_MACHINE", root.join("machine.yaml"))
+        .env("SQUAD_NOW", NOW)
+        .env("SQUAD_MAIN_HEALTH", "/usr/bin/true")
+        .env("SQUAD_WATCH_TIED", "1")
+        .env("TZ", "UTC")
+        .env_remove("SQUAD_WATCH_UNTIL_PID")
+        .env_remove("SQUAD_PROJECT")
+        .env_remove("SQUAD_KEY")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CLAUDE_JOB_DIR")
+        .env_remove("SQUAD_FORGE_COMMAND")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let pid = fs::read_to_string(root.join(".claude/squad/p/watch.pid")).unwrap();
+    let pid = pid.trim().to_string();
+    let gone = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        !alive(&pid)
+    });
+    if !gone {
+        let _ = Command::new("/bin/kill").arg(&pid).status();
+    }
+    assert!(
+        gone,
+        "watcher {pid} outlived the shell that started it by 10 s"
+    );
+}
