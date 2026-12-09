@@ -65,6 +65,17 @@ spec:
 
 The tests use the same list, under the neutral project name `acme`: `crates/squad-cli/tests/fixtures/setup/jobs.yaml`.
 
+## Task sources: what ai-core's intake writes
+
+ai-core's `bin/intake --project <p>` is the intake of [engine.md](../engine.md) (Task sources and tracker drafts). It
+reads the project's sources from `squad show <p> --json`, and after each pass writes `.claude/squad/<p>/sources.json`
+and one `.claude/squad/<p>/drafts/<source>-<source_id>.json` per ticket in the shapes engine.md gives. It keeps a
+draft file after `squad decide` set it `approved` or `rejected`, and its dedup by (source, source_id) reads those
+files, so a rejected ticket never comes back. Under `into: owner` the draft waits in `squad queue` for the owner's
+approve (Agent Cockpit's Take, Reject and Later buttons run `approve`, `reject` and `defer`); under `into: lead` intake
+writes the lead's `inbox/` itself. Agent Cockpit's sources strip reads `squad sources <p> --json`, which carries secret
+names and whether they resolve, never a value.
+
 ## Recorded fixtures
 
 `tests/contract/`, `tests/board/` and `tests/py/` were recorded byte for byte from ai-core's Python squad, in an

@@ -410,6 +410,38 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   `cancelled by <actor>`) with an `outcome` event `cancel` by the actor, as `squad end <p> <key> cancel` does. Either
   answer adds a `decisions.jsonl` row and a `decision` event, and any other verb is refused.
 
+- **Task sources and tracker drafts.** Intake (the job that reads a project's `spec.sources`) writes two things in
+  the project's state dir, and squad only reads them, except a draft's `status`:
+  - `<p>/sources.json` after each pass: `{"version": 1, "sources": [{"name", "ok", "last_pass", "next_pass",
+    "new_drafts", "error", "failed_passes"}]}`, one row per source. `failed_passes` counts failed passes in a row and
+    goes back to 0 after a good one; `new_drafts` is what the last pass made.
+  - `<p>/drafts/<source>-<source_id>.json`, one per tracker ticket: `source`, `source_id`, `kind`, `title`, `url`,
+    `repo` (or `null`), `question` (when no repo fits), `status` (`open`, `approved` or `rejected`) and, optionally,
+    `created_at`.
+
+  `squad sources <p> --json` prints one line, `{"version": 1, "project", "sources": [{"name", "kind", "ok",
+  "last_pass", "next_pass", "new_drafts", "open_drafts", "secrets": [{"name", "resolved", "via"}], "error"}]}`, one row
+  per applied source (the `cards` source always), in `squad show`'s order. `ok`, `last_pass`, `next_pass` and `error`
+  come from the source's `sources.json` row (`null` before its first pass), `open_drafts` counts its open draft files.
+  `secrets` are the names in the source's `auth:`, each once; squad checks the references of each in order and the first
+  that resolves wins, `via` being its scheme (`env` or `keychain`, `null` when none resolves). It checks only that a
+  reference exists: an `env:` variable that is set and not empty, a `keychain:` item that macOS `security
+  find-generic-password -s <name>` finds (its attributes only; no keychain elsewhere). `secrets` never carries a
+  value or a reference; `error` is intake's own text, so intake keeps secrets out of it.
+
+  `squad queue` adds two items, both in version 1 of the queue contract (no new kind, only new optional fields):
+  - an open draft is one item id `<p>:draft-<source>-<source_id>` (the file's name), kind `question`, `project` the
+    squad project, title `<source_id>: <title>`, detail its question, `source` `{"type": "intake", "url": <the ticket>,
+    "session_id": null, "task_id": null}`, the extra fields `source_url` (the ticket) and `repo`, actions `[approve,
+    reject, defer]`, `created_at` the draft's `created_at` or else the file's time. `squad decide` `approve` writes the
+    draft, with `status: approved`, into the lead's `<p>/inbox/<stamp>-draft-<source>-<source_id>.md` and sets the
+    file's status `approved`; `reject` sets it `rejected` and keeps the file, so intake never makes the ticket again;
+    `defer` changes no file and hides the item for a day. A draft that is not `open` is not listed, so a second answer
+    is refused as `no queue item`. An agent session gets the owner-item refusal for approve and reject.
+  - a source of the applied config whose `failed_passes` is 2 or more is one item id `<p>:source-<name>`, kind `stuck`, risk `high`
+    (`priority` 0), detail its `error`, `created_at` its `last_pass`, `source.type` `intake` with no url, actions
+    `[defer]` (the owner's only). It leaves the queue by itself after the next good pass.
+
 ## squad.yaml
 
 A project's `<p>/squad.yaml` and the machine's `machine.yaml`, their keys, defaults, errors and sources:
@@ -566,8 +598,8 @@ request type (`QueueRequest`, `DecideRequest`, ...) and response type (`QueueRes
 now: text or JSON, and an exit code, the Python contract). `Engine` implements `Api`, and every method answers
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
-two lists are equal and that each method answers with its own name. `squad config <project>` runs in `main.rs`
-outside the list; the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
+--json` and `squad sources <project> --json` run in `main.rs` outside the list; the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
@@ -594,7 +626,8 @@ it in the background (`Lead::rouse`). `wait` does not run the gap pass, and the 
 mentions or a leading slash command; `crates/squad-cli/tests/lead_desk_rest.rs` compares each with the Python output
 in `tests/contract/lead-desk-*.json`.
 
-Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `queue --json`, `decide`,
+Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
+`queue --json`, `decide`,
 `tell`, `propose`, `commands --json` and the board calls (the Cockpit compatibility notes, section 2). Those are
 the first methods the daemon socket serves.
 

@@ -1,7 +1,9 @@
 use crate::api::{Api, ApiError, DecideRequest, QueueRequest, Reply};
 use crate::cmds::{Exit, Ops};
 use crate::fence::{self, FenceError, Want};
-use crate::journal::{chars, first_line, get_or_null, iso_epoch, jsonl, jsonl_lines, or_empty};
+use crate::journal::{
+    chars, first_line, get_or_null, int_of, iso_epoch, jsonl, jsonl_lines, or_empty,
+};
 use crate::json::{dumps, parse, py_str, Value};
 use crate::queue::text;
 use crate::status::queue_id;
@@ -162,6 +164,15 @@ fn level(i: &Value) -> i64 {
     } else {
         3
     }
+}
+
+fn intake_source(url: Value) -> Value {
+    o(vec![
+        ("type", s("intake")),
+        ("url", url),
+        ("session_id", Value::Null),
+        ("task_id", Value::Null),
+    ])
 }
 
 fn mr_of(i: &Value) -> Value {
@@ -555,6 +566,57 @@ impl<S: Store, C: Clock> Engine<S, C> {
         out
     }
 
+    fn intake_items(&self, ops: &dyn Ops) -> Vec<Value> {
+        let mut out = Vec::new();
+        for p in self.projects() {
+            for row in self.stuck_sources(&p) {
+                let fails = int_of(row.get("failed_passes"));
+                let name = text(&row, "name");
+                let item = Item {
+                    id: format!("{p}:source-{name}"),
+                    project: &p,
+                    kind: "stuck",
+                    title: format!("squad {p}: source {name} failed {fails} passes in a row"),
+                    created: get_or_null(&row, "last_pass"),
+                    risk: s("high"),
+                    detail: or_str(row.get("error")),
+                    source: intake_source(Value::Null),
+                    actions: vec!["defer"],
+                    extra: vec![],
+                };
+                out.push(item.value());
+            }
+            for (stem, d) in self.drafts(&p) {
+                if text(&d, "status") != "open" {
+                    continue;
+                }
+                let created = match d.get("created_at").filter(|v| v.truthy()) {
+                    Some(v) => v.clone(),
+                    None => {
+                        let f = ops.shown(&format!("{p}/drafts/{stem}.json"));
+                        s(&iso(ops.root_file(&f).map_or(0.0, |(_, m)| m)))
+                    }
+                };
+                let url = get_or_null(&d, "url");
+                let title = format!("{}: {}", text(&d, "source_id"), text(&d, "title"));
+                let item = Item {
+                    id: format!("{p}:draft-{stem}"),
+                    project: &p,
+                    kind: "question",
+                    title: chars(title.lines().next().unwrap_or(""), 200),
+                    created,
+                    risk: Value::Null,
+                    detail: or_str(d.get("question")),
+                    source: intake_source(url.clone()),
+                    actions: vec!["approve", "reject", "defer"],
+                    extra: vec![("source_url", url), ("repo", get_or_null(&d, "repo"))],
+                };
+                out.push(item.value());
+            }
+        }
+        out
+    }
+
     fn stopped_label(&self, p: &str, w: &Value, ops: &dyn Ops) -> Option<String> {
         let (key, task) = (text(w, "key"), text(w, "task_id"));
         let held = !queue_id(p, w).is_empty()
@@ -648,6 +710,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         items.extend(self.merge_items(forge, desk, ops));
         items.extend(self.proposal_items(ops));
         items.extend(self.stopped_items(ops));
+        items.extend(self.intake_items(ops));
         let decided = jsonl(&self.store.read(DECISIONS).unwrap_or_default());
         let now = self.clock.now();
         items.retain(|i| everything || !self.hidden(i, &decided, now));
@@ -1498,6 +1561,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
             "merge" | "review" => self.decide_mr(&i, verb, feedback, desk, ops)?,
             "rule_change" => self.decide_rule(&i, verb, feedback, desk, ops)?,
             "stuck" if verb == "rework" => self.rework(&i, feedback, desk, ops)?,
+            "question" if text(&or_empty(i.get("source")), "type") == "intake" => {
+                self.decide_draft(id, verb)?
+            }
             _ => Found {
                 status: "applied".into(),
                 message: String::new(),
