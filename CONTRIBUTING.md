@@ -26,6 +26,9 @@ CI runs the same steps on macOS and Linux (`.github/workflows/ci.yml`). A pull r
 - **No personal data in the repo.** No home path (`/Users/<name>`, `/home/<name>`), no machine or person names.
   `cargo test -p squad-cli --test open_source` checks this. Maintainers also run it with
   `SQUAD_DENYLIST=<a file of words, one per line>`, which fails on any word in that file.
+- **Docs change with the code** ([docs/README.md](docs/README.md)). A change to crates, processes, ports or their
+  interfaces updates [arc42](docs/architecture/arc42.md) and its diagrams. A decision with trade-offs adds an
+  [ADR](docs/adr/README.md) in the same pull request.
 - **A new dependency** needs a reason in the pull request, and its license goes into the README table. The
   open_source test fails when `Cargo.lock` names a crate the table does not.
 
