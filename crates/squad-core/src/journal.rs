@@ -429,7 +429,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn inbox_items(&self, p: &str) -> io::Result<Vec<Value>> {
-        self.inbox_items_with(p, true)
+        // ponytail: `ask` feeds needs-you only; the status inbox keeps its published shape.
+        Ok(self
+            .inbox_items_with(p, true)?
+            .into_iter()
+            .map(|i| match i {
+                Value::Obj(kv) => Value::Obj(kv.into_iter().filter(|(k, _)| k != "ask").collect()),
+                v => v,
+            })
+            .collect())
     }
 
     pub(crate) fn inbox_items_with(&self, p: &str, fold: bool) -> io::Result<Vec<Value>> {
@@ -470,11 +478,23 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 Some(Value::Arr(a)) => a.iter().any(|m| m.as_str() == Some("owner")),
                 _ => false,
             };
+            // ponytail: a decision@1 settled by a later in-thread `decision` is no ask, as Engine::unanswered reads it.
+            let settled_here = |e: &Value| {
+                let id = e.get("data").map_or("", |d| text(d, "id"));
+                text(e, "schema") == "decision@1"
+                    && !id.is_empty()
+                    && evs.iter().any(|d| {
+                        text(d, "type") == "decision"
+                            && text(d, "id") == id
+                            && int_of(d.get("n")) > int_of(e.get("n"))
+                    })
+            };
             let asks: Vec<&Value> = new
                 .iter()
                 .filter(|e| {
                     mentions_owner(e)
                         && text(e, "actor") != "owner"
+                        && !settled_here(e)
                         && !(text(e, "type") == "state"
                             && text(e, "text") == "approved by the owner: merged in the forge")
                 })
@@ -488,14 +508,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 let at = id
                     .and_then(|id| decided.iter().find(|(k, _)| *k == id))
                     .map_or(0.0, |(_, d)| iso_epoch(text(d, "ts")));
-                text(e, "schema") == "decision@1" && at < iso_epoch(text(e, "ts"))
+                text(e, "schema") == "decision@1"
+                    && at < iso_epoch(text(e, "ts"))
+                    && !settled_here(e)
             };
-            let why = if ends.last().is_some_and(|e| text(e, "outcome") == "block") {
-                "block"
-            } else if asks.iter().any(unmerged) {
-                "mention"
-            } else if evs[settled..].iter().any(undecided) {
-                "decision"
+            let (why, ask) = if let Some(e) = ends.last().filter(|e| text(e, "outcome") == "block")
+            {
+                ("block", *e)
+            } else if let Some(e) = asks.iter().rev().find(|e| unmerged(e)) {
+                ("mention", *e)
+            } else if let Some(e) = evs[settled..].iter().rev().find(|e| undecided(e)) {
+                ("decision", e)
             } else {
                 continue;
             };
@@ -509,6 +532,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ("why".into(), Value::str(why)),
                 ("unread".into(), Value::int(new.len() as i64)),
                 ("last".into(), brief(&evs[evs.len() - 1])),
+                ("ask".into(), {
+                    let mut b = brief(ask);
+                    b.set("text", Value::str(text(ask, "text")));
+                    b
+                }),
             ]));
         }
         Ok(out)

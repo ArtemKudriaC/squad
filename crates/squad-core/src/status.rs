@@ -332,9 +332,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         forge: &dyn Forge,
     ) -> io::Result<Vec<String>> {
         let last = seen.get(ASKED).and_then(Value::as_f64);
-        if last.is_some_and(|t| (0.0..ASK_EVERY_SEC).contains(&(now - t))) {
-            return Ok(Vec::new());
-        }
         let decided = jsonl(&self.store.read("decisions.jsonl").unwrap_or_default());
         let mut keys: Vec<String> = self
             .store
@@ -358,34 +355,78 @@ impl<S: Store, C: Clock> Engine<S, C> {
             }
             Ok(found[q].iter().any(|k| k == key))
         };
-        let mut out = Vec::new();
-        for key in keys {
-            let w = self.record(p, &key);
+        // ponytail: only a same-project orphan names its waiters; other dead waits keep their own question.
+        let mut waits: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut found_dead: Vec<(String, Option<(String, String)>)> = Vec::new();
+        for key in &keys {
+            let w = self.record(p, key);
             if w.truthy() && text(&w, "status") != "queued" {
                 continue;
             }
-            let Some(card) = self.card(p, &key) else {
+            let Some(card) = self.card(p, key) else {
                 continue;
             };
             let mut dead = None;
             for k in after(&card) {
                 if let Some(s) = self.dead_after(p, k, &mut orphaned)? {
-                    dead = Some(format!("{key} waits after {k}, which is {s}"));
+                    dead = Some((k.to_string(), s));
                     break;
                 }
             }
-            let (id, said) = match dead {
-                Some(why) => (format!("{p}:after-{key}"), why),
-                None if !w.truthy() && orphaned(p, &key)? => (
-                    format!("{p}:orphan-{key}"),
-                    format!("{key} is orphaned: {NO_RECORD}"),
-                ),
-                None => continue,
-            };
+            match dead {
+                Some((k, s)) if s == ORPHANED && k_project(p, &k) == p => {
+                    let root = k.rsplit('/').next().unwrap_or(&k).to_string();
+                    waits.entry(root).or_default().push(key.clone());
+                }
+                Some(d) => found_dead.push((key.clone(), Some(d))),
+                None if !w.truthy() && orphaned(p, key)? => found_dead.push((key.clone(), None)),
+                None => {}
+            }
+        }
+        let wanted: Vec<(String, String, String)> = found_dead
+            .into_iter()
+            .map(|(key, dead)| {
+                let (id, mut said) = match dead {
+                    Some((k, s)) => (
+                        format!("{p}:after-{key}"),
+                        format!("{key} waits after {k}, which is {s}"),
+                    ),
+                    None => (
+                        format!("{p}:orphan-{key}"),
+                        format!("{key} is orphaned: {NO_RECORD}"),
+                    ),
+                };
+                if let Some(w) = waits.get(&key) {
+                    let n = match w.len() {
+                        1 => "1 card waits".to_string(),
+                        n => format!("{n} cards wait"),
+                    };
+                    said.push_str(&format!("; {n} on it: {}", w.join(", ")));
+                }
+                (id, said, key)
+            })
+            .collect();
+        for key in &keys {
+            for id in [format!("{p}:orphan-{key}"), format!("{p}:after-{key}")] {
+                if wanted.iter().any(|(want, _, _)| *want == id)
+                    || !self.unanswered(p, key, &id, &decided)
+                {
+                    continue;
+                }
+                let data = vec![("id", Value::str(&id)), ("verb", Value::str("withdrawn"))];
+                let why = Value::str("the question no longer holds");
+                self.journal_event(p, key, "decision", "squad", why, data)?;
+            }
+        }
+        if last.is_some_and(|t| (0.0..ASK_EVERY_SEC).contains(&(now - t))) {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for (id, said, key) in wanted {
             if self.unanswered(p, &key, &id, &decided) {
                 continue;
             }
-            let ask = format!("{said}. Restart it or cancel it?");
+            let ask = format!("{said}. Restart {key} or cancel {key}?");
             let actions = Value::Arr(vec![Value::str("restart"), Value::str("cancel")]);
             let data = vec![
                 ("mentions", Value::Arr(vec![Value::str("owner")])),
