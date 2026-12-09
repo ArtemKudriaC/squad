@@ -248,9 +248,12 @@ disk and never from the worker's report or reason prose (`squad_core::result::ou
 | Class | Cards | What the watch does |
 |---|---|---|
 | owner-needed | `waits_owner` (not `waits_main`), `needs_owner`, outcome_label `blocked` (a block or a decision to the owner) | one push through `spec.notify.command` |
-| lead-needed | `unmet`, `failed`, `stalled`, `interrupted`, `stopped`, `verified` (not shipped), outcome_label `format_refused`; and a batch that leaves no card queued or running while `cards/` holds a card with no worker record | one wake file, then one coordinator, and one progress push `<p>: <card>: <status>: <reason>` |
-| routine | `done` | one progress push `<p>: <card>: done <merge request link>` |
-| routine | `queued`, `running`, `cancelled` | nothing: the morning digest reads `squad status` |
+| lead-needed | `unmet`, `failed`, `stalled`, `interrupted`, `stopped`, `verified` (not shipped), outcome_label `format_refused`; and a batch that leaves no card queued or running while `cards/` holds a card with no worker record | one wake file, then one coordinator |
+| routine | `done`, `queued`, `running`, `cancelled` | nothing: the morning digest reads `squad status` |
+
+Progress pushes do not wait for the batch: each watch pass pushes one line for every card that finished in the last
+hour, `<p>: <card>: done <merge request link>` for a done card and `<p>: <card>: <status>: <reason>` for a
+lead-needed one. They share the push key, the once-ever rule and `maxPerHour` with the owner-needed pushes.
 
 The wake file `<p>/inbox/<stamp>-batch-<id>.md` has one line per lead-needed card (`- <key>: status <s>,
 outcome_label <l>, run <task_id>, reason: <r>`), names `squad status <p> --json` and the consume command. A batch
