@@ -114,6 +114,95 @@ exits non-zero logs `pass command: exit <n>`; one that runs past `SQUAD_PASS_TIM
 logs `pass command: timed out after <n> s`. The pass goes on in both cases. With no `passCommand` the pass is as before.
 A project keeps a step here that the engine does not have yet, such as waking a schedule's session or a sleeping lead.
 
+## spec.sources: where a project's tasks come from
+
+`spec.sources` lists where the project's tasks come from. Cards are always on: with no `sources` block the project
+reads its cards only, as before, and a block that lists no `cards` source still reads them. A corporate project with
+Jira and GitHub Issues, its tokens in the Mac keychain and in the environment on Linux:
+
+```yaml corporate
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: app
+spec:
+  repos: [app-api, app-web, app-jobs]
+  secrets:
+    JIRA_USER: [env:APP_JIRA_USER, keychain:app-jira-user]     # the first reference that resolves wins
+    JIRA_TOKEN: [env:APP_JIRA_TOKEN, keychain:app-jira-token]
+    GH_TOKEN: [env:APP_GH_TOKEN, keychain:app-gh]
+  sources:
+  - name: jira-app
+    kind: jira
+    site: https://jira.example
+    auth:
+      user: JIRA_USER                 # a name from spec.secrets, never a value
+      token: JIRA_TOKEN
+    query: 'project = APP AND labels = ai-squad AND statusCategory = "To Do"'
+    repo:
+      byComponent:
+        Web: app-web
+        Jobs: app-jobs
+      default: app-api
+    assignee: [dev@example.com]       # only tickets on these users; default: every ticket the query returns
+    statuses:
+      inProgress: In Progress         # the status a ticket moves to when its card starts; default none
+    every: 15m
+    into: owner                       # owner: the draft waits for the owner's approve; lead: straight to the lead
+  - name: gh-issues
+    kind: github-issues
+    repos: [app-web]
+    labels: [ai-squad]
+    assignee: [app-dev]
+    auth:
+      token: GH_TOKEN
+    every: 30m
+    into: owner
+```
+
+A personal project with cards and GitLab issues, picked up with no approve:
+
+```yaml personal
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: app
+spec:
+  repos: [app-api, app-web]
+  sources:
+  - name: cards
+    kind: cards
+  - name: gitlab
+    kind: gitlab-issues
+    every: 1h
+    into: lead
+```
+
+Every source has a `name` (letters, digits, `-` and `_`; unique; `cards` only for the cards source) and a `kind`,
+and may set `into`: `owner` (the default) holds each new ticket as a draft until the owner approves it, `lead` hands it
+to the lead at once. The other keys depend on the kind:
+
+| kind | keys | needs |
+|---|---|---|
+| `cards` | none | |
+| `jira` | `every`, `site`, `auth` (`user`, `token`), `query` (JQL), `repo` (`byComponent`, `byLabel`, `default`), `assignee`, `statuses` (`inProgress`) | `site`, `query`, `auth.user`, `auth.token` |
+| `github-issues`, `gitlab-issues` | `every`, `repos`, `labels`, `auth` (`token`), `assignee` | |
+| `gitlab-pipeline` | `every`, `repos`, `auth` (`token`) | |
+| `vigil` | `every` | |
+
+- `every` is a count then `s`, `m`, `h` or `d`, as in a schedule; default `15m`.
+- `auth` names secrets from `spec.secrets` only; a name not there is an error with its line.
+- `repos`, and each repo under `repo:`, must be in `spec.repos`; `repos` defaults to all of `spec.repos`. `repo:` picks a
+  Jira ticket's repo by its component (`byComponent`), by a label (`byLabel`, label to repo) or `default`; a ticket with
+  none of them becomes a question to the owner.
+- `assignee` is a list of explicit user handles: a login on GitHub and GitLab, an email or accountId on Jira. `me` and
+  `@me` are refused: name the user. With no `assignee`, every ticket the query returns is taken.
+- A secret under `spec.secrets` is one reference or a list of them; the first that resolves wins, so one file works
+  with the keychain on the Mac and the environment on Linux. A value in place of a reference is an error, in a list too.
+
+`squad show <project> --json` lists the sources with every default filled in, a `cards` source first when the block
+names none. It shows secret names only, never their values.
+
 ## Per-repo rules live in the repo's settings, not in squad.yaml
 
 squad.yaml holds factory and worker settings only. Per-repo rules (merge rules such as `auto_merge`, and verify
@@ -131,7 +220,7 @@ not applied: `squad config` shows those. Any other arguments print `usage: squad
 defaults:
 
 ```text
-{"worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}}
+{"worker": {"command": [], "resume": ["--resume", "{session}"]}, "watch": {"passSeconds": 300, "quietAskSeconds": 900, "quietStopSeconds": 1800, "sleepMinSeconds": 60, "passCommand": []}, "sources": [{"name": "cards", "kind": "cards", "into": "owner"}]}
 ```
 
 ## spec.pipeline: the commands squad runs for a card
@@ -481,6 +570,12 @@ validate prints:
 | a tag | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: !secret x` | `squad.yaml:4: a tag (!name); write a plain value; squad.yaml takes block maps, lists and one-line values` |
 | a secret given as a value | `apiVersion: squad/v1\nkind: Squad\nspec:\n  secrets:\n    TOKEN: s3cret` | `squad.yaml:5: spec.secrets.TOKEN is a value; give a reference: env:NAME or keychain:NAME` |
 | a token anywhere | `apiVersion: squad/v1\nkind: Squad\nspec:\n  lead: ghp_abc` | `squad.yaml:4: spec.lead holds a secret as a value; give a reference: env:NAME or keychain:NAME` |
+| an unknown secret name in auth | `apiVersion: squad/v1\nkind: Squad\nspec:\n  sources:\n  - name: gh\n    kind: github-issues\n    auth:\n      token: GH_TOKEN` | `squad.yaml:8: spec.sources.auth.token names GH_TOKEN, not a name in spec.secrets` |
+| an unknown source kind | `apiVersion: squad/v1\nkind: Squad\nspec:\n  sources:\n  - name: mail\n    kind: email` | `squad.yaml:6: unknown source kind email; known: cards, jira, github-issues, gitlab-issues, gitlab-pipeline, vigil` |
+| an empty query | `apiVersion: squad/v1\nkind: Squad\nspec:\n  sources:\n  - name: jira\n    kind: jira\n    query: ''` | `squad.yaml:7: spec.sources.query is empty` |
+| a repo outside spec.repos | `apiVersion: squad/v1\nkind: Squad\nspec:\n  repos: [acme]\n  sources:\n  - name: gh\n    kind: github-issues\n    repos: [acme, other]` | `squad.yaml:8: spec.sources.repos names other, not a repo in spec.repos` |
+| a value in a secret's list | `apiVersion: squad/v1\nkind: Squad\nspec:\n  secrets:\n    TOKEN: [env:TOKEN, s3cret]` | `squad.yaml:5: spec.secrets.TOKEN is a value; give a reference: env:NAME or keychain:NAME` |
+| me as an assignee | `apiVersion: squad/v1\nkind: Squad\nspec:\n  sources:\n  - name: gh\n    kind: github-issues\n    assignee: [me]` | `squad.yaml:7: spec.sources.assignee holds me; name the user: a login, or an email or accountId on jira` |
 
 machine.yaml errors:
 

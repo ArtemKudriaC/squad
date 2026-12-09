@@ -183,6 +183,11 @@ fn rows(yaml: Yaml, text: &str) -> Result<Vec<(String, Value)>, ConfigError> {
     let (cfg, pl) = config::parse_with_pipeline(yaml, text)?;
     let mut out = values(&cfg);
     out.extend(pipeline_values(&pl));
+    let cards_only = config::with_sources(Value::Obj(Vec::new()), yaml, None)?;
+    let sources = config::with_sources(Value::Obj(Vec::new()), yaml, Some(text))?;
+    if let (true, Value::Obj(s)) = (sources != cards_only, sources) {
+        out.extend(s);
+    }
     Ok(out)
 }
 

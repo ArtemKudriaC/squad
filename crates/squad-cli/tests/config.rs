@@ -234,3 +234,28 @@ fn a_machine_file_named_by_env_must_exist() {
         f.display()
     )));
 }
+
+#[test]
+fn an_edit_that_changes_only_a_source_into_is_planned_and_applied() {
+    let root = tmp("sources-into");
+    let file = root.join(".claude/squad/p/squad.yaml");
+    let spec = |into: &str| {
+        format!("{PROJECT}  sources:\n  - name: gl\n    kind: gitlab-issues\n    into: {into}\n")
+    };
+    fs::write(&file, spec("owner")).unwrap();
+    assert!(squad(&root, &["apply", "p"], &[]).status.success());
+    fs::write(&file, spec("lead")).unwrap();
+    let o = squad(&root, &["plan", "p"], &[]);
+    assert_eq!(o.status.code(), Some(2), "plan: {}", err(&o));
+    let plan = out(&o);
+    assert!(plan.starts_with("sources "), "{plan}");
+    assert!(plan.contains("\"into\": \"lead\""), "{plan}");
+    let o = squad(&root, &["apply", "p"], &[]);
+    assert!(o.status.success(), "apply: {}", err(&o));
+    let shown = parse(&out(&squad(&root, &["show", "p", "--json"], &[]))).unwrap();
+    let Some(Value::Arr(list)) = shown.get("sources") else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(list[1].get("into").and_then(Value::as_str), Some("lead"));
+    assert_eq!(squad(&root, &["plan", "p"], &[]).status.code(), Some(0));
+}
