@@ -88,6 +88,7 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
                 max_failures: 4.0,
                 usage_limit_hold_seconds: 900.0,
                 max_bytes: 1_048_576.0,
+                starts_per_week: 0.0,
             },
         }
     );
@@ -240,6 +241,7 @@ fn no_squad_yaml_gives_the_default_pipeline_values() {
         ("retries.maxFailures", 3.0),
         ("retries.usageLimitHoldSeconds", 600.0),
         ("attachments.maxBytes", 20_971_520.0),
+        ("starts.perWeek", 0.0),
     ];
     assert_eq!(LIMIT_KEYS.len(), want.len());
     for (k, v) in want {

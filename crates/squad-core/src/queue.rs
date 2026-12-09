@@ -2,6 +2,7 @@ use crate::card::Card;
 use crate::config::Machine;
 use crate::engine::setting;
 use crate::fence::{self, FenceError, Want};
+use crate::journal;
 use crate::json::{dumps, parse, py_float, Value};
 use crate::result::{DIED, LOST};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
@@ -10,6 +11,16 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::BuildHasher;
 use std::io;
+
+pub(crate) const WEEK_SECONDS: f64 = 7.0 * 86_400.0;
+
+pub(crate) fn over_week(started: &[String], key: &str, kind: &str, week: i64) -> Option<i64> {
+    if week <= 0 || kind == "fix-main" {
+        return None;
+    }
+    let n = started.iter().filter(|k| *k != key).count() as i64;
+    (n >= week).then_some(n)
+}
 
 pub trait Load {
     fn load1(&self) -> Option<f64>;
@@ -370,7 +381,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let old = iso(self.clock.now() - DIGEST_WAIT_SEC);
         self.queue(p)
             .into_iter()
-            .filter(|e| e.kind == "waits_owner" || e.queued_at <= old)
+            .filter(|e| e.kind == "waits_owner" || (e.queued_at <= old && e.kind != "week"))
             .collect()
     }
 
@@ -782,6 +793,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let mcap = setting(&set, "machine.workers.max") as i64;
         let limit = setting(&set, "machine.load.max");
         let load = host.load.load1();
+        let week = setting(&set, "starts.perWeek") as i64;
+        let mut started_week = if week > 0 {
+            self.started_since(p, now - WEEK_SECONDS)?
+        } else {
+            Vec::new()
+        };
         start_order(&mut q);
         let (mut keep, mut steps) = (Vec::new(), Vec::new());
         for mut e in q {
@@ -825,6 +842,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     "touches",
                     format!("touches: {x} overlaps {y} of {k} in {repo}"),
                 ))
+            } else if let Some(n) =
+                over_week(&started_week, &e.key, card.get("kind").unwrap_or(""), week)
+            {
+                Some((
+                    "week",
+                    format!("{n} of {week} card runs started in the last 7 days"),
+                ))
             } else if busy >= cap {
                 Some(("slots", format!("{cap} workers run")))
             } else if running.len() as i64 >= mcap {
@@ -850,6 +874,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                             repo,
                             scope: mine,
                         });
+                        if !started_week.contains(&e.key) {
+                            started_week.push(e.key.clone());
+                        }
                         steps.push(Step::Started(e.key));
                         continue;
                     }
@@ -892,6 +919,23 @@ impl<S: Store, C: Clock> Engine<S, C> {
 
     pub(crate) fn record(&self, p: &str, key: &str) -> Value {
         fence::read(&self.store, &format!("{p}/workers/{key}.json"))
+    }
+
+    pub(crate) fn started_since(&self, p: &str, since: f64) -> io::Result<Vec<String>> {
+        Ok(self
+            .store
+            .list(&format!("{p}/workers"))?
+            .iter()
+            .filter_map(|f| f.strip_suffix(".json"))
+            .filter(|k| {
+                let rec = self.record(p, k);
+                ["started", "reserved"]
+                    .iter()
+                    .map(|f| text(&rec, f))
+                    .any(|at| !at.is_empty() && journal::iso_epoch(at) >= since)
+            })
+            .map(String::from)
+            .collect())
     }
 
     fn running_all(&self) -> io::Result<Vec<Claim>> {

@@ -123,7 +123,7 @@ first. Two older sources map onto items in place, with no rewrite of their files
   undecided decision): id `thread:<p>/<thread>`, `ts` of its last event, question `<why>: <last text>`. It reads the
   threads without the fold of a continuing card's journal that `status` does: an unfolded journal shows under its own
   card's thread id.
-- the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours): id `queue:<p>/<key>`, `ts`
+- the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours unless the weekly cap holds it: a `week` wait is the owner's own limit, not a dead end): id `queue:<p>/<key>`, `ts`
   = `queued_at`, question the tick's `waiting <key>: <kind>: <text>` line. A card that already has an open feed or thread item does not show again.
 
 A status line in the feed closes a mapped item too, but only one at or after the item's `ts`: a thread with a newer event or a card queued again opens again under the same id. A status line with no `ts` closes it for good. `<p>/inbox/` holds the lead's wakes (batch done, the owner's
@@ -297,6 +297,7 @@ judged on its own, so a blocked card never holds the cards behind it. The first 
 | `after` | an `after:` card has not merged | `after` |
 | `limit` | the record's `hold` is `limit` and its `until` is still ahead | `limit` |
 | `touches` | a running card of the same repo, in any project, shares a `touches:` path | `touches` |
+| `week` | the project started `starts.perWeek` other card runs in the last 7 days (squad.yaml; no key, no cap); a `kind: fix-main` card is exempt: `<n> of <cap> card runs started in the last 7 days` | new |
 | `slots` | the project runs its cap (`workers.max`: squad.yaml, else `<p>/model.json` `workers`, default 3; [config.md](config.md)) | `slots` |
 | `machine` | the machine runs its cap over all projects (`machine.workers.max`: machine.yaml, else `config.json` `max_workers`, default 6) | `machine` |
 | `load` | the 1-minute load average is not below `machine.load.max`: `SQUAD_LOAD_MAX`, else machine.yaml, default 2 x the CPU count | new |

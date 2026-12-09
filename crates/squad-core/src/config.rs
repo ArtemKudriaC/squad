@@ -29,9 +29,10 @@ pub struct Limits {
     pub max_failures: f64,
     pub usage_limit_hold_seconds: f64,
     pub max_bytes: f64,
+    pub starts_per_week: f64,
 }
 
-pub const LIMIT_KEYS: [&str; 10] = [
+pub const LIMIT_KEYS: [&str; 11] = [
     "watch.passSeconds",
     "watch.quietAskSeconds",
     "watch.quietStopSeconds",
@@ -42,6 +43,7 @@ pub const LIMIT_KEYS: [&str; 10] = [
     "retries.maxFailures",
     "retries.usageLimitHoldSeconds",
     "attachments.maxBytes",
+    "starts.perWeek",
 ];
 
 pub const LIMIT_ENV: [(&str, &str); 4] = [
@@ -72,6 +74,7 @@ impl Default for Limits {
             max_failures: 3.0,
             usage_limit_hold_seconds: 600.0,
             max_bytes: 20_971_520.0,
+            starts_per_week: 0.0,
         }
     }
 }
@@ -98,6 +101,7 @@ impl Limits {
             "retries.maxFailures" => &mut self.max_failures,
             "retries.usageLimitHoldSeconds" => &mut self.usage_limit_hold_seconds,
             "attachments.maxBytes" => &mut self.max_bytes,
+            "starts.perWeek" => &mut self.starts_per_week,
             _ => return None,
         })
     }
@@ -670,7 +674,7 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
     for (no, k, v) in spec {
         match k.as_str() {
             "pipeline" => own_worker = pipeline(&mut pl, v, no)?,
-            "watch" | "lease" | "retries" | "attachments" => {
+            "watch" | "lease" | "retries" | "attachments" | "starts" => {
                 for (no, f, v) in fields(v, no, &format!("spec.{k}"))? {
                     let key = format!("{k}.{f}");
                     if key == "watch.passCommand" {

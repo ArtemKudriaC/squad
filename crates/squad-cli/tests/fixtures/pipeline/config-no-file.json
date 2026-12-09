@@ -92,6 +92,11 @@
   "source": "default",
   "at": ""
  },
+ "starts.perWeek": {
+  "value": 0,
+  "source": "default",
+  "at": ""
+ },
  "workers.max": {
   "value": 3,
   "source": "default",

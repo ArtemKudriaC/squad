@@ -55,7 +55,7 @@ fn defaults_show_their_source() {
     assert_eq!(
         out(&o),
         format!(
-            "name: \"\"  # default\nlead: \"\"  # default\ntest.command: []  # default\ncardsDir: cards  # default\nrepos: []  # default\nworker.command: []  # default\nworker.resume: [\"--resume\", \"{{session}}\"]  # default\nrust: false  # default\nwatch.passSeconds: 300  # default\nwatch.quietAskSeconds: 900  # default\nwatch.quietStopSeconds: 1800  # default\nwatch.sleepMinSeconds: 60  # default\nlease.seconds: 300  # default\nlease.heartbeatMaxSeconds: 3600  # default\nretries.restartMax: 3  # default\nretries.maxFailures: 3  # default\nretries.usageLimitHoldSeconds: 600  # default\nattachments.maxBytes: 20971520  # default\nworkers.max: 3  # default\nmachine.workers.max: 6  # default\n{load}\n"
+            "name: \"\"  # default\nlead: \"\"  # default\ntest.command: []  # default\ncardsDir: cards  # default\nrepos: []  # default\nworker.command: []  # default\nworker.resume: [\"--resume\", \"{{session}}\"]  # default\nrust: false  # default\nwatch.passSeconds: 300  # default\nwatch.quietAskSeconds: 900  # default\nwatch.quietStopSeconds: 1800  # default\nwatch.sleepMinSeconds: 60  # default\nlease.seconds: 300  # default\nlease.heartbeatMaxSeconds: 3600  # default\nretries.restartMax: 3  # default\nretries.maxFailures: 3  # default\nretries.usageLimitHoldSeconds: 600  # default\nattachments.maxBytes: 20971520  # default\nstarts.perWeek: 0  # default\nworkers.max: 3  # default\nmachine.workers.max: 6  # default\n{load}\n"
         )
     );
 }

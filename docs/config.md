@@ -66,12 +66,18 @@ spec:
     usageLimitHoldSeconds: 600      # a usage-limit stop holds the card this long; env SQUAD_LIMIT_SEC
   attachments:
     maxBytes: 20971520              # largest file a post attaches
+  starts:
+    perWeek: 30                     # card runs the project may start in any 7 days; absent: no cap
 ```
 
-Every number under `watch`, `lease`, `retries` and `attachments` is a whole number above 0. These are the
+Every number under `watch`, `lease`, `retries`, `attachments` and `starts` is a whole number above 0. These are the
 Python squad's constants: `STALL_SEC` (900), `SLEEP_MIN_SEC`, `LEASE_SEC`, `HEARTBEAT_MAX_SEC`, `RESTART_MAX`, `ATTACH_MAX`,
 `squad_fence.MAX_FAILURES` and `bin/drain`'s `LIMIT_HOLD_SEC`. Python stops a quiet worker at its second 15-minute
 stall in a row; `quietStopSeconds` is that rule as a threshold, and its default 1800 gives the same stop.
+`starts.perWeek` caps how many card runs the project starts in any 7 days: a worker record whose `started` is in
+the last 7 days counts, whatever its status, except the card's own, so a restart of the same card is not held. At
+the cap a card waits in the queue with blocker `week` (see engine.md, Queue). A card with `kind: fix-main` still
+starts. With no `starts` block there is no cap; the table shows `starts.perWeek: 0`.
 `usageLimitHoldSeconds` and `attachments.maxBytes` are read by the drain and the board, which the Rust squad does not
 run yet; they are shown and applied like the rest.
 
