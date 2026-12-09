@@ -3,7 +3,8 @@ use crate::forge;
 use crate::journal::{first_line, get_or_null, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
 use crate::queue::{
-    after_url, names_itself, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP,
+    after_url, names_itself, over_week, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP,
+    WEEK_SECONDS,
 };
 use crate::status::{lead_repos, project_cap, queue_id};
 use crate::wake::{self, Class, Gate};
@@ -314,7 +315,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let busy = ws.iter().any(|w| {
             let s = text(w, "status");
             s == "running"
-                || s == "queued" && text(w, "hold") != "after"
+                || s == "queued" && !matches!(text(w, "hold"), "after" | "week")
                 || s == "waits_owner" && truthy(w, "waits_main")
         });
         if truthy(b, "finished") || busy {
@@ -758,6 +759,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 )
             })
             .collect();
+        let week = lim.starts_per_week as i64;
+        let mut started_week = if week > 0 {
+            self.started_since(p, self.clock.now() - WEEK_SECONDS)?
+        } else {
+            Vec::new()
+        };
         let mut out = Vec::new();
         for key in keys {
             let rel = ops.shown(&format!("{p}/cards/{key}.md"));
@@ -965,6 +972,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     "limit",
                     format!("the usage limit holds it until {until}; the watcher starts it then"),
                 ))
+            } else if let Some(n) = over_week(&started_week, key, &m("kind"), week) {
+                Some((
+                    "week",
+                    format!("{n} of {week} card runs started in the last 7 days; the watcher starts it when the week allows"),
+                ))
             } else if busy >= cap {
                 Some((
                     "slots",
@@ -1144,6 +1156,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 self.put(p, key, cur, &mine_only)?;
             }
             busy += 1;
+            if !started_week.contains(key) {
+                started_week.push(key.clone());
+            }
             claimed.push((p.to_string(), repo.clone(), key.clone(), mine));
             let cont = if resume {
                 format!(", continuing session {session}")
