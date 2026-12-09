@@ -16,7 +16,7 @@ use squad_core::applied::render;
 use squad_core::chief::{Chief, EVERY_MIN};
 use squad_core::cmds::Exit;
 use squad_core::cmds::Ops;
-use squad_core::config::{parse_machine, render_machine, ConfigError, Machine};
+use squad_core::config::{self, parse_machine, render_machine, ConfigError, Machine};
 use squad_core::feed::{needs_you_text, Ask, SURFACES};
 use squad_core::fence::{self, FenceError, Want};
 use squad_core::json::{dumps, parse, Value};
@@ -803,7 +803,11 @@ fn show_config(a: &[String]) -> ExitCode {
         Ok(e) => e,
         Err(code) => return code,
     };
-    match engine.shown(&a[1]) {
+    let shown = engine.shown(&a[1]).and_then(|v| {
+        let applied = engine.applied(&a[1])?.map(|(text, _)| text);
+        config::with_sources(v, engine.yaml, applied.as_deref())
+    });
+    match shown {
         Ok(v) => println!("{}", dumps(&v, None)),
         Err(e) => return refused(&root.join(STATE_DIR), e),
     }

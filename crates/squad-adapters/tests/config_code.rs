@@ -219,7 +219,7 @@ fn every_row_of_the_docs_error_table_is_what_validate_prints() {
                 .then(|| (cells[1].replace("\\n", "\n") + "\n", cells[3].to_string()))
         })
         .collect();
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 25);
     for (text, want) in rows {
         assert_eq!(validate("acme", &text), want, "{text}");
     }
@@ -588,4 +588,77 @@ fn a_bad_env_value_keeps_the_applied_limits_for_the_running_engine() {
     assert_eq!(cfg.limits.usage_limit_hold_seconds, 900.0);
     assert_eq!(cfg.limits.heartbeat_max_seconds, 45.0);
     assert_eq!(cfg.worker_command, s(&["run-worker", "{card}"]));
+}
+
+fn doc_block(tag: &str) -> String {
+    DOC.split(format!("```yaml {tag}\n").as_str())
+        .nth(1)
+        .and_then(|b| b.split("```").next())
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn validate_accepts_both_sources_examples_of_the_doc() {
+    for tag in ["corporate", "personal"] {
+        let e = engine();
+        e.store.put("app/squad.yaml", doc_block(tag));
+        let (text, _) = e.spec("app").unwrap_or_else(|err| panic!("{tag}: {err}"));
+        assert!(text.is_some(), "{tag}");
+    }
+    let corporate = doc_block("corporate");
+    for want in [
+        "kind: jira",
+        "kind: github-issues",
+        "site: https://jira.example",
+        "assignee: [dev@example.com]",
+        "assignee: [app-dev]",
+        "JIRA_TOKEN: [env:APP_JIRA_TOKEN, keychain:app-jira-token]",
+        "repos: [app-api, app-web, app-jobs]",
+        "inProgress: In Progress",
+    ] {
+        assert!(corporate.contains(want), "{want}");
+    }
+    assert_eq!(corporate.matches("into: owner").count(), 2);
+    let personal = doc_block("personal");
+    for want in ["kind: cards", "kind: gitlab-issues", "into: lead"] {
+        assert!(personal.contains(want), "{want}");
+    }
+}
+
+#[test]
+fn validate_names_the_line_of_each_sources_mistake() {
+    let head = "apiVersion: squad/v1\nkind: Squad\nspec:\n  repos: [app-api]\n  secrets:\n    TOK: [env:TOK, keychain:tok]\n  sources:\n  - name: s\n";
+    let cases = [
+        (format!("{head}    kind: vigil\n    assignee: [app-dev]\n"), "squad.yaml:10: spec.sources.assignee does not apply to kind vigil"),
+        (format!("{head}    kind: cards\n    assignee: [app-dev]\n"), "squad.yaml:10: spec.sources.assignee does not apply to kind cards"),
+        (format!("{head}    kind: github-issues\n    assignee: []\n"), "squad.yaml:10: spec.sources.assignee is empty; leave it out to take every ticket"),
+        (format!("{head}    kind: github-issues\n    assignee: ['@me']\n"), "squad.yaml:10: spec.sources.assignee holds @me; name the user: a login, or an email or accountId on jira"),
+        (format!("{head}    kind: jira\n    assignee: [me]\n"), "squad.yaml:10: spec.sources.assignee holds me; name the user: a login, or an email or accountId on jira"),
+        (format!("{head}    kind: jira\n    statuses:\n      inProgress: ''\n"), "squad.yaml:11: spec.sources.statuses.inProgress is empty"),
+        (format!("{head}    kind: gitlab-issues\n    auth:\n      token: GH\n"), "squad.yaml:11: spec.sources.auth.token names GH, not a name in spec.secrets"),
+        (format!("{head}    kind: gitlab-pipeline\n    repos: [app-api, app-web]\n"), "squad.yaml:10: spec.sources.repos names app-web, not a repo in spec.repos"),
+        (format!("{head}    kind: tickets\n"), "squad.yaml:9: unknown source kind tickets; known: cards, jira, github-issues, gitlab-issues, gitlab-pipeline, vigil"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(validate("p", &text), want, "{text}");
+    }
+    for ok in [
+        format!("{head}    kind: jira\n    site: https://jira.example\n    query: x\n    auth:\n      user: TOK\n      token: TOK\n    assignee: [dev@example.com]\n    statuses:\n      inProgress: Doing\n"),
+        format!("{head}    kind: github-issues\n    assignee: [app-dev]\n"),
+        format!("{head}    kind: gitlab-issues\n    assignee: [app-dev]\n"),
+    ] {
+        let e = engine();
+        e.store.put("p/squad.yaml", &ok);
+        e.spec("p").unwrap_or_else(|err| panic!("{err}\n{ok}"));
+    }
+}
+
+#[test]
+fn every_existing_squad_yaml_keeps_its_secrets_as_one_reference() {
+    let cfg = parse(FULL).unwrap();
+    assert_eq!(
+        cfg.secrets,
+        vec![("TOKEN".into(), "keychain:p-token".into())]
+    );
 }

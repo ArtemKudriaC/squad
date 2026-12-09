@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{secret_refs, Config};
 use crate::json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +123,7 @@ pub struct Project {
     pub name: String,
     pub limits: Limits,
     pub budget: Budget,
-    pub secrets: Vec<(String, SecretRef)>,
+    pub secrets: Vec<(String, Vec<SecretRef>)>,
     pub state: ProjectState,
 }
 
@@ -138,7 +138,10 @@ impl Project {
             secrets: c
                 .secrets
                 .iter()
-                .map(|(k, r)| (k.clone(), SecretRef(r.clone())))
+                .map(|(k, r)| {
+                    let refs = secret_refs(r).into_iter().map(|r| SecretRef(r.into()));
+                    (k.clone(), refs.collect())
+                })
                 .collect(),
             state: ProjectState::Active,
         }

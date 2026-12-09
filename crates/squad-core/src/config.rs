@@ -1,3 +1,4 @@
+use crate::json::Value;
 use std::fmt;
 use std::path::Path;
 
@@ -293,7 +294,7 @@ fn fail<T>(line: usize, msg: impl Into<String>) -> Result<T, ConfigError> {
     })
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Node {
     Scalar(String),
     Quoted(String),
@@ -320,6 +321,135 @@ pub fn records(yaml: Yaml, text: &str) -> Result<Option<Vec<String>>, ConfigErro
     match spec.into_iter().find(|(_, k, _)| k == "records") {
         Some((no, _, v)) => plain(items(v, no, "spec.records")?).map(Some),
         None => Ok(None),
+    }
+}
+
+// ponytail: a port's spec.sources error rides as the list's last item so the spec walk reports it in file order.
+pub const SOURCE_ERROR: &str = "\0spec.sources error\0";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TaskSource {
+    pub name: String,
+    pub kind: String,
+    pub into: String,
+    pub every: String,
+    pub site: String,
+    pub query: String,
+    pub auth: Vec<(String, String)>,
+    pub by_component: Vec<(String, String)>,
+    pub by_label: Vec<(String, String)>,
+    pub default_repo: String,
+    pub repos: Vec<String>,
+    pub labels: Vec<String>,
+    pub assignee: Vec<String>,
+    pub in_progress: String,
+    pub line: usize,
+}
+
+fn cards_node() -> Node {
+    let row = |k: &str, v: &str| (0, k.to_string(), Node::Scalar(v.into()));
+    Node::Map(vec![
+        row("name", "cards"),
+        row("kind", "cards"),
+        row("into", "owner"),
+    ])
+}
+
+fn source_nodes(yaml: Yaml, file: &str) -> Result<Vec<(usize, Node)>, ConfigError> {
+    let (_, _, sources) = squad_sources(yaml, file).map_err(|e| e.in_file("squad.yaml"))?;
+    let mut out = match sources {
+        Some((no, v)) => items(v, no, "spec.sources").map_err(|e| e.in_file("squad.yaml"))?,
+        None => Vec::new(),
+    };
+    if !out.iter().any(|(_, n)| text(get(n, "kind")) == "cards") {
+        out.insert(0, (0, cards_node()));
+    }
+    Ok(out)
+}
+
+pub fn sources(yaml: Yaml, text: &str) -> Result<Vec<TaskSource>, ConfigError> {
+    Ok(source_nodes(yaml, text)?
+        .iter()
+        .map(|(no, n)| read_source(n, *no))
+        .collect())
+}
+
+pub fn with_sources(shown: Value, yaml: Yaml, applied: Option<&str>) -> Result<Value, ConfigError> {
+    let list = match applied {
+        Some(t) => source_nodes(yaml, t)?,
+        None => vec![(0, cards_node())],
+    };
+    let Value::Obj(mut rows) = shown else {
+        return Ok(shown);
+    };
+    let list = list.iter().map(|(_, n)| node_json(n)).collect();
+    rows.push(("sources".into(), Value::Arr(list)));
+    Ok(Value::Obj(rows))
+}
+
+fn get<'a>(n: &'a Node, key: &str) -> Option<&'a Node> {
+    match n {
+        Node::Map(m) => m.iter().find(|(_, k, _)| k == key).map(|(_, _, v)| v),
+        _ => None,
+    }
+}
+
+fn text(n: Option<&Node>) -> String {
+    match n {
+        Some(Node::Scalar(s) | Node::Quoted(s)) => s.clone(),
+        _ => String::new(),
+    }
+}
+
+fn texts(n: Option<&Node>) -> Vec<String> {
+    match n {
+        Some(Node::List(l)) => l.iter().map(|(_, v)| text(Some(v))).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn pairs(n: Option<&Node>) -> Vec<(String, String)> {
+    match n {
+        Some(Node::Map(m)) => m
+            .iter()
+            .map(|(_, k, v)| (k.clone(), text(Some(v))))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn read_source(n: &Node, line: usize) -> TaskSource {
+    let repo = get(n, "repo");
+    let at = |k: &str| text(get(n, k));
+    TaskSource {
+        name: at("name"),
+        kind: at("kind"),
+        into: at("into"),
+        every: at("every"),
+        site: at("site"),
+        query: at("query"),
+        auth: pairs(get(n, "auth")),
+        by_component: pairs(repo.and_then(|r| get(r, "byComponent"))),
+        by_label: pairs(repo.and_then(|r| get(r, "byLabel"))),
+        default_repo: text(repo.and_then(|r| get(r, "default"))),
+        repos: texts(get(n, "repos")),
+        labels: texts(get(n, "labels")),
+        assignee: texts(get(n, "assignee")),
+        in_progress: text(get(n, "statuses").and_then(|s| get(s, "inProgress"))),
+        line,
+    }
+}
+
+fn node_json(n: &Node) -> Value {
+    match n {
+        Node::Scalar(s) | Node::Quoted(s) if s.is_empty() => Value::Null,
+        Node::Scalar(s) | Node::Quoted(s) => Value::str(s),
+        Node::List(l) => Value::Arr(l.iter().map(|(_, v)| node_json(v)).collect()),
+        Node::Map(m) => Value::Obj(
+            m.iter()
+                .map(|(_, k, v)| (k.clone(), node_json(v)))
+                .collect(),
+        ),
     }
 }
 
@@ -672,16 +802,33 @@ fn resource(root: Node, want: &str) -> Result<(String, Fields), ConfigError> {
 }
 
 fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
+    squad_sources(yaml, text).map(|(c, p, _)| (c, p))
+}
+
+type Parsed = (Config, Pipeline, Option<(usize, Node)>);
+
+fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
     let (name, spec) = resource(checked(yaml, text)?, "Squad")?;
     let mut cfg = Config {
         name,
         ..Config::default()
     };
     let (mut pl, mut own_worker) = (Pipeline::default(), false);
-    let mut quiet_line = 0;
+    let (mut quiet_line, mut sources) = (0, None);
     for (no, k, v) in spec {
         match k.as_str() {
             "pipeline" => own_worker = pipeline(&mut pl, v, no)?,
+            // ponytail: squad-adapters' YAML port checks spec.sources (core names no forge); another port checks none.
+            "sources" => {
+                if let Node::List(l) = &v {
+                    if let Some((no, Node::Quoted(m))) = l.last() {
+                        if let Some(why) = m.strip_prefix(SOURCE_ERROR) {
+                            return fail(*no, why.to_string());
+                        }
+                    }
+                }
+                sources = Some((no, v))
+            }
             "watch" | "lease" | "retries" | "attachments" | "starts" => {
                 for (no, f, v) in fields(v, no, &format!("spec.{k}"))? {
                     let key = format!("{k}.{f}");
@@ -766,7 +913,7 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
     if !own_worker && !cfg.worker_command.is_empty() {
         pl.worker = cfg.worker_command.clone();
     }
-    Ok((cfg, pl))
+    Ok((cfg, pl, sources))
 }
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {
@@ -1002,12 +1149,7 @@ fn schedule(item: Node, no: usize) -> Result<Schedule, ConfigError> {
             "name" => s.name = filled(v, no, "schedule name")?,
             "every" => {
                 s.every = text_of(v, no, "schedule every")?;
-                let (n, unit) = match s.every.is_ascii() {
-                    true => s.every.split_at(s.every.len().saturating_sub(1)),
-                    false => ("", ""),
-                };
-                let count = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-                if !count || n.parse::<u64>().map_or(true, |n| n == 0) || !"smhd".contains(unit) {
+                if !every_ok(&s.every) {
                     let why = format!(
                         "every is {}, not a count above 0 then s, m, h or d",
                         s.every
@@ -1053,18 +1195,54 @@ fn schedule(item: Node, no: usize) -> Result<Schedule, ConfigError> {
     Ok(s)
 }
 
+pub fn every_ok(every: &str) -> bool {
+    let (n, unit) = match every.is_ascii() {
+        true => every.split_at(every.len().saturating_sub(1)),
+        false => ("", ""),
+    };
+    let count = !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    count && n.parse::<u64>().is_ok_and(|n| n > 0) && !unit.is_empty() && "smhd".contains(unit)
+}
+
+// ponytail: a secret's reference list is one "a, b" string so Config.secrets keeps its type; secret_refs splits it.
 fn secrets(v: Node, no: usize) -> Result<Vec<(String, String)>, ConfigError> {
     let mut out = Vec::new();
     for (no, k, v) in fields(v, no, "spec.secrets")? {
-        let r = text_of(v, no, &format!("spec.secrets.{k}"))?;
-        if !reference(&r) {
-            let why =
-                format!("spec.secrets.{k} is a value; give a reference: env:NAME or keychain:NAME");
-            return fail(no, why);
+        let what = format!("spec.secrets.{k}");
+        let refs = match v {
+            Node::List(items) => items
+                .into_iter()
+                .map(|(no, n)| text_of(n, no, &what).map(|r| (no, r)))
+                .collect::<Result<Vec<_>, _>>()?,
+            v => vec![(no, text_of(v, no, &what)?)],
+        };
+        if refs.is_empty() {
+            return fail(
+                no,
+                format!("{what} is empty; give a reference: env:NAME or keychain:NAME"),
+            );
         }
-        out.push((k, r));
+        if let Some((no, _)) = refs.iter().find(|(_, r)| !reference(r)) {
+            let why = format!("{what} is a value; give a reference: env:NAME or keychain:NAME");
+            return fail(*no, why);
+        }
+        let refs: Vec<String> = refs.into_iter().map(|(_, r)| r).collect();
+        out.push((k, refs.join(", ")));
     }
     Ok(out)
+}
+
+pub fn secret_refs(r: &str) -> Vec<&str> {
+    r.split(", ").collect()
+}
+
+pub fn resolve_secret<'a>(
+    r: &'a str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<(&'a str, String)> {
+    secret_refs(r)
+        .into_iter()
+        .find_map(|one| lookup(one).filter(|v| !v.is_empty()).map(|v| (one, v)))
 }
 
 fn max_of(v: Node, no: usize, what: &str, hi: u32) -> Result<Option<(u32, usize)>, ConfigError> {
@@ -1086,7 +1264,7 @@ fn max_of(v: Node, no: usize, what: &str, hi: u32) -> Result<Option<(u32, usize)
     Ok(out)
 }
 
-fn filled(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
+pub fn filled(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
     let t = text_of(v, no, what)?;
     if t.is_empty() {
         return fail(no, format!("{what} is empty"));
@@ -1102,7 +1280,7 @@ fn argv(v: Node, no: usize, what: &str) -> Result<Vec<String>, ConfigError> {
     }
 }
 
-fn plain(items: Vec<(usize, Node)>) -> Result<Vec<String>, ConfigError> {
+pub fn plain(items: Vec<(usize, Node)>) -> Result<Vec<String>, ConfigError> {
     items
         .into_iter()
         .map(|(no, n)| match n {
@@ -1112,7 +1290,7 @@ fn plain(items: Vec<(usize, Node)>) -> Result<Vec<String>, ConfigError> {
         .collect()
 }
 
-fn items(v: Node, no: usize, what: &str) -> Result<Vec<(usize, Node)>, ConfigError> {
+pub fn items(v: Node, no: usize, what: &str) -> Result<Vec<(usize, Node)>, ConfigError> {
     match v {
         Node::List(items) => Ok(items),
         Node::Scalar(s) if s.is_empty() => Ok(Vec::new()),
@@ -1120,7 +1298,7 @@ fn items(v: Node, no: usize, what: &str) -> Result<Vec<(usize, Node)>, ConfigErr
     }
 }
 
-fn fields(v: Node, no: usize, what: &str) -> Result<Fields, ConfigError> {
+pub fn fields(v: Node, no: usize, what: &str) -> Result<Fields, ConfigError> {
     match v {
         Node::Map(m) => Ok(m),
         Node::Scalar(s) if s.is_empty() => Ok(Vec::new()),
@@ -1138,7 +1316,7 @@ fn bare(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
     }
 }
 
-fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
+pub fn text_of(v: Node, no: usize, what: &str) -> Result<String, ConfigError> {
     match v {
         Node::Scalar(s) | Node::Quoted(s) => Ok(s),
         _ => fail(no, format!("{what} must be a single value")),
@@ -1236,7 +1414,12 @@ pub fn render_machine(m: &Machine) -> String {
         o += "  secrets:\n";
     }
     for (k, v) in &m.secrets {
-        o += &format!("    {}: {}\n", quoted(k), quoted(v));
+        let refs = secret_refs(v);
+        let v = match refs.len() {
+            1 => quoted(v),
+            _ => format!("[{}]", refs.join(", ")),
+        };
+        o += &format!("    {}: {v}\n", quoted(k));
     }
     o
 }
@@ -1279,6 +1462,61 @@ mod wake_tests {
             w.coordinator,
             vec!["coord".to_string(), "-x".to_string()],
             "{out}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod sources_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_reference_that_resolves_wins() {
+        let on_linux = |r: &str| (r == "env:APP_TOKEN").then(|| "from-env".to_string());
+        let on_mac = |r: &str| match r {
+            "env:APP_TOKEN" => Some(String::new()),
+            "keychain:app-token" => Some("from-keychain".to_string()),
+            _ => None,
+        };
+        assert!(
+            !reference("env:A, keychain:b") && !reference("env:A,B") && !reference("env:A B"),
+            "a reference never holds the \", \" that joins a list"
+        );
+        let r = "env:APP_TOKEN, keychain:app-token";
+        assert_eq!(secret_refs(r), ["env:APP_TOKEN", "keychain:app-token"]);
+        assert_eq!(
+            resolve_secret(r, &on_linux),
+            Some(("env:APP_TOKEN", "from-env".to_string()))
+        );
+        assert_eq!(
+            resolve_secret(r, &on_mac),
+            Some(("keychain:app-token", "from-keychain".to_string())),
+            "an empty value does not resolve"
+        );
+        assert_eq!(resolve_secret(r, &|_: &str| None), None);
+        assert_eq!(
+            resolve_secret("env:ONE", &on_linux),
+            None,
+            "one reference: only that one is tried"
+        );
+    }
+
+    #[test]
+    fn a_project_model_keeps_every_reference_of_a_secret_in_order() {
+        let cfg = Config {
+            secrets: vec![("T".into(), "env:T, keychain:t".into())],
+            ..Config::default()
+        };
+        let p = crate::model::Project::from_config("p", &cfg);
+        assert_eq!(
+            p.secrets,
+            vec![(
+                "T".to_string(),
+                vec![
+                    crate::model::SecretRef("env:T".into()),
+                    crate::model::SecretRef("keychain:t".into())
+                ]
+            )]
         );
     }
 }

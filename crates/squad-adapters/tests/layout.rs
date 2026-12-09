@@ -454,3 +454,187 @@ fn a_jobs_file_refuses_what_a_machine_file_owns() {
         "jobs.yaml:2: kind is Machine, not Jobs"
     );
 }
+
+fn src(kind: &str, rest: &str) -> String {
+    format!("{SQ}  repos: [app-api, app-web]\n  secrets:\n    TOK: [env:APP_TOK, keychain:app-tok]\n  sources:\n  - name: s\n    kind: {kind}\n{rest}")
+}
+
+#[test]
+fn both_sources_examples_in_the_doc_parse_with_their_defaults() {
+    use squad_adapters::yaml::node;
+    use squad_core::config::{sources, TaskSource};
+    let corporate = &blocks("yaml corporate")[0];
+    let cfg = parse(corporate).unwrap();
+    assert_eq!(
+        cfg.secrets[0],
+        (
+            "JIRA_USER".into(),
+            "env:APP_JIRA_USER, keychain:app-jira-user".into()
+        )
+    );
+    let got = sources(node, corporate).unwrap();
+    let names: Vec<(&str, &str)> = got
+        .iter()
+        .map(|s| (s.name.as_str(), s.kind.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("cards", "cards"),
+            ("jira-app", "jira"),
+            ("gh-issues", "github-issues")
+        ]
+    );
+    let jira = &got[1];
+    assert_eq!(
+        jira,
+        &TaskSource {
+            name: "jira-app".into(),
+            kind: "jira".into(),
+            into: "owner".into(),
+            every: "15m".into(),
+            site: "https://jira.example".into(),
+            query: "project = APP AND labels = ai-squad AND statusCategory = \"To Do\"".into(),
+            auth: vec![
+                ("user".into(), "JIRA_USER".into()),
+                ("token".into(), "JIRA_TOKEN".into())
+            ],
+            by_component: vec![
+                ("Web".into(), "app-web".into()),
+                ("Jobs".into(), "app-jobs".into())
+            ],
+            by_label: vec![],
+            default_repo: "app-api".into(),
+            repos: vec![],
+            labels: vec![],
+            assignee: s(&["dev@example.com"]),
+            in_progress: "In Progress".into(),
+            line: 12,
+        }
+    );
+    assert_eq!(got[2].assignee, s(&["app-dev"]));
+    assert_eq!(got[2].into, "owner");
+    assert_eq!(got[2].repos, s(&["app-web"]));
+    assert_eq!(got[2].auth, vec![("token".into(), "GH_TOKEN".into())]);
+    let personal = &blocks("yaml personal")[0];
+    let got = sources(node, personal).unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        (got[0].kind.as_str(), got[0].into.as_str()),
+        ("cards", "owner")
+    );
+    assert_eq!(
+        (
+            got[1].kind.as_str(),
+            got[1].into.as_str(),
+            got[1].every.as_str()
+        ),
+        ("gitlab-issues", "lead", "1h")
+    );
+    assert_eq!(
+        got[1].repos,
+        s(&["app-api", "app-web"]),
+        "repos default to spec.repos"
+    );
+    assert!(got[1].assignee.is_empty(), "no assignee: every ticket");
+    let none = sources(node, &format!("{SQ}  repos: [a]\n")).unwrap();
+    assert_eq!(none.len(), 1);
+    assert_eq!(
+        (
+            none[0].name.as_str(),
+            none[0].kind.as_str(),
+            none[0].into.as_str()
+        ),
+        ("cards", "cards", "owner")
+    );
+}
+
+#[test]
+fn every_kind_takes_its_keys_and_a_wrong_one_names_its_line() {
+    let ok = [
+        src("cards", "    into: lead\n"),
+        src("jira", "    site: https://jira.example\n    query: x\n    auth:\n      user: TOK\n      token: TOK\n    repo:\n      byLabel:\n        web: app-web\n    assignee: ['5b10ac8d82e05b22cc7d4ef5']\n    statuses:\n      inProgress: Doing\n"),
+        src("github-issues", "    assignee: [app-dev, other-dev]\n    auth:\n      token: TOK\n"),
+        src("gitlab-issues", "    assignee: [app-dev]\n    repos: [app-api]\n    every: 2d\n"),
+        src("gitlab-pipeline", "    repos: [app-web]\n    auth:\n      token: TOK\n"),
+        src("vigil", "    every: 30s\n"),
+    ];
+    for text in ok {
+        parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    }
+    let cases = [
+        (src("cards", "    assignee: [app-dev]\n"), "squad.yaml:12: spec.sources.assignee does not apply to kind cards"),
+        (src("vigil", "    assignee: [app-dev]\n"), "squad.yaml:12: spec.sources.assignee does not apply to kind vigil"),
+        (src("gitlab-pipeline", "    assignee: [app-dev]\n"), "squad.yaml:12: spec.sources.assignee does not apply to kind gitlab-pipeline"),
+        (src("github-issues", "    assignee: []\n"), "squad.yaml:12: spec.sources.assignee is empty; leave it out to take every ticket"),
+        (src("github-issues", "    assignee: [app-dev, me]\n"), "squad.yaml:12: spec.sources.assignee holds me; name the user: a login, or an email or accountId on jira"),
+        (src("gitlab-issues", "    assignee:\n    - '@me'\n"), "squad.yaml:13: spec.sources.assignee holds @me; name the user: a login, or an email or accountId on jira"),
+        (src("jira", "    assignee: [Me]\n"), "squad.yaml:12: spec.sources.assignee holds Me; name the user: a login, or an email or accountId on jira"),
+        (src("jira", "    statuses:\n      inProgress: ''\n"), "squad.yaml:13: spec.sources.statuses.inProgress is empty"),
+        (src("jira", "    statuses:\n      done: Done\n"), "squad.yaml:13: unknown key spec.sources.statuses.done"),
+        (src("github-issues", "    statuses:\n      inProgress: Doing\n"), "squad.yaml:12: spec.sources.statuses does not apply to kind github-issues"),
+        (src("jira", "    site: https://jira.example\n    query: x\n"), "squad.yaml:10: source s needs auth.user"),
+        (src("jira", "    query: x\n"), "squad.yaml:10: source s needs site"),
+        (src("jira", "    query: ''\n"), "squad.yaml:12: spec.sources.query is empty"),
+        (src("github-issues", "    auth:\n      user: TOK\n"), "squad.yaml:13: unknown key spec.sources.auth.user"),
+        (src("github-issues", "    auth:\n      token: NOPE\n"), "squad.yaml:13: spec.sources.auth.token names NOPE, not a name in spec.secrets"),
+        (src("github-issues", "    repos:\n    - app-api\n    - app-mobile\n"), "squad.yaml:14: spec.sources.repos names app-mobile, not a repo in spec.repos"),
+        (src("jira", "    repo:\n      byComponent:\n        Mobile: app-mobile\n"), "squad.yaml:14: spec.sources.repo.byComponent.Mobile names app-mobile, not a repo in spec.repos"),
+        (src("jira", "    repo:\n      default: app-mobile\n"), "squad.yaml:13: spec.sources.repo.default names app-mobile, not a repo in spec.repos"),
+        (src("jira", "    repo:\n      byTeam: {}\n"), "squad.yaml:13: a {} map; write it as a block map; squad.yaml takes block maps, lists and one-line values"),
+        (src("email", ""), "squad.yaml:11: unknown source kind email; known: cards, jira, github-issues, gitlab-issues, gitlab-pipeline, vigil"),
+        (src("vigil", "    into: later\n"), "squad.yaml:12: spec.sources.into is later, not owner or lead"),
+        (src("vigil", "    every: 5w\n"), "squad.yaml:12: spec.sources.every is 5w, not a count above 0 then s, m, h or d"),
+        (src("cards", "    every: 5m\n"), "squad.yaml:12: spec.sources.every does not apply to kind cards"),
+        (src("vigil", "    colour: red\n"), "squad.yaml:12: unknown key spec.sources.colour"),
+        (src("vigil", "  - name: s\n    kind: cards\n"), "squad.yaml:12: source s is set twice (first at line 10)"),
+        (src("vigil", "  - kind: cards\n"), "squad.yaml:12: a source needs a name and a kind"),
+        (src("cards", "  - name: more\n    kind: cards\n"), "squad.yaml:12: a second cards source (first at line 10)"),
+        (src("github-issues", "    repos: []\n"), "squad.yaml:12: spec.sources.repos is empty; leave it out to take every repo"),
+        (format!("{SQ}  sources:\n  - name: ../x\n    kind: vigil\n"), "squad.yaml:7: source name ../x: letters, digits, - and _ only"),
+        (format!("{SQ}  sources:\n  - name: cards\n    kind: vigil\n"), "squad.yaml:7: source name cards is for the cards source"),
+        (format!("{SQ}  sources: cards\n"), "squad.yaml:6: spec.sources must be a list"),
+        (format!("{SQ}  secrets:\n    A: []\n"), "squad.yaml:7: spec.secrets.A is empty; give a reference: env:NAME or keychain:NAME"),
+        (format!("{SQ}  secrets:\n    A:\n    - env:A\n    - hunter2\n"), "squad.yaml:9: spec.secrets.A is a value; give a reference: env:NAME or keychain:NAME"),
+        (format!("{SQ}  secrets:\n    A: [env:A, ghp_abc]\n"), "squad.yaml:7: spec.secrets.A holds a secret as a value; give a reference: env:NAME or keychain:NAME"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(squad_err(&text), want, "{text}");
+    }
+}
+
+#[test]
+fn a_sources_mistake_waits_its_turn_and_a_malformed_list_is_blamed_itself() {
+    let gh = "  sources:\n  - name: gh\n    kind: github-issues\n    repos: [a]\n    auth:\n      token: T\n";
+    let cases = [
+        (format!("{SQ}  wrkers: 4\n  sources:\n  - name: s\n    kind: email\n"), "squad.yaml:6: unknown key spec.wrkers"),
+        (format!("{SQ}  sources:\n  - name: s\n    kind: email\n  wrkers: 4\n"), "squad.yaml:8: unknown source kind email; known: cards, jira, github-issues, gitlab-issues, gitlab-pipeline, vigil"),
+        (format!("{SQ}  repos: a\n  secrets:\n    T: env:T\n{gh}"), "squad.yaml:6: spec.repos must be a list"),
+        (format!("{SQ}{gh}  repos: a\n  secrets:\n    T: env:T\n"), "squad.yaml:12: spec.repos must be a list"),
+        (format!("{SQ}  repos: [a]\n  secrets:\n  - T\n{gh}"), "squad.yaml:7: spec.secrets must be a mapping"),
+    ];
+    for (text, want) in cases {
+        assert_eq!(squad_err(&text), want, "{text}");
+    }
+}
+
+#[test]
+fn a_machine_secret_list_renders_back_as_a_list() {
+    let text = format!(
+        "{MA}  secrets:\n    SLACK: [env:SLACK, keychain:squad-slack]\n    ONE: [env:ONE]\n"
+    );
+    let m = parse_machine(&text).unwrap();
+    assert_eq!(
+        m.secrets,
+        vec![
+            ("SLACK".into(), "env:SLACK, keychain:squad-slack".into()),
+            ("ONE".into(), "env:ONE".into())
+        ]
+    );
+    let out = render_machine(&m);
+    assert!(
+        out.contains("    SLACK: [env:SLACK, keychain:squad-slack]\n    ONE: \"env:ONE\"\n"),
+        "{out}"
+    );
+    assert_eq!(parse_machine(&out).unwrap().secrets, m.secrets);
+}
