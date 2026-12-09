@@ -178,7 +178,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 continue;
             }
             for t in self.inbox_items_with(&p, false)? {
-                let last = t.get("last").cloned().unwrap_or_else(obj);
+                let last = t
+                    .get("ask")
+                    .or_else(|| t.get("last"))
+                    .cloned()
+                    .unwrap_or_else(obj);
                 let thread = text(&t, "thread");
                 let card = if t.get("card").is_some_and(Value::truthy) {
                     thread
