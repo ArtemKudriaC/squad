@@ -161,6 +161,12 @@ fn lines(root: &Path, rel: &str) -> Vec<String> {
     read(root, rel).lines().map(String::from).collect()
 }
 
+fn owner_pushes(root: &Path) -> Vec<String> {
+    let mut all = lines(root, "pushes.log");
+    all.retain(|l| l != "p: bad: unmet: unmet");
+    all
+}
+
 fn starts(root: &Path) -> usize {
     let count = || read(root, "coord.log").matches("coordinator p\n").count();
     let (mut seen, mut same) = (count(), 0);
@@ -195,7 +201,7 @@ fn mixed(root: &Path) {
 }
 
 #[test]
-fn a_finished_batch_pushes_the_owner_wakes_the_coordinator_and_leaves_routine_alone() {
+fn a_finished_batch_pushes_every_finished_card_and_wakes_the_coordinator() {
     let root = tmp("mixed");
     machine(&root, true, 6);
     mixed(&root);
@@ -206,7 +212,7 @@ fn a_finished_batch_pushes_the_owner_wakes_the_coordinator_and_leaves_routine_al
         out(&o)
     );
     let pushes = lines(&root, "pushes.log");
-    assert_eq!(pushes.len(), 2, "{pushes:?}");
+    assert_eq!(pushes.len(), 4, "{pushes:?}");
     assert!(
         pushes[0].starts_with("p: own: owner-needed: judge path"),
         "{pushes:?}"
@@ -215,7 +221,9 @@ fn a_finished_batch_pushes_the_owner_wakes_the_coordinator_and_leaves_routine_al
         pushes[1].starts_with("p: blk: owner-needed: "),
         "{pushes:?}"
     );
-    for p in &pushes {
+    assert_eq!(pushes[2], "p: bad: unmet: unmet", "{pushes:?}");
+    assert_eq!(pushes[3], "p: ok: done", "{pushes:?}");
+    for p in &pushes[..2] {
         assert!(
             p.chars().count() <= 200 && p.ends_with("squad needs-you"),
             "{p}"
@@ -251,16 +259,16 @@ fn a_finished_batch_pushes_the_owner_wakes_the_coordinator_and_leaves_routine_al
         read(&root, ".claude/squad/notify.jsonl")
             .matches("\"kind\": \"push\"")
             .count(),
-        2
+        4
     );
 
     watch(&root, "2026-12-05T12:05:00Z");
-    assert_eq!(lines(&root, "pushes.log").len(), 2, "a key pushes once");
+    assert_eq!(lines(&root, "pushes.log").len(), 4, "a key pushes once");
     assert_eq!(starts(&root), 1, "no second start inside 15 minutes");
 }
 
 #[test]
-fn a_routine_batch_pushes_nothing_writes_no_wake_and_starts_no_coordinator() {
+fn a_routine_batch_pushes_only_the_done_card_writes_no_wake_and_starts_no_coordinator() {
     let root = tmp("routine");
     machine(&root, true, 6);
     project(
@@ -278,7 +286,7 @@ fn a_routine_batch_pushes_nothing_writes_no_wake_and_starts_no_coordinator() {
         out(&o)
     );
     assert!(wakes(&root).is_empty());
-    assert_eq!(read(&root, "pushes.log"), "");
+    assert_eq!(lines(&root, "pushes.log"), vec!["p: ok: done".to_string()]);
     assert_eq!(read(&root, "coord.log"), "");
 }
 
@@ -390,14 +398,14 @@ fn an_unconsumed_wake_restarts_the_coordinator_once_then_pushes_the_owner() {
     watch(&root, "2026-12-05T12:32:00Z");
     assert_eq!(starts(&root), 2, "no third start");
     assert_eq!(
-        lines(&root, "pushes.log"),
+        owner_pushes(&root),
         vec![format!(
             "p: coordinator did not consume {file} twice; squad needs-you"
         )]
     );
     watch(&root, "2026-12-05T13:10:00Z");
     assert_eq!(starts(&root), 2);
-    assert_eq!(lines(&root, "pushes.log").len(), 1);
+    assert_eq!(owner_pushes(&root).len(), 1);
 }
 
 #[test]
@@ -411,7 +419,7 @@ fn a_consumed_wake_is_not_retried() {
     watch(&root, "2026-12-05T12:20:00Z");
     watch(&root, "2026-12-05T12:40:00Z");
     assert_eq!(starts(&root), 1);
-    assert_eq!(read(&root, "pushes.log"), "");
+    assert_eq!(owner_pushes(&root), Vec::<String>::new());
 }
 
 #[test]
@@ -474,10 +482,10 @@ fn a_wake_whose_coordinator_never_starts_pushes_the_owner_after_30_minutes() {
     watch(&root, T0);
     let file = wakes(&root).remove(0);
     watch(&root, "2026-12-05T12:29:00Z");
-    assert_eq!(read(&root, "pushes.log"), "");
+    assert_eq!(owner_pushes(&root), Vec::<String>::new());
     watch(&root, "2026-12-05T12:31:00Z");
     assert_eq!(
-        lines(&root, "pushes.log"),
+        owner_pushes(&root),
         vec![format!(
             "p: coordinator did not start for {file} in 30 minutes; squad needs-you"
         )]
@@ -500,7 +508,7 @@ fn a_give_up_push_that_fails_is_sent_on_a_later_pass() {
     machine(&root, true, 6);
     watch(&root, "2026-12-05T12:33:00Z");
     assert_eq!(
-        lines(&root, "pushes.log"),
+        owner_pushes(&root),
         vec![format!(
             "p: coordinator did not consume {file} twice; squad needs-you"
         )]

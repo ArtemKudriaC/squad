@@ -102,6 +102,13 @@ pub fn push_text(p: &str, card: &str, class: Class, reason: &str) -> String {
     format!("{head}{reason}{tail}")
 }
 
+pub fn progress_text(p: &str, card: &str, what: &str) -> String {
+    let head = format!("{p}: {card}: ");
+    let room = PUSH_MAX.saturating_sub(head.chars().count());
+    let what: String = one_line(what).chars().take(room).collect();
+    format!("{head}{what}")
+}
+
 pub fn push_key(p: &str, w: &Value, label: &str) -> String {
     format!(
         "{p}/{}/{}/{}/{}",

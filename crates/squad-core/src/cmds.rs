@@ -348,7 +348,19 @@ impl<S: Store, C: Clock> Engine<S, C> {
                         Value::str(&wake::push_text(p, key, Class::Owner, &why)),
                     ),
                 ])),
-                (Class::Lead, why) => lines.push(wake::wake_line(w, &label, &why)),
+                (Class::Lead, why) => {
+                    lines.push(wake::wake_line(w, &label, &why));
+                    push.push(progress(
+                        p,
+                        w,
+                        &label,
+                        &format!("{}: {why}", text(w, "status")),
+                    ));
+                }
+                (Class::Routine, _) if text(w, "status") == "done" => {
+                    let link = text(w, "mr_url");
+                    push.push(progress(p, w, &label, &format!("done {link}")));
+                }
                 (Class::Routine, _) => {}
             }
         }
@@ -3278,4 +3290,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
             _ => f64::INFINITY,
         }
     }
+}
+
+fn progress(p: &str, w: &Value, label: &str, what: &str) -> Value {
+    Value::Obj(vec![
+        ("key".into(), Value::str(&wake::push_key(p, w, label))),
+        (
+            "text".into(),
+            Value::str(&wake::progress_text(p, text(w, "key"), what)),
+        ),
+    ])
 }
