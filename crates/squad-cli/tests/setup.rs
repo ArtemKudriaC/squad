@@ -338,7 +338,10 @@ fn plan_exits_2_for_changes_and_apply_installs_launchd_agents_once() {
     );
     let push = fs::read_to_string(agent(&home, "local.acme.auto-push")).unwrap();
     assert!(push.contains("\t<key>StartInterval</key>\n\t<integer>600</integer>\n"));
-    assert!(!push.contains("RunAtLoad"), "an every job must not run at load: {push}");
+    assert!(
+        !push.contains("RunAtLoad"),
+        "an every job must not run at load: {push}"
+    );
     let revive = fs::read_to_string(agent(&home, "local.acme.squad-revive")).unwrap();
     assert!(revive.contains(&format!(
         "\t\t<string>{d}/bin/squad</string>\n\t\t<string>revive</string>\n"
