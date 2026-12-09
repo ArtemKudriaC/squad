@@ -404,7 +404,7 @@ a unit whose load fails is not recorded, so the next plan shows it again. Apply 
 | | Mac (launchd) | Linux (systemd user units) |
 |---|---|---|
 | files | `~/Library/LaunchAgents/local.<project>.<name>.plist` | `~/.config/systemd/user/<project>-<name>.service`, and `.timer` for a time |
-| every | `StartInterval` and `RunAtLoad` | `OnActiveSec=0`, `OnUnitActiveSec` |
+| every | `StartInterval`, first run one interval after load (no `RunAtLoad`) | `OnActiveSec` and `OnUnitActiveSec`, both the interval |
 | at HH:MM | `StartCalendarInterval` | `OnCalendar`, `Persistent=true` |
 | at login or boot | `RunAtLoad` | a service `WantedBy=default.target`, `RemainAfterExit=yes` |
 | load | `launchctl bootout` then `bootstrap gui/<uid>`, tried up to three times a second apart | `systemctl --user daemon-reload`, `enable`, `restart` |
