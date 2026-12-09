@@ -311,6 +311,17 @@ Python's `main` (main is red) and `drift` (base: moved) holds need adapters this
 those adapters. The fence has no `queued -> waits_owner` move, so a dead end is the entry's kind and the worker record
 stays `queued` with `hold: waits_owner`.
 
+### Which main-health row judges main
+
+`squad run` and the watch hold a card of a repo (not a `kind: fix-main` card) on that repo's main-health rows
+(`runs/.main-health/<repo>.jsonl`, newest last) against the fetched `origin/main` commit B. A row for B judges it.
+With no row for B, the newest row's commit A judges B when A is an ancestor of B and every path changed from A to B
+matches one of the project's record globs (`spec.records`, [config.md](config.md)): a green A starts the card, a
+red A holds it with `main red at A`. Any other case keeps the plain hold: a code path changed, A is not an ancestor,
+or git cannot answer, and the card waits with `main B not judged yet; it starts after a green row for it`. So a
+repo that commits records every few minutes is judged by its last real run, and a code change still waits for its
+own row. A held finished run (`waits_main`) still ships only on a green row for B itself.
+
 A card counts as merged when its record is `done`, or its merge request merged: the record's `mr_url`, else the one in
 its run's shipped record (`Forge::shipped_mr`). A forge read that fails is asked up to 3 times (30 s each at most) before the card counts
 as unmerged. Run and tick ask the forge before they take the locks, so a slow forge never holds another project's start.

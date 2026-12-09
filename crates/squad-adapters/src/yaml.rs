@@ -136,3 +136,38 @@ fn tree(events: &Events, i: &mut usize) -> Result<Node, ConfigError> {
         _ => fail(*no, "unexpected YAML event".into()),
     }
 }
+
+#[cfg(test)]
+mod main_judged {
+    use super::*;
+
+    const HEAD: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n";
+
+    #[test]
+    fn main_judged_records_come_from_squad_yaml_else_the_defaults() {
+        let own = format!("{HEAD}  records:\n    - notes/**\n    - \"*.txt\"\n");
+        assert!(parse(&own).is_ok(), "{own}");
+        assert_eq!(
+            config::records(node, &own).unwrap().unwrap(),
+            ["notes/**", "*.txt"]
+        );
+        let off = format!("{HEAD}  records: []\n");
+        assert_eq!(config::records(node, &off).unwrap(), Some(Vec::new()));
+        let none = format!("{HEAD}  workers: 2\n");
+        assert_eq!(config::records(node, &none).unwrap(), None);
+        assert_eq!(
+            crate::ops::RECORDS,
+            [
+                "metrics/**",
+                "runs/**",
+                "reports/**",
+                "queue/**",
+                ".claude/squad/**",
+                "llm-wiki/**",
+                "*.md"
+            ]
+        );
+        let bad = format!("{HEAD}  records:\n    k: v\n");
+        assert!(parse(&bad).is_err());
+    }
+}

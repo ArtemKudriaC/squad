@@ -1,3 +1,4 @@
+use crate::config;
 use crate::fence::{self, FenceError, Want, FINAL};
 use crate::forge;
 use crate::journal::{first_line, get_or_null, iso_epoch, jsonl, obj, or_empty};
@@ -46,6 +47,9 @@ pub trait Ops {
     fn pid(&self) -> u32;
     fn alive(&self, pid: i64) -> bool;
     fn main_red(&self, repo: &str) -> Option<Value>;
+    fn main_red_in(&self, repo: &str, _records: Option<&[String]>) -> Option<Value> {
+        self.main_red(repo)
+    }
     fn drift(
         &self,
         repo: &str,
@@ -232,6 +236,44 @@ pub fn unjudged(rows: &[Value], sha: Option<&str>) -> Option<Value> {
             ("unjudged".into(), Value::Bool(true)),
         ])
     })
+}
+
+pub fn judging_sha<'a>(
+    rows: &'a [Value],
+    sha: Option<&'a str>,
+    records: &[String],
+    changed: impl FnOnce(&str, &str) -> Option<Vec<String>>,
+) -> Option<&'a str> {
+    let (Some(b), Some(last)) = (sha, rows.last()) else {
+        return sha;
+    };
+    let Some(a) = last.get("sha").and_then(Value::as_str) else {
+        return sha;
+    };
+    if records.is_empty() || !upto_sha(rows, sha).is_empty() {
+        return sha;
+    }
+    match changed(a, b) {
+        Some(paths) if !paths.is_empty() && paths.iter().all(|p| record_path(p, records)) => {
+            Some(a)
+        }
+        _ => sha,
+    }
+}
+
+pub fn record_path(path: &str, globs: &[String]) -> bool {
+    fn glob(g: &[u8], p: &[u8]) -> bool {
+        match g {
+            [] => p.is_empty(),
+            [b'*', b'*', rest @ ..] => (0..=p.len()).any(|i| glob(rest, &p[i..])),
+            [b'*', rest @ ..] => (0..=p.len())
+                .take_while(|&i| i == 0 || p[i - 1] != b'/')
+                .any(|i| glob(rest, &p[i..])),
+            [b'?', rest @ ..] => matches!(p, [c, tail @ ..] if *c != b'/' && glob(rest, tail)),
+            [c, rest @ ..] => matches!(p, [d, tail @ ..] if c == d && glob(rest, tail)),
+        }
+    }
+    globs.iter().any(|g| glob(g.as_bytes(), path.as_bytes()))
 }
 
 pub fn fix_closed(status: &str) -> bool {
@@ -740,6 +782,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
     ) -> io::Result<Vec<String>> {
         let _slots = self.store.lock("slots")?;
         let lim = self.config_or_default(p).limits;
+        let records = match self.applied(p) {
+            Ok(Some((text, _))) => config::records(self.yaml, &text).unwrap_or(Some(Vec::new())),
+            _ => None,
+        };
         let mut allowed = lead_repos(&self.text_of(&format!("{p}/SQUAD.md")));
         if self.pipeline(p).is_builtin() {
             allowed.extend(self.config_or_default(p).repos);
@@ -931,7 +977,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let red = if !waits.is_empty() || key.starts_with(&format!("fix-main-{repo}-")) {
                 None
             } else {
-                ops.main_red(&repo)
+                ops.main_red_in(&repo, records.as_deref())
             };
             let drift = if waits.is_empty() && red.is_none() && hit.is_none() && !base.is_empty() {
                 Some(ops.drift(&repo, &base, &mine))

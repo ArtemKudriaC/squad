@@ -1,6 +1,6 @@
 use crate::board::{listening, mtime};
 use crate::{file_size, home, pid_alive, wall_now, ClaudeCode, FileStore};
-use squad_core::cmds::{fix_closed, green_row, red_row, unjudged, upto_sha, Ops, ASK};
+use squad_core::cmds::{fix_closed, green_row, judging_sha, red_row, unjudged, upto_sha, Ops, ASK};
 use squad_core::fence::{self, Want};
 use squad_core::iso;
 use squad_core::json::{dumps, parse, py_str, Value};
@@ -74,6 +74,32 @@ fn out_text(o: &Option<Output>) -> String {
 
 fn ok(o: &Option<Output>) -> bool {
     o.as_ref().is_some_and(|o| o.status.success())
+}
+
+pub const RECORDS: [&str; 7] = [
+    "metrics/**",
+    "runs/**",
+    "reports/**",
+    "queue/**",
+    ".claude/squad/**",
+    "llm-wiki/**",
+    "*.md",
+];
+
+fn changed_since(d: &Path, a: &str, b: &str) -> Option<Vec<String>> {
+    let hex = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit());
+    if !hex(a) || !hex(b) || !ok(&git(d, &["merge-base", "--is-ancestor", a, b])) {
+        return None;
+    }
+    let o = git(d, &["diff", "--name-only", "--no-renames", "-z", a, b])
+        .filter(|o| o.status.success())?;
+    Some(
+        String::from_utf8_lossy(&o.stdout)
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
 
 fn hex12(salt: &str) -> String {
@@ -380,6 +406,12 @@ impl Ops for SystemOps {
     }
 
     fn main_red(&self, repo: &str) -> Option<Value> {
+        self.main_red_in(repo, Some(&[]))
+    }
+
+    fn main_red_in(&self, repo: &str, records: Option<&[String]>) -> Option<Value> {
+        let records =
+            records.map_or_else(|| RECORDS.map(String::from).to_vec(), <[String]>::to_vec);
         let rows = self.health_rows(repo);
         if rows.is_empty() {
             return None;
@@ -404,7 +436,10 @@ impl Ops for SystemOps {
             Ok(sha) => sha,
             Err(why) => return Some(Value::Obj(vec![("unknown".into(), Value::Str(why))])),
         };
-        let sha = sha.as_deref();
+        let d = self.repo_dir(repo);
+        let sha = judging_sha(&rows, sha.as_deref(), &records, |a, b| {
+            changed_since(&d, a, b)
+        });
         red_row(upto_sha(&rows, sha), sha, closed).or_else(|| unjudged(&rows, sha))
     }
 
@@ -849,5 +884,151 @@ impl Ops for SystemOps {
         let mut out = OpenOptions::new().append(true).create(true).open(req)?;
         let gap = if had > 0 { "\n" } else { "" };
         out.write_all(format!("{gap}{said}\n").as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod main_judged {
+    use super::*;
+
+    fn run(d: &Path, args: &[&str]) -> String {
+        let o = Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(d)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    struct App {
+        root: PathBuf,
+        repo: PathBuf,
+    }
+
+    impl App {
+        fn new(name: &str) -> App {
+            let root =
+                env::temp_dir().join(format!("squad-main-judged-{}-{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("repos/app")).unwrap();
+            let rel = format!("{}/repo-app", root.file_name().unwrap().to_string_lossy());
+            fs::write(root.join("repos/app/PATH"), format!("{rel}\n")).unwrap();
+            let repo = root.join("repo-app");
+            fs::create_dir_all(&repo).unwrap();
+            run(&repo, &["init", "-q"]);
+            App { root, repo }
+        }
+
+        fn commit(&self, path: &str) -> String {
+            let f = self.repo.join(path);
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(
+                &f,
+                format!("{}\n", fs::read_to_string(&f).unwrap_or_default()),
+            )
+            .unwrap();
+            run(&self.repo, &["add", "-A"]);
+            run(&self.repo, &["commit", "-q", "-m", path]);
+            let sha = run(&self.repo, &["rev-parse", "HEAD"]);
+            run(
+                &self.repo,
+                &["update-ref", "refs/remotes/origin/main", &sha],
+            );
+            sha
+        }
+
+        fn rows(&self, rows: &[(&str, bool)]) {
+            let d = self.root.join("runs/.main-health");
+            fs::create_dir_all(&d).unwrap();
+            let text: String = rows
+                .iter()
+                .map(|(sha, red)| {
+                    format!("{{\"repo\": \"app\", \"sha\": \"{sha}\", \"red\": {red}}}\n")
+                })
+                .collect();
+            fs::write(d.join("app.jsonl"), text).unwrap();
+        }
+
+        fn held(&self) -> String {
+            let ops = SystemOps {
+                root: self.root.clone(),
+                state: self.root.join(".claude/squad"),
+            };
+            match ops.main_red_in("app", None) {
+                None => "start".into(),
+                Some(r) if r.get("unjudged").is_some() => {
+                    format!("unjudged {}", py_str(r.get("sha").unwrap()))
+                }
+                Some(r) => format!("red {}", py_str(r.get("sha").unwrap())),
+            }
+        }
+    }
+
+    #[test]
+    fn main_judged_records_only_since_a_green_row_start_the_card() {
+        let app = App::new("green");
+        let a = app.commit("src/app.rs");
+        app.commit("metrics/tasks.jsonl");
+        app.commit(".claude/squad/app/queue.json");
+        app.rows(&[(&a, false)]);
+        assert_eq!(app.held(), "start");
+    }
+
+    #[test]
+    fn main_judged_a_code_file_since_the_row_waits_for_its_own_row() {
+        let app = App::new("code");
+        let a = app.commit("src/app.rs");
+        app.commit("metrics/tasks.jsonl");
+        let b = app.commit("src/app.rs");
+        app.rows(&[(&a, false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
+    }
+
+    #[test]
+    fn main_judged_an_empty_commit_since_the_row_waits_for_its_own_row() {
+        let app = App::new("empty");
+        let a = app.commit("src/app.rs");
+        run(&app.repo, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+        let b = run(&app.repo, &["rev-parse", "HEAD"]);
+        run(&app.repo, &["update-ref", "refs/remotes/origin/main", &b]);
+        app.rows(&[(&a, false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
+    }
+
+    #[test]
+    fn main_judged_records_only_since_a_red_row_stay_red_at_it() {
+        let app = App::new("red");
+        let a = app.commit("src/app.rs");
+        app.commit("runs/app-1/STATE.md");
+        app.rows(&[(&a, true)]);
+        assert_eq!(app.held(), format!("red {a}"));
+    }
+
+    #[test]
+    fn main_judged_an_unrelated_or_unknown_row_sha_waits_as_today() {
+        let app = App::new("unrelated");
+        let a = app.commit("src/app.rs");
+        let tree = run(&app.repo, &["rev-parse", "HEAD^{tree}"]);
+        let lone = run(&app.repo, &["commit-tree", &tree, "-m", "lone"]);
+        let b = app.commit("metrics/tasks.jsonl");
+        app.rows(&[(&lone, false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
+        app.rows(&[("0000000000000000000000000000000000000000", false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
+        app.rows(&[("--all", false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
+        let later = app.commit("metrics/more.jsonl");
+        run(&app.repo, &["update-ref", "refs/remotes/origin/main", &b]);
+        app.rows(&[(&a, false), (&later, false)]);
+        assert_eq!(app.held(), format!("unjudged {b}"));
     }
 }
