@@ -4,6 +4,7 @@ use crate::queue::text;
 pub const RETRY_SEC: f64 = 15.0 * 60.0;
 pub const PUSH_MAX: usize = 200;
 pub const PER_HOUR: u32 = 6;
+pub const PROGRESS_SEC: f64 = 60.0 * 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {

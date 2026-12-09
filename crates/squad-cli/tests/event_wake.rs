@@ -533,3 +533,29 @@ fn rendering_machine_yaml_keeps_spec_notify_and_spec_coordinator() {
         "{out}"
     );
 }
+
+#[test]
+fn a_card_finished_over_an_hour_ago_is_not_pushed() {
+    let root = tmp("old-finish");
+    machine(&root, true, 6);
+    project(&root, &[("ok", &fixture("ok.json"))], &["ok"]);
+    watch(&root, "2026-12-05T13:00:00Z");
+    assert_eq!(read(&root, "pushes.log"), "");
+}
+
+#[test]
+fn a_finished_card_is_pushed_while_its_batch_still_runs() {
+    let root = tmp("mid-batch");
+    machine(&root, true, 6);
+    let busy = format!(
+        r#"{{"key": "busy", "repo": "app", "status": "running", "attempt": 1, "pid": {}}}"#,
+        std::process::id()
+    );
+    project(
+        &root,
+        &[("ok", &fixture("ok.json")), ("busy", busy.as_str())],
+        &["ok", "busy"],
+    );
+    watch(&root, T0);
+    assert_eq!(lines(&root, "pushes.log"), vec!["p: ok: done".to_string()]);
+}

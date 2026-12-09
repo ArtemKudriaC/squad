@@ -122,6 +122,6 @@
   }
  },
  "stdout": "forge: requests this pass: 1; this hour: 1 of 60\nforge: rate-limited until 2026-12-04T12:10:00Z; no forge request before then\nc1: closed in the forge, rejected by the owner\nm1: merged in the forge, approved by the owner\n",
- "stderr": "",
+ "stderr": "squad: 2 owner push(es) wait: machine.yaml sets no spec.notify.command\n",
  "exit": "0\n"
 }

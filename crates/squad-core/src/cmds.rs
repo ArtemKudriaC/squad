@@ -390,19 +390,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                         Value::str(&wake::push_text(p, key, Class::Owner, &why)),
                     ),
                 ])),
-                (Class::Lead, why) => {
-                    lines.push(wake::wake_line(w, &label, &why));
-                    push.push(progress(
-                        p,
-                        w,
-                        &label,
-                        &format!("{}: {why}", text(w, "status")),
-                    ));
-                }
-                (Class::Routine, _) if text(w, "status") == "done" => {
-                    let link = text(w, "mr_url");
-                    push.push(progress(p, w, &label, &format!("done {link}")));
-                }
+                (Class::Lead, why) => lines.push(wake::wake_line(w, &label, &why)),
                 (Class::Routine, _) => {}
             }
         }
@@ -493,6 +481,31 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .any(|f| !truthy(f, "gave_up") && !consumed.iter().any(|c| c == text(f, "file")))
     }
 
+    fn progress_pushes(&self, p: &str) -> Vec<(String, String)> {
+        let now = self.clock.now();
+        let mut out = Vec::new();
+        for w in self.workers(p).unwrap_or_default() {
+            let finished = iso_epoch(text(&w, "finished"));
+            if finished <= 0.0 || now - finished > wake::PROGRESS_SEC {
+                continue;
+            }
+            let key = text(&w, "key");
+            let label = crate::result::label_of(&w, &self.events(p, key)).unwrap_or_default();
+            let what = match wake::class(&w, &label) {
+                (Class::Lead, why) => format!("{}: {why}", text(&w, "status")),
+                (Class::Routine, _) if text(&w, "status") == "done" => {
+                    format!("done {}", text(&w, "mr_url"))
+                }
+                _ => continue,
+            };
+            out.push((
+                wake::push_key(p, &w, &label),
+                wake::progress_text(p, key, &what),
+            ));
+        }
+        out
+    }
+
     fn wake_pass(&self, p: &str, ops: &dyn Ops) -> io::Result<Vec<String>> {
         let wf = format!("{p}/wake.json");
         let cfg = ops.wake();
@@ -560,6 +573,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 Ok(())
             })?;
         }
+        push.extend(self.progress_pushes(p));
         let settled = self.notify(&push, &cfg, ops, &mut out)?;
         if !settled.is_empty() {
             self.locked(&wf, |s| {
@@ -3336,14 +3350,4 @@ impl<S: Store, C: Clock> Engine<S, C> {
             _ => f64::INFINITY,
         }
     }
-}
-
-fn progress(p: &str, w: &Value, label: &str, what: &str) -> Value {
-    Value::Obj(vec![
-        ("key".into(), Value::str(&wake::push_key(p, w, label))),
-        (
-            "text".into(),
-            Value::str(&wake::progress_text(p, text(w, "key"), what)),
-        ),
-    ])
 }
