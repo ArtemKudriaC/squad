@@ -189,8 +189,6 @@ fn plist(
             m.parse::<u8>().unwrap_or(0)
         );
     }
-    // Only an `at: login`/`boot` job runs at load. An `every` job waits one interval: a reboot or login that
-    // started every interval job at once piled up on a busy machine (ai-core shutdown stall, 2026-12-09).
     if start {
         o += "\t<key>RunAtLoad</key>\n\t<true/>\n";
     }
