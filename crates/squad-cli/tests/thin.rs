@@ -5,7 +5,7 @@ const API_SRC: &str = include_str!("../src/api.rs");
 const MAIN_SRC: &str = include_str!("../src/main.rs");
 const LIST: &str = include_str!("../../../tests/subcommands.txt");
 
-const PORTED: [&str; 32] = [
+const PORTED: [&str; 31] = [
     "queue",
     "decide",
     "lease",
@@ -15,7 +15,6 @@ const PORTED: [&str; 32] = [
     "inbox",
     "watch",
     "status",
-    "config",
     "start",
     "stop",
     "model",
@@ -117,13 +116,11 @@ fn only_the_listed_main_functions_touch_an_adapter() {
 fn an_unsupported_subcommand_says_so_and_exits_2() {
     let root = std::env::temp_dir().join(format!("squad-thin-{}", std::process::id()));
     fs::create_dir_all(root.join(".claude/squad/p")).unwrap();
-    let mut cases: Vec<Vec<&str>> = LIST
+    let cases: Vec<Vec<&str>> = LIST
         .lines()
         .filter(|n| !PORTED.contains(n))
         .map(|n| vec![n, "p"])
         .collect();
-    cases.push(vec!["config"]);
-    cases.push(vec!["config", "--max-workers", "4"]);
     for args in cases {
         let out = Command::new(env!("CARGO_BIN_EXE_squad"))
             .args(&args)

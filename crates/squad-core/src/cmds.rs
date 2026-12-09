@@ -3,7 +3,7 @@ use crate::forge;
 use crate::journal::{first_line, get_or_null, iso_epoch, jsonl, obj, or_empty};
 use crate::json::{dumps, parse, py_float, py_str, Value};
 use crate::queue::{
-    after_url, names_itself, over_week, overlap, scope, text, unmerged, whole, Host, MACHINE_CAP,
+    after_url, names_itself, over_week, overlap, scope, text, unmerged, Host, MACHINE_CAP,
     WEEK_SECONDS,
 };
 use crate::status::{lead_repos, project_cap, queue_id};
@@ -733,10 +733,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             allowed.extend(self.config_or_default(p).repos);
         }
         let cap = project_cap(self, p);
-        let mcap = whole(
-            fence::read(&self.store, "config.json").get("max_workers"),
-            MACHINE_CAP,
-        );
+        let mcap = host
+            .machine
+            .workers_max
+            .map_or(MACHINE_CAP.0, |(n, _)| n.into());
         let mut busy = self
             .workers(p)?
             .iter()

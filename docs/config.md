@@ -498,7 +498,7 @@ comment after the value:
 | `applied` | the applied snapshot, `<state>/<p>/applied/squad.yaml` |
 | `env:<NAME>` | an environment variable |
 | `machine` | machine.yaml, with its line |
-| `state` | Python's state files, read until the cutover: `<p>/model.json` `workers`, `config.json` `max_workers` |
+| `state` | `<p>/model.json` `workers`, which `squad model <p> --workers <n>` writes |
 | `default` | none of the above |
 
 Precedence, first wins:
@@ -508,7 +508,8 @@ Precedence, first wins:
   snapshot, then the default. The engine uses the same order at run time.
 - every other project value: the snapshot, then the default.
 - `workers.max` (the project cap): the snapshot, `state` `<p>/model.json`, default 3.
-- `machine.workers.max` (the machine cap): machine.yaml, `state` `config.json`, default 6.
+- `machine.workers.max` (the machine cap): machine.yaml, default 6. Every start path (`squad tick`, `squad run`,
+  the watch) and `squad status` read it there; the retired Python squad's `config.json` is not read.
 - `machine.load.max`: env `SQUAD_LOAD_MAX`, machine.yaml, default 2 x the CPU count.
 
 With the first example applied as project acme and `SQUAD_WATCH_SEC=120`, `squad config acme` prints, among the

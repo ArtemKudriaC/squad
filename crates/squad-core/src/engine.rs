@@ -305,7 +305,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "machine",
                 format!("{}:{line}", m.file),
             ),
-            None => legacy("config.json", "max_workers", MACHINE_CAP),
+            None => (Value::int(MACHINE_CAP.0), "default", String::new()),
         };
         put("machine.workers.max", v, src, at);
         let (v, src, at) = match (load_env, m.load_max) {

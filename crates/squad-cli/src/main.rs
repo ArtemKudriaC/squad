@@ -47,7 +47,6 @@ fn main() -> ExitCode {
         Some("propose") => propose(&a),
         Some("commands") => commands(),
         Some("status") => status(&a),
-        Some("config") if a.len() == 1 || a[1].starts_with("--") => routed(&a),
         Some("config") => config(&a),
         Some("show") => show_config(&a),
         Some("setup") => setup(&a),
@@ -1103,7 +1102,13 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
         command: forge_command(&engine, &a[1]),
         timeout: FORGE_TIMEOUT,
     };
-    let machine = Machine::default();
+    let machine = match cmd {
+        "run" | "watch" => match machine() {
+            Ok(m) => m,
+            Err(code) => return code,
+        },
+        _ => Machine::default(),
+    };
     let host = Host {
         load: &SystemLoad,
         forge: &forge,

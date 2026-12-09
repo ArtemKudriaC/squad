@@ -2,7 +2,7 @@ use crate::{home, pid_alive, wall_now, STATE_DIR};
 use squad_core::fence;
 use squad_core::journal::get_or_null;
 use squad_core::json::{parse, py_str, Value};
-use squad_core::queue::{whole, MACHINE_CAP};
+use squad_core::queue::MACHINE_CAP;
 use squad_core::result::ENDS;
 use squad_core::status::{channel_name, lead_repos, project_cap, waiting};
 use squad_core::{iso, Clock, Engine, Store};
@@ -298,11 +298,11 @@ pub fn lead_with_asleep<S: Store, C: Clock>(e: &Engine<S, C>, p: &str, root: &Pa
     lead
 }
 
-pub fn machine_cap<S: Store, C: Clock>(e: &Engine<S, C>) -> i64 {
-    whole(
-        fence::read(&e.store, "config.json").get("max_workers"),
-        MACHINE_CAP,
-    )
+pub fn machine_cap() -> i64 {
+    crate::load_machine(&crate::machine_file().0, false)
+        .ok()
+        .and_then(|m| m.workers_max)
+        .map_or(MACHINE_CAP.0, |(n, _)| n.into())
 }
 
 pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) -> io::Result<Value> {
@@ -386,7 +386,7 @@ pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) ->
             .to_string()
     };
     inbox.sort_by_key(|i| std::cmp::Reverse(last_ts(i)));
-    let cap = machine_cap(e);
+    let cap = machine_cap();
     let machine = Value::Obj(vec![
         ("used".into(), Value::int(used)),
         ("max".into(), Value::int(cap)),

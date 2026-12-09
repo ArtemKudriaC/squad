@@ -69,7 +69,6 @@ api! {
     archive: ArchiveRequest { project: String } -> ArchiveResponse;
     unarchive: UnarchiveRequest { project: String } -> UnarchiveResponse;
     post: PostRequest { project: String, thread: String, text: String, attach: Vec<String>, schema: Option<String>, data: Option<String> } -> PostResponse;
-    thread: ThreadRequest { project: String, thread: String, json: bool } -> ThreadResponse;
     read: ReadRequest { project: String, thread: String, message: Option<String> } -> ReadResponse;
     unread: UnreadRequest { project: String, thread: String, message: String } -> UnreadResponse;
     react: ReactRequest { project: String, thread: String, message: String, reaction: String } -> ReactResponse;
@@ -80,7 +79,6 @@ api! {
     end: EndRequest { project: String, card: String, outcome: String, reason: String } -> EndResponse;
     channel: ChannelRequest { project: String, instruction: String } -> ChannelResponse;
     lease: LeaseRequest { project: String, key: String, payload: String } -> LeaseResponse;
-    config: ConfigRequest { project: Option<String>, json: bool, max_workers: Option<String> } -> ConfigResponse;
 }
 
 impl<S: Store, C: Clock> Api for Engine<S, C> {}
