@@ -91,20 +91,19 @@ fn applied_values_show_their_source_and_env_wins_for_load() {
 }
 
 #[test]
-fn model_json_and_config_json_state_files_still_count() {
+fn a_model_json_worker_cap_counts_and_a_python_config_json_does_not() {
     let root = tmp("state");
     let state = root.join(".claude/squad");
     fs::write(state.join("p/model.json"), r#"{"workers": 5}"#).unwrap();
     fs::write(state.join("config.json"), r#"{"max_workers": 9}"#).unwrap();
     let text = out(&squad(&root, &["config", "p"], &[]));
     let mj = state.join("p/model.json").display().to_string();
-    let cj = state.join("config.json").display().to_string();
     assert!(
         text.contains(&format!("workers.max: 5  # state {mj}\n")),
         "{text}"
     );
     assert!(
-        text.contains(&format!("machine.workers.max: 9  # state {cj}\n")),
+        text.contains("machine.workers.max: 6  # default\n"),
         "{text}"
     );
 }

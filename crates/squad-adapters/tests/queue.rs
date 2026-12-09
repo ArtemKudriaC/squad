@@ -288,14 +288,14 @@ fn the_project_cap_holds_until_a_slot_is_free() {
 
 #[test]
 fn the_machine_cap_counts_every_project() {
-    let w = World::new("machine");
-    fs::write(w.dir.join("config.json"), r#"{"max_workers": 1}"#).unwrap();
+    let mut w = World::new("machine");
+    w.machine = machine_yaml("  workers:\n    max: 1\n");
     w.running("other", "busy", "");
     w.card("p", "k", "");
     let e = waiting(w.engine(T0).enqueue("p", "k", &w.host()).unwrap());
     assert_eq!(e.kind, "machine");
     assert_eq!(e.text, "the machine runs 1 of 1 workers");
-    fs::write(w.dir.join("config.json"), r#"{"max_workers": 2}"#).unwrap();
+    w.machine = machine_yaml("  workers:\n    max: 2\n");
     let steps = w.engine(T0).tick("p", &w.host()).unwrap();
     assert_eq!(blockers(&steps), vec![pair("k", "started")]);
 }
@@ -822,7 +822,6 @@ fn the_project_cap_comes_from_squad_yaml_over_model_json() {
 #[test]
 fn the_machine_cap_from_machine_yaml_wins_over_the_sum_of_project_caps() {
     let mut w = World::new("machine-yaml");
-    fs::write(w.dir.join("config.json"), r#"{"max_workers": 20}"#).unwrap();
     w.machine = machine_yaml("  workers:\n    max: 4\n");
     for p in ["p", "q"] {
         squad_yaml(&w, p, 3);

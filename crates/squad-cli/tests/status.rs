@@ -17,6 +17,8 @@ fn squad(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(args)
         .env("SQUAD_ROOT", root)
+        .env("HOME", root)
+        .env_remove("SQUAD_MACHINE")
         .env("SQUAD_NOW", NOW)
         .env("LAUNCH_AGENTS_DIR", root.join("agents"))
         .env("SQUAD_CLAUDE", root.join("stub/claude"))
@@ -419,9 +421,10 @@ fn every_project_lists_its_lead_workers_and_the_owners_inbox() {
     );
     fs::create_dir_all(root.join(".claude/squad/free")).unwrap();
     fs::write(root.join(".claude/squad/free/SQUAD.md"), "name: Ideas\n").unwrap();
+    fs::create_dir_all(root.join(".config/squad")).unwrap();
     fs::write(
-        root.join(".claude/squad/config.json"),
-        r#"{"max_workers": "4"}"#,
+        root.join(".config/squad/machine.yaml"),
+        "apiVersion: squad/v1\nkind: Machine\nspec:\n  workers:\n    max: 4\n",
     )
     .unwrap();
     let v = json(&squad(&root, &["status", "--json"]));

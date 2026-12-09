@@ -299,7 +299,7 @@ judged on its own, so a blocked card never holds the cards behind it. The first 
 | `touches` | a running card of the same repo, in any project, shares a `touches:` path | `touches` |
 | `week` | the project started `starts.perWeek` other card runs in the last 7 days (squad.yaml; no key, no cap); a `kind: fix-main` card is exempt: `<n> of <cap> card runs started in the last 7 days` | new |
 | `slots` | the project runs its cap (`workers.max`: squad.yaml, else `<p>/model.json` `workers`, default 3; [config.md](config.md)) | `slots` |
-| `machine` | the machine runs its cap over all projects (`machine.workers.max`: machine.yaml, else `config.json` `max_workers`, default 6) | `machine` |
+| `machine` | the machine runs its cap over all projects (`machine.workers.max`: machine.yaml, default 6) | `machine` |
 | `load` | the 1-minute load average is not below `machine.load.max`: `SQUAD_LOAD_MAX`, else machine.yaml, default 2 x the CPU count | new |
 | `start` | the worker did not start; the record goes back to queued | Python failed the record |
 
@@ -544,8 +544,8 @@ request type (`QueueRequest`, `DecideRequest`, ...) and response type (`QueueRes
 now: text or JSON, and an exit code, the Python contract). `Engine` implements `Api`, and every method answers
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
-two lists are equal and that each method answers with its own name. `config` is the future subcommand of the
-config card.
+two lists are equal and that each method answers with its own name. `squad config <project>` runs in `main.rs`
+outside the list; the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's

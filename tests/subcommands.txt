@@ -19,7 +19,6 @@ rename
 archive
 unarchive
 post
-thread
 read
 unread
 react
@@ -30,4 +29,3 @@ schedule
 end
 channel
 lease
-config

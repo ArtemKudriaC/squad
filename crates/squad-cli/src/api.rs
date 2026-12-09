@@ -11,7 +11,7 @@ fn stdin_lines() -> Vec<String> {
     input.lines().map(String::from).collect()
 }
 
-pub const ROUTED: [&str; 22] = [
+pub const ROUTED: [&str; 21] = [
     "queue",
     "decide",
     "start",
@@ -25,7 +25,6 @@ pub const ROUTED: [&str; 22] = [
     "archive",
     "unarchive",
     "post",
-    "thread",
     "read",
     "unread",
     "react",
@@ -183,11 +182,6 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
                 data,
             })
         }
-        "thread" => e.thread(ThreadRequest {
-            json: a.flag("--json"),
-            project: a.at(1),
-            thread: a.at(2),
-        }),
         "read" => e.read(ReadRequest {
             project: a.at(1),
             thread: a.at(2),
@@ -226,14 +220,7 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             project: a.at(1),
             instruction: a.words(2),
         }),
-        _ => {
-            let max_workers = a.opt("--max-workers")?;
-            e.config(ConfigRequest {
-                json: a.flag("--json"),
-                project: a.0.get(1).cloned(),
-                max_workers,
-            })
-        }
+        other => unreachable!("{other} is not a routed subcommand"),
     })
 }
 
