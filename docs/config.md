@@ -45,6 +45,7 @@ spec:
     command: [bin/test-all, --pr, origin/main]   # default none
   cardsDir: cards                   # default cards
   repos: [acme]                  # default []
+  records: ["metrics/**", "*.md"] # paths that never need their own main-health row; default below
   worker:
     command: [bin/drain, --root, "{root}", --card, "{card}", --name, "{key}"]   # default none: no card starts
     resume: [--resume, "{session}"]                                          # default
@@ -92,6 +93,16 @@ spec:
   cardsDir: cards
   repos: [acme]
 ```
+
+## spec.records: commits that the last main-health row still judges
+
+`records` lists the globs of the project's record paths. A glob matches the whole repo-relative path; `*` and `?`
+stay inside one directory and `**` crosses them, so `*.md` is a top-level markdown file only. The default is
+`metrics/**`, `runs/**`, `reports/**`, `queue/**`, `.claude/squad/**`, `llm-wiki/**` and `*.md`; `records: []`
+turns the rule off. When origin/main has no main-health row of its own and every path changed since the newest row's
+commit matches one of these globs, that row judges it: green starts cards, red holds them with `main red at <sha>`.
+A code change, a commit that is not a descendant of that row, or a git error keeps the wait for a row of its own
+(engine.md, Which main-health row judges main).
 
 ## spec.watch.passCommand: a project's own step at the start of each pass
 

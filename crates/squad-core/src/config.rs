@@ -315,6 +315,14 @@ fn is_item(text: &str) -> bool {
     text == "-" || text.starts_with("- ")
 }
 
+pub fn records(yaml: Yaml, text: &str) -> Result<Option<Vec<String>>, ConfigError> {
+    let (_, spec) = resource(checked(yaml, text)?, "Squad")?;
+    match spec.into_iter().find(|(_, k, _)| k == "records") {
+        Some((no, _, v)) => plain(items(v, no, "spec.records")?).map(Some),
+        None => Ok(None),
+    }
+}
+
 pub fn parse(yaml: Yaml, text: &str) -> Result<Config, ConfigError> {
     parse_with_pipeline(yaml, text).map(|(c, _)| c)
 }
@@ -720,6 +728,7 @@ fn squad(yaml: Yaml, text: &str) -> Result<(Config, Pipeline), ConfigError> {
             }
             "cardsDir" => cfg.cards_dir = filled(v, no, "spec.cardsDir")?,
             "repos" => cfg.repos = plain(items(v, no, "spec.repos")?)?,
+            "records" => drop(plain(items(v, no, "spec.records")?)?),
             "lead" => cfg.lead = filled(v, no, "spec.lead")?,
             "merge" | "verify" => {
                 let why = format!(
