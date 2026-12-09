@@ -120,7 +120,10 @@ exits 2. A sleeping lead is not woken: it reads the answer from `inbox/` at its 
 first. Two older sources map onto items in place, with no rewrite of their files:
 
 - the owner's inbox of each project, as `squad status --json` lists it (a thread that asks `@owner`, a block, an
-  undecided decision): id `thread:<p>/<thread>`, `ts` of its last event, question `<why>: <last text>`. It reads the
+  undecided decision): id `thread:<p>/<thread>`, `ts` of its ask, question `<why>: <ask text>`, where the ask
+  is the event that put the thread there (the block outcome, the latest open `@owner` message, or the undecided
+  `decision@1`), not the thread's last line. A `decision@1` answered by a later `decision` event in its own thread is
+  no ask. `squad status --json` keeps its inbox shape (`last`, no `ask`). It reads the
   threads without the fold of a continuing card's journal that `status` does: an unfolded journal shows under its own
   card's thread id.
 - the queue's dead ends, `Engine::digest(p)` (`waits_owner`, or queued over 2 hours unless the weekly cap holds it: a `week` wait is the owner's own limit, not a dead end): id `queue:<p>/<key>`, `ts`
@@ -366,9 +369,13 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   record and nothing to wait for (`squad status` shows `orphaned`). A dead wait is a card with no record, or a
   `queued` one, whose `after:` names an orphaned, `failed` or `cancelled` card. The first watch pass of each 24 hours
   (`_asked` in `watch.json`) posts one `decision@1` message to the owner in the card's thread: id
-  `<p>:orphan-<key>` or `<p>:after-<key>`, actions `[restart, cancel]`, actor `squad`. A dead wait gets that question
-  only, not the orphan one. The watch asks again only after the owner answered the last question (a `decisions.jsonl`
-  row or a `decision` event with that id) and the state is still there. The watch never restarts or cancels such a
+  `<p>:orphan-<key>` or `<p>:after-<key>`, actions `[restart, cancel]`, actor `squad`, text ending `Restart <key> or
+  cancel <key>?`. A dead wait gets that question only, not the orphan one. A card whose dead wait is an orphan in the
+  same project gets no question of its own: the orphan's question names it (`<key> is orphaned: ...; <n> cards wait on
+  it: <a>, <b>`). The watch asks again only after the owner answered the last question (a `decisions.jsonl`
+  row or a `decision` event with that id) and the state is still there. Every watch pass withdraws an open question
+  whose state is gone (the card got a record, or its wait is now named by its orphan's question): a `decision` event
+  with that id, verb `withdrawn`, actor `squad`. The watch never restarts or cancels such a
   card: the owner's answer does. `squad decide <p>:orphan-<key>|<p>:after-<key> restart|cancel` takes only an open
   question on a card with no record or a `queued` one. `restart` queues the card (hold `owner`, reason `restarted by
   <actor>`), and its `after:` still holds it. `cancel` makes the record `cancelled` with an `outcome` event by the

@@ -472,7 +472,8 @@ fn case6_the_watch_never_restarts_or_cancels_an_orphan_or_a_dead_wait() {
 }
 
 #[test]
-fn case7_an_orphan_and_the_three_cards_waiting_on_it_get_one_question_each_and_no_action() {
+fn case7_an_orphan_and_the_three_cards_waiting_on_it_get_one_question_that_names_them_and_no_action(
+) {
     let w = World::new("feed");
     let orphan = "squad-needs-you-feed";
     let waits = [
@@ -494,15 +495,170 @@ fn case7_an_orphan_and_the_three_cards_waiting_on_it_get_one_question_each_and_n
     assert_eq!(arr(data.get("actions")), ["restart", "cancel"]);
     assert_eq!(arr(q[0].get("mentions")), ["owner"]);
     assert_eq!(str_of(&q[0], "actor"), Some("squad"));
+    assert_eq!(
+        str_of(&q[0], "text"),
+        Some(&*format!(
+            "{orphan} is orphaned: the card file has no worker record; 3 cards wait on it: \
+             squad-chief-dispatcher, squad-chief-rules, squad-owner-answer-routing. \
+             Restart {orphan} or cancel {orphan}?"
+        ))
+    );
     for k in waits {
-        let q = w.questions("p", k);
-        assert_eq!(q.len(), 1, "{k}: {q:?}");
-        let data = q[0].get("data").unwrap();
-        assert_eq!(str_of(data, "id"), Some(&*format!("p:after-{k}")));
-        assert_eq!(arr(data.get("actions")), ["restart", "cancel"]);
+        assert!(w.questions("p", k).is_empty(), "{k}: asked about its root");
     }
-    assert_eq!(w.all_questions("p"), 4);
+    assert_eq!(w.all_questions("p"), 1);
     let made: Vec<_> = fs::read_dir(w.dir.join("p/workers")).unwrap().collect();
     assert!(made.is_empty(), "the watch took an action: {made:?}");
     assert!(w.launch.0.borrow().is_empty());
+}
+
+#[test]
+fn case8_a_dead_wait_question_names_the_card_to_restart_or_cancel() {
+    let w = World::new("names");
+    w.worker("p", "a", "failed", "");
+    w.card("p", "b", "a");
+
+    w.pass();
+
+    let q = w.questions("p", "b");
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert_eq!(
+        str_of(&q[0], "text"),
+        Some("b waits after a, which is failed. Restart b or cancel b?")
+    );
+}
+
+fn withdrawn(w: &World, p: &str, key: &str, id: &str) -> bool {
+    w.events(p, key).iter().any(|e| {
+        str_of(e, "type") == Some("decision")
+            && str_of(e, "id") == Some(id)
+            && str_of(e, "verb") == Some("withdrawn")
+            && str_of(e, "actor") == Some("squad")
+    })
+}
+
+fn needs_you_lines(w: &World) -> Vec<String> {
+    let e = Engine {
+        store: FileStore::new(&w.dir),
+        clock: &w.clock,
+        yaml: squad_adapters::yaml::node,
+    };
+    let mut out = Vec::new();
+    if let Value::Arr(groups) = e.needs_you().unwrap() {
+        for g in groups {
+            if let Some(Value::Arr(items)) = g.get("items") {
+                for i in items {
+                    out.push(format!(
+                        "{} {}",
+                        str_of(i, "id").unwrap_or(""),
+                        str_of(i, "question").unwrap_or("")
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn case9_a_question_that_no_longer_holds_is_withdrawn_and_leaves_needs_you() {
+    let w = World::new("withdraw");
+    w.card("p", "o", "");
+    w.card("p", "x", "o");
+    w.put(
+        "p/cards/x.events.jsonl",
+        "{\"n\": 1, \"ts\": \"2025-12-01T00:00:00Z\", \"thread\": \"x\", \"actor\": \"squad\", \"type\": \"message\", \
+         \"text\": \"x waits after o, which is orphaned. Restart it or cancel it?\", \"mentions\": [\"owner\"], \
+         \"schema\": \"decision@1\", \"data\": {\"id\": \"p:after-x\", \"actions\": [\"restart\", \"cancel\"]}}\n",
+    );
+
+    w.pass();
+    assert_eq!(w.questions("p", "o").len(), 1, "the root is asked");
+    assert!(
+        withdrawn(&w, "p", "x", "p:after-x"),
+        "{:?}",
+        w.events("p", "x")
+    );
+    let lines = needs_you_lines(&w);
+    assert!(
+        lines.iter().any(|l| l.starts_with("thread:p/o ")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.starts_with("thread:p/x ")),
+        "{lines:?}"
+    );
+
+    w.at(T0 + 600.0);
+    w.put(
+        "p/workers/o.json",
+        r#"{"key": "o", "repo": "r", "status": "queued", "queued_at": "2026-12-01T00:00:00Z"}"#,
+    );
+    w.pass();
+    assert!(
+        withdrawn(&w, "p", "o", "p:orphan-o"),
+        "{:?}",
+        w.events("p", "o")
+    );
+    let lines = needs_you_lines(&w);
+    assert!(
+        !lines.iter().any(|l| l.starts_with("thread:p/o ")),
+        "{lines:?}"
+    );
+
+    w.at(T0 + DAY + 60.0);
+    w.pass();
+    assert_eq!(w.questions("p", "o").len(), 1, "queued: not asked again");
+    assert_eq!(
+        w.questions("p", "x").len(),
+        1,
+        "x is not asked: its root is queued"
+    );
+}
+
+#[test]
+fn case10_a_needs_you_item_shows_the_open_question_not_the_last_status_line() {
+    let w = World::new("shows");
+    w.card("p", "o", "");
+    w.pass();
+    w.at(T0 + 60.0);
+    let had = fs::read_to_string(w.dir.join("p/cards/o.events.jsonl")).unwrap();
+    w.put(
+        "p/cards/o.events.jsonl",
+        &format!(
+            "{had}{{\"n\": 9, \"ts\": \"2025-12-05T00:01:00Z\", \"thread\": \"o\", \"actor\": \"worker-o\", \
+             \"type\": \"state\", \"text\": \"quota reserve reached: runs 4/4\", \"status\": \"queued\"}}\n"
+        ),
+    );
+
+    let lines = needs_you_lines(&w);
+    let o: Vec<_> = lines
+        .iter()
+        .filter(|l| l.starts_with("thread:p/o "))
+        .collect();
+    assert_eq!(o.len(), 1, "{lines:?}");
+    assert!(
+        o[0].ends_with("Restart o or cancel o?"),
+        "the item hides the question: {}",
+        o[0]
+    );
+    assert!(!o[0].contains("quota"), "{}", o[0]);
+}
+
+#[test]
+fn case11_cards_behind_an_orphan_that_waits_on_a_cancelled_card_are_named_in_its_question() {
+    let w = World::new("chain");
+    w.worker("p", "z", "cancelled", "");
+    w.card("p", "o", "z");
+    w.card("p", "a", "o");
+
+    w.pass();
+
+    let q = w.questions("p", "o");
+    assert_eq!(q.len(), 1, "{q:?}");
+    assert_eq!(
+        str_of(&q[0], "text"),
+        Some("o waits after z, which is cancelled; 1 card waits on it: a. Restart o or cancel o?")
+    );
+    assert!(w.questions("p", "a").is_empty());
 }
