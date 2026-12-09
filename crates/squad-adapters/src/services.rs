@@ -126,7 +126,9 @@ impl Units {
                 } else {
                     let trigger = match s.every.is_empty() {
                         true => format!("OnCalendar=*-*-* {}:00\nPersistent=true", s.at),
-                        false => format!("OnActiveSec=0\nOnUnitActiveSec={}", s.every),
+                        // The first run one interval after the timer starts, as launchd does without RunAtLoad: a login or a
+                        // reboot never fires every `every` job at once.
+                        false => format!("OnActiveSec={0}\nOnUnitActiveSec={0}", s.every),
                     };
                     let timer = format!(
                         "[Unit]\nDescription=squad {}\n\n[Timer]\n{trigger}\n\n[Install]\nWantedBy=timers.target\n",
@@ -187,7 +189,9 @@ fn plist(
             m.parse::<u8>().unwrap_or(0)
         );
     }
-    if start || !s.every.is_empty() {
+    // Only an `at: login`/`boot` job runs at load. An `every` job waits one interval: a reboot or login that
+    // started every interval job at once piled up on a busy machine (ai-core shutdown stall, 2026-12-09).
+    if start {
         o += "\t<key>RunAtLoad</key>\n\t<true/>\n";
     }
     let log = x(&log.display().to_string());

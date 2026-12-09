@@ -255,7 +255,7 @@ fn answers_file_sets_up_a_linux_machine_and_applies_systemd_units() {
     );
     assert!(fs::read_to_string(user.join("acme-auto-push.timer"))
         .unwrap()
-        .contains("[Timer]\nOnActiveSec=0\nOnUnitActiveSec=10m\n"));
+        .contains("[Timer]\nOnActiveSec=10m\nOnUnitActiveSec=10m\n"));
     let revive = fs::read_to_string(user.join("acme-squad-revive.service")).unwrap();
     assert!(revive.contains(&format!("ExecStart={d}/bin/squad revive\n")));
     assert!(revive.ends_with("RemainAfterExit=yes\n\n[Install]\nWantedBy=default.target\n"));
@@ -337,9 +337,8 @@ fn plan_exits_2_for_changes_and_apply_installs_launchd_agents_once() {
         format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>local.acme.drain</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{d}/bin/drain</string>\n\t</array>\n\t<key>WorkingDirectory</key>\n\t<string>{d}</string>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>PATH</key>\n\t\t<string>/usr/bin:/bin</string>\n\t</dict>\n\t<key>StartCalendarInterval</key>\n\t<dict>\n\t\t<key>Hour</key>\n\t\t<integer>2</integer>\n\t\t<key>Minute</key>\n\t\t<integer>30</integer>\n\t</dict>\n\t<key>StandardOutPath</key>\n\t<string>{d}/queue/log/drain.log</string>\n\t<key>StandardErrorPath</key>\n\t<string>{d}/queue/log/drain.log</string>\n</dict>\n</plist>\n")
     );
     let push = fs::read_to_string(agent(&home, "local.acme.auto-push")).unwrap();
-    assert!(push.contains(
-        "\t<key>StartInterval</key>\n\t<integer>600</integer>\n\t<key>RunAtLoad</key>\n\t<true/>\n"
-    ));
+    assert!(push.contains("\t<key>StartInterval</key>\n\t<integer>600</integer>\n"));
+    assert!(!push.contains("RunAtLoad"), "an every job must not run at load: {push}");
     let revive = fs::read_to_string(agent(&home, "local.acme.squad-revive")).unwrap();
     assert!(revive.contains(&format!(
         "\t\t<string>{d}/bin/squad</string>\n\t\t<string>revive</string>\n"
