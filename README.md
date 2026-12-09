@@ -81,6 +81,9 @@ every end state and its reason: [docs/config.md](docs/config.md#pipeline-builtin
 
 ## Docs
 
+Start at [docs/README.md](docs/README.md): the product [one-pager](docs/product/one-pager.md), the architecture in
+[arc42](docs/architecture/arc42.md) with C4 diagrams, and the [decision records](docs/adr/README.md).
+
 - [docs/config.md](docs/config.md): `squad.yaml`, `machine.yaml`, the pipeline block and the built-in pipeline.
 - [docs/engine.md](docs/engine.md): the engine, its ports and the command surface.
 - [docs/blueprint.md](docs/blueprint.md): the run flow plan.
