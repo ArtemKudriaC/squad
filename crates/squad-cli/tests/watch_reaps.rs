@@ -276,7 +276,11 @@ fn a_worker_the_tick_started_is_reaped_and_judged_by_its_result() {
         &root,
         "bin/work",
         "w=\"$SQUAD_ROOT/.claude/squad/p/workers/$SQUAD_KEY.json\"\n\
-         [ \"$SQUAD_KEY\" = done ] && sed 's/\"status\": \"running\"/\"status\": \"complete\"/' \"$w\" > \"$w.new\" && mv \"$w.new\" \"$w\"\n\
+         if [ \"$SQUAD_KEY\" = done ]; then\n\
+           n=0\n\
+           until grep -q '\"pid\": [0-9]' \"$w\" || [ $n -ge 200 ]; do n=$((n+1)); sleep 0.05; done\n\
+           sed 's/\"status\": \"running\"/\"status\": \"complete\"/' \"$w\" > \"$w.new\" && mv \"$w.new\" \"$w\"\n\
+         fi\n\
          exit 0",
     );
     put(
