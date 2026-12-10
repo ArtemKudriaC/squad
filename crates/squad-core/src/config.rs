@@ -37,6 +37,21 @@ impl Default for Agent {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Jail {
+    pub on: bool,
+    pub hide: Vec<String>,
+}
+
+impl Default for Jail {
+    fn default() -> Self {
+        Jail {
+            on: true,
+            hide: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub pass_seconds: f64,
@@ -884,11 +899,12 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
             }
             "worker" => {
                 for (no, k, v) in fields(v, no, "spec.worker")? {
-                    let argv = argv(v, no, &format!("spec.worker.{k}"))?;
+                    let at = format!("spec.worker.{k}");
                     match k.as_str() {
-                        "command" => cfg.worker_command = argv,
-                        "resume" => cfg.worker_resume = argv,
-                        _ => return fail(no, format!("unknown key spec.worker.{k}")),
+                        "command" => cfg.worker_command = argv(v, no, &at)?,
+                        "resume" => cfg.worker_resume = argv(v, no, &at)?,
+                        "jail" | "hide" => jail_key(&mut Jail::default(), &k, v, no)?,
+                        _ => return fail(no, format!("unknown key {at}")),
                     }
                 }
             }
@@ -934,6 +950,40 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
         pl.worker = cfg.worker_command.clone();
     }
     Ok((cfg, pl, sources))
+}
+
+pub fn jail(yaml: Yaml, text: &str) -> Result<Jail, ConfigError> {
+    let (_, spec) = resource(checked(yaml, text)?, "Squad")?;
+    let mut j = Jail::default();
+    for (no, _, v) in spec.into_iter().filter(|(_, k, _)| k == "worker") {
+        for (no, k, v) in fields(v, no, "spec.worker")? {
+            if k == "jail" || k == "hide" {
+                jail_key(&mut j, &k, v, no)?;
+            }
+        }
+    }
+    Ok(j)
+}
+
+fn jail_key(j: &mut Jail, k: &str, v: Node, no: usize) -> Result<(), ConfigError> {
+    let at = format!("spec.worker.{k}");
+    if k == "hide" {
+        j.hide = plain(items(v, no, &at)?)?;
+        if let Some(bad) = j
+            .hide
+            .iter()
+            .find(|p| p.is_empty() || p.starts_with(['/', ':']) || p.split('/').any(|c| c == ".."))
+        {
+            return fail(no, format!("{at}: {bad:?} is not a path inside the repo"));
+        }
+        return Ok(());
+    }
+    j.on = match bare(v, no, &at)?.as_str() {
+        "on" => true,
+        "off" => false,
+        t => return fail(no, format!("{at} is {t}, not on or off")),
+    };
+    Ok(())
 }
 
 pub fn agent(yaml: Yaml, text: &str) -> Result<Agent, ConfigError> {

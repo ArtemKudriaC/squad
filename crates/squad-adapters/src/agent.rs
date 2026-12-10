@@ -23,6 +23,14 @@ pub struct ClaudeCode {
     pub drop_env: Vec<String>,
     pub effort: Option<String>,
     pub log: PathBuf,
+    pub jail: Vec<String>,
+}
+
+pub fn state_paths(home: &std::path::Path, drop_env: &[String]) -> Vec<PathBuf> {
+    let kept = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|_| !drop_env.iter().any(|k| k == "CLAUDE_CONFIG_DIR"));
+    let dir = kept.map_or_else(|| home.join(".claude"), PathBuf::from);
+    vec![dir, home.join(".claude.json")]
 }
 
 impl AgentRunner for ClaudeCode {
@@ -34,7 +42,14 @@ impl AgentRunner for ClaudeCode {
         events: &mut dyn FnMut(AgentEvent),
     ) -> Result<AgentExit, String> {
         let session = resume.map_or_else(new_session, String::from);
-        let mut cmd = Command::new("claude");
+        let mut cmd = match self.jail.split_first() {
+            Some((jail, args)) => {
+                let mut c = Command::new(jail);
+                c.args(args).arg("claude");
+                c
+            }
+            None => Command::new("claude"),
+        };
         cmd.args(["-p", &spec.prompt])
             .args([
                 if resume.is_some() {

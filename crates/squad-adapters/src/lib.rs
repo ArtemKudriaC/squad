@@ -22,6 +22,7 @@ pub mod forge;
 pub mod gaps;
 pub mod harness;
 pub mod intake;
+pub mod jail;
 pub mod lead;
 pub mod ops;
 pub mod secrets;

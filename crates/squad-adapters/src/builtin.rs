@@ -1,5 +1,5 @@
 use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
-use crate::{card_prompt, wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
 use squad_core::json::{dumps, Value};
@@ -129,15 +129,43 @@ impl Worker<'_> {
         let card_file = format!("{p}/cards/{key}.md");
         let card = Card::parse(&self.engine.text_of(&card_file))
             .ok_or_else(|| format!("no card {card_file} with front matter"))?;
-        let title = card.get("title").unwrap_or(key).to_string();
         let cfg = self.engine.config(p).map_err(|e| e.to_string())?;
-        let run = self
-            .root
-            .join(self.engine.pipeline(p).runs)
-            .join(&self.task);
+        let (jc, a) = match self.engine.applied(p).map_err(|e| e.to_string())? {
+            Some((text, _)) => (
+                squad_core::config::jail(crate::yaml::node, &text).map_err(|e| e.to_string())?,
+                squad_core::config::agent(crate::yaml::node, &text).map_err(|e| e.to_string())?,
+            ),
+            None => Default::default(),
+        };
+        let linux = cfg!(target_os = "linux");
+        let bwrap = jail::tool(jc.on, linux, &jail::search_dirs())?;
+        if jc.on && !linux {
+            eprintln!("squad work: {key}: no jail on this system yet; the agent runs unjailed");
+        }
+        let runs = self.root.join(self.engine.pipeline(p).runs);
+        let run = runs.join(&self.task);
         fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
         self.record(None, Vec::new())?;
 
+        let prefix = match &bwrap {
+            Some(b) => {
+                let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
+                let hidden: Vec<PathBuf> = jail::tracked(self.root, &jc.hide)?
+                    .into_iter()
+                    .map(|f| self.root.join(f))
+                    .collect();
+                let scope = jail::Scope {
+                    home: &home,
+                    project: self.root,
+                    runs: &runs,
+                    run: &run,
+                    writable: &agent::state_paths(&home, &a.drop_env),
+                    hidden: &hidden,
+                };
+                jail::args(b, &scope)
+            }
+            None => Vec::new(),
+        };
         let (wt, branch) = (run.join("worktree"), format!("squad/{}", self.task));
         let wt_s = wt.to_string_lossy().into_owned();
         let base = match git(self.root, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
@@ -145,13 +173,29 @@ impl Worker<'_> {
             Err(_) => "HEAD",
         };
         if self.resume.is_none() {
-            git(
-                self.root,
-                &["worktree", "add", "-q", "-b", &branch, &wt_s, base],
-            )
-            .map_err(|e| format!("git worktree add failed: {e}"))?;
+            let lean = !jc.hide.is_empty();
+            let mut add = vec!["worktree", "add", "-q", "-b", &branch, &wt_s, base];
+            if lean {
+                add.insert(2, "--no-checkout");
+            }
+            git(self.root, &add).map_err(|e| format!("git worktree add failed: {e}"))?;
+            if lean {
+                git(&wt, &["reset", "-q"])?;
+                let files = jail::tracked(&wt, &jc.hide)?;
+                let names = files.iter().map(|f| f.to_string_lossy());
+                let mut skip = vec![
+                    "update-index".to_string(),
+                    "--skip-worktree".into(),
+                    "--".into(),
+                ];
+                skip.extend(names.map(String::from));
+                if !files.is_empty() {
+                    git(&wt, &skip.iter().map(String::as_str).collect::<Vec<_>>())?;
+                }
+                git(&wt, &["checkout", "-q", "--", "."])?;
+            }
         }
-        let end = self.in_worktree(&wt, &branch, &card, &title, &cfg, &run);
+        let end = self.in_worktree(&wt, &branch, &card, prefix, &cfg, &run);
         if end.is_ok() {
             let _ = git(self.root, &["worktree", "remove", "--force", &wt_s]);
             let ahead = git(
@@ -170,10 +214,11 @@ impl Worker<'_> {
         wt: &Path,
         branch: &str,
         card: &Card,
-        title: &str,
+        jail: Vec<String>,
         cfg: &squad_core::config::Config,
         run: &Path,
     ) -> Result<End, String> {
+        let title = card.get("title").unwrap_or(self.key);
         let test_command = &cfg.test_command;
         let test = test_command.join(" ");
         let after = match test.as_str() {
@@ -200,6 +245,7 @@ impl Worker<'_> {
             drop_env: a.drop_env.clone(),
             effort: env::var("SQUAD_EFFORT").ok(),
             log: run.join("claude.log"),
+            jail,
         };
         let spec = AgentSpec {
             work_item_id: format!("{}/{}", self.p, self.key),
