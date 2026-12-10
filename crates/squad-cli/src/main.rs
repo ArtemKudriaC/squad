@@ -54,7 +54,7 @@ fn main() -> ExitCode {
         Some("config") => config(&a),
         Some("show") => show_config(&a),
         Some("sources") => sources(&a),
-        Some("intake") => intake(&a),
+        Some("intake" | "tracker") => intake(&a),
         Some("verdict") => verdict_cmd(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }

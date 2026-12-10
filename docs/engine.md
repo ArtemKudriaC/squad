@@ -492,6 +492,22 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   writes `drafts/<source>-<key>.json`, its url `<site>/browse/<key>`, under the same dedup, `every` and failure rules
   as above; a 401 is `HTTP 401` and a bad query `HTTP 400: <Jira's errorMessages>`.
 
+  `squad tracker comment <p> <draft-id> [--text-file <f>] [--status in-progress]` is the lead's only write into a
+  ticket intake read, served by the Intake adapter. `<draft-id>` is a draft file's
+  name, `<source>-<source_id>`; the draft's `source` picks the applied jira or github-issues source and its
+  `source_id` the ticket. `--text-file` posts the file's text, trimmed and with secrets removed: on Jira
+  `POST <site>/rest/api/3/issue/<key>/comment`, a paragraph a non-empty line; on GitHub `POST
+  /repos/<owner>/<repo>/issues/<n>/comments`, the owner and repo from the git origin of the `spec.repos` entry that
+  `source_id` starts with, as intake finds them. `--status in-progress` (Jira only; on a github-issues draft it is
+  refused, exit 1, and nothing is sent) GETs `.../transitions`, POSTs the one whose target status name is the source's
+  `statuses.inProgress` (case ignored), and prints `moved <key> to <status>`; no such transition fails with `no
+  transition of <key> leads to status "<status>" (it offers: <names>)`, unless the ticket is already in it (exit 0).
+  A source with no `statuses.inProgress` prints `<source>: no statuses.inProgress set; nothing to move`. With both
+  flags the transition is looked up first, so a ticket that cannot move gets no comment; then it comments and moves. Credentials resolve from the source's `auth` through `spec.secrets` as intake's do and go to
+  curl on stdin (`-K -`), never argv; an error has them replaced by `[secret removed]`. One call per write, no retry.
+  Exit 0 written or nothing to do, 1 refused (by squad or the tracker: `error <p> <source> <id>: <why>` on stderr), 2
+  bad arguments or a draft id with no file, with the usage.
+
   `squad queue` adds two items, both in version 1 of the queue contract (no new kind, only new optional fields):
   - an open draft is one item id `<p>:draft-<source>-<source_id>` (the file's name), kind `question`, `project` the
     squad project, title `<source_id>: <title>`, detail its question, `source` `{"type": "intake", "url": <the ticket>,
@@ -709,7 +725,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json`, `squad sources <project> --json` and `squad verdict <p> <task_id>` run in `main.rs` outside the list (`intake` is in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json` and `squad verdict <p> <task_id>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
