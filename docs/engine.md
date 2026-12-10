@@ -58,6 +58,16 @@ attempt and to be `running`, as Python's `bin/drain` `fenced_write` does. `--sta
 with one or more statuses. Exit 0 prints the written record; exit 3 means the record moved on from this attempt; exit 2
 names a move the fence forbids, or bad arguments; exit 1 is a store error. A refusal writes nothing.
 
+`squad run-info <project> <key> --json` prints one JSON object about the card's latest run, read only from what
+the harness contract promises ([harness](harness.md): the card, its worker record and the run folder's `verdict.json`,
+`SHIPPED.json`, `STATE.md` sections and `screenshots/`), so a reader such as Agent Cockpit needs no knowledge of a
+harness's own files. Fields, each `null` when absent or unreadable: `project`, `key`, `status` (the record's),
+`task_id`, `run_dir` (absolute), `worktree` (absolute, `..` resolved), `overall`, `criteria` (the verdict's list as written: `name`,
+`status`, `why`), `not_verified`, `mr_url` (`SHIPPED.json`, else the record's), `branch` (`SHIPPED.json`), `why`,
+`how_to_check`, `screenshots` (absolute file paths up to 3 folders deep, sorted; `[]` for an empty folder) and `session_id`. It writes
+nothing. A missing card, a record with no `task_id` or a missing run folder exits 1 with the reason; bad arguments exit
+2 with the usage. It runs in `main.rs` outside the `api!` list.
+
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
 `SQUAD_LOAD_MAX` overrides the load limit.
@@ -743,7 +753,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad work <p> <key>` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad work <p> <key>`, `squad run-info <p> <key> --json` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's

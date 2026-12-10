@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         Some("work") => work(&a),
         Some("harness") => harness_cmd(&a),
         Some("ship") => ship(&a),
+        Some("run-info") => run_info(&a),
         Some(
             cmd @ ("run" | "end" | "reopen" | "tell" | "inbox" | "watch" | "post" | "read"
             | "react" | "resolve" | "settle"),
@@ -77,7 +78,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -267,6 +268,27 @@ fn ship(a: &[String]) -> ExitCode {
         }
         Err(why) => {
             eprintln!("squad ship: {}: {why}", a[2]);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run_info(a: &[String]) -> ExitCode {
+    if a.len() != 4 || a[3] != "--json" || !slug(&a[1], 61) || !slug(&a[2], 81) {
+        eprintln!("usage: squad run-info <project> <key> --json");
+        return ExitCode::from(2);
+    }
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match engine.run_info(&a[1], &a[2], &root, &FileStore::new(&root)) {
+        Ok(v) => {
+            println!("{}", dumps(&v, Some(2)));
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("squad run-info: {why}");
             ExitCode::from(1)
         }
     }
