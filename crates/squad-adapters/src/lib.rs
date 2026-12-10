@@ -17,6 +17,7 @@ pub mod builtin;
 pub mod desk;
 pub mod doctor;
 pub mod gaps;
+pub mod intake;
 pub mod lead;
 pub mod ops;
 pub mod secrets;
