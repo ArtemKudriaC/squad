@@ -73,7 +73,7 @@ fn fixture_with_path_of(name: &str, test: &str, fakes: &[&str]) -> Fx {
     fs::create_dir_all(state.join("cards")).unwrap();
     fs::write(
         state.join("squad.yaml"),
-        format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {test}\n"),
+        format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {test}\n  worker:\n    jail: off\n"),
     )
     .unwrap();
     fs::write(
@@ -469,4 +469,46 @@ fn a_run_with_no_commit_leaves_no_branch() {
     let w = run_card_and_stop_the_watcher(&fx);
     assert_eq!(s(&w, "status"), "unmet", "{w:?}");
     assert_eq!(git_out(&fx.root, &["branch", "--list", "squad/*"]), "");
+}
+
+#[test]
+fn with_the_jail_off_the_worker_log_says_the_agent_runs_unjailed() {
+    let fx = fixture_with_path_of("jail-off", PASSES, &["claude", "gh"]);
+    let w = run_card_and_stop_the_watcher(&fx);
+    let wl = worker_log(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{wl}");
+    assert!(
+        wl.contains("squad work: add-done: spec.worker.jail is off; the agent runs unjailed"),
+        "{wl}"
+    );
+    assert!(!wl.contains("jailed by"), "{wl}");
+}
+
+#[test]
+fn with_the_jail_on_the_worker_log_names_the_jail_that_starts_the_agent() {
+    let fx = fixture_with_path_of("jail-on", PASSES, &["claude", "gh"]);
+    let tool = match cfg!(target_os = "macos") {
+        true => "sandbox-exec",
+        false => "bwrap",
+    };
+    script(
+        &fx.bin,
+        tool,
+        "echo \"$*\" >> \"$FAKE_LOG/jail\"\nif [ \"$1\" = -p ]; then shift 2; else while [ \"$1\" != -- ]; do shift; done; shift; fi\nexec \"$@\"",
+    );
+    let yaml = fx.root.join(".claude/squad/fx/squad.yaml");
+    let text = fs::read_to_string(&yaml).unwrap();
+    fs::write(&yaml, text.replace("  worker:\n    jail: off\n", "")).unwrap();
+    let w = run_card_and_stop_the_watcher(&fx);
+    let wl = worker_log(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{wl}");
+    assert!(
+        wl.contains(&format!(
+            "squad work: add-done: the agent runs jailed by {tool}"
+        )),
+        "{wl}"
+    );
+    assert!(!wl.contains("unjailed"), "{wl}");
+    let started = log(&fx, "jail");
+    assert!(started.contains("claude -p "), "{started}");
 }

@@ -68,7 +68,7 @@ fn fixture(name: &str, agent: &str) -> Fx {
         fs::create_dir_all(state.join(d)).unwrap();
     }
     let yaml = format!(
-        "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  pipeline: builtin\n  repos: [app]\n  test:\n    command: [sh, -c, \"test -f done.txt && echo tested > ../tested.txt\"]\n{agent}"
+        "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  pipeline: builtin\n  repos: [app]\n  test:\n    command: [sh, -c, \"test -f done.txt && echo tested > ../tested.txt\"]\n  worker:\n    jail: off\n{agent}"
     );
     fs::write(state.join("squad.yaml"), &yaml).unwrap();
     fs::write(state.join("applied/squad.yaml"), &yaml).unwrap();

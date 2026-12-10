@@ -28,6 +28,7 @@ fi
 exit 0"#;
 
 const FAKE_AGENT_DOES_WHAT_THE_CARD_ASKS: &str = "printf 'hello\\n' > HELLO.md";
+const FAKE_JAIL_STARTS_THE_AGENT_AS_IS: &str = "if [ \"$1\" = -p ]; then shift 2; else while [ \"$1\" != -- ]; do shift; done; shift; fi\nexec \"$@\"";
 
 const STUB_WORKER: &str =
     "  worker:\n    command: [stubs/harness, \"{squad}\", \"{root}\", \"{card}\", \"{key}\"]\n";
@@ -70,6 +71,9 @@ fn fixture(name: &str, spec: &str) -> Fx {
         std::os::unix::fs::symlink(real(tool), bin.join(tool)).unwrap();
     }
     script(&bin, "claude", FAKE_AGENT_DOES_WHAT_THE_CARD_ASKS);
+    for jail in ["bwrap", "sandbox-exec"] {
+        script(&bin, jail, FAKE_JAIL_STARTS_THE_AGENT_AS_IS);
+    }
     script(
         &root.join("stubs"),
         "harness",

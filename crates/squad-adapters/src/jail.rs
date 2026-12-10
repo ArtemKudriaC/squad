@@ -8,6 +8,13 @@ pub const NO_BWRAP: &str =
     "the worker jail needs bwrap (bubblewrap), on PATH or in /usr/bin: install it, \
 or set spec.worker.jail: off in squad.yaml to run the agent without a jail";
 
+pub const NO_SANDBOX_EXEC: &str =
+    "the worker jail needs sandbox-exec, which macOS ships in /usr/bin: restore it, \
+or set spec.worker.jail: off in squad.yaml to run the agent without a jail";
+
+pub const NO_JAIL: &str = "the worker jail runs on Linux and macOS only: \
+set spec.worker.jail: off in squad.yaml to run the agent without a jail";
+
 const SYSTEM_DIRS: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/bin"];
 const CREDENTIAL_DIRS: [&str; 8] = [
     ".ssh",
@@ -44,37 +51,49 @@ pub fn search_dirs() -> Vec<PathBuf> {
 }
 
 pub fn tool(on: bool, linux: bool, dirs: &[PathBuf]) -> Result<Option<PathBuf>, String> {
-    if !on || !linux {
-        return Ok(None);
-    }
+    let (name, missing) = match (on, linux) {
+        (true, true) => ("bwrap", NO_BWRAP),
+        (true, false) if cfg!(target_os = "macos") => ("sandbox-exec", NO_SANDBOX_EXEC),
+        (true, false) => return Err(NO_JAIL.to_string()),
+        (false, _) => return Ok(None),
+    };
     let run = |p: &PathBuf| {
         fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     };
-    match dirs.iter().map(|d| d.join("bwrap")).find(run) {
-        Some(b) => Ok(Some(b)),
-        None => Err(NO_BWRAP.to_string()),
+    match dirs.iter().map(|d| d.join(name)).find(run) {
+        Some(b) if linux => Ok(Some(b)),
+        Some(b) => crate::jail_mac::usable(b),
+        None => Err(missing.to_string()),
     }
 }
 
-pub fn args(bwrap: &Path, s: &Scope) -> Vec<String> {
-    let mut out: Vec<String> = vec![bwrap.to_string_lossy().into_owned()];
-    let add = |out: &mut Vec<String>, flag: &str, from: &Path, to: &Path| {
-        if to.is_absolute() && fs::symlink_metadata(to).is_ok() {
-            out.extend([
-                flag.into(),
-                from.to_string_lossy().into(),
-                to.to_string_lossy().into(),
-            ]);
-        }
-    };
-    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+pub(crate) fn note(key: &str, tool: Option<&Path>) -> String {
+    match tool.and_then(Path::file_name) {
+        Some(t) => format!(
+            "squad work: {key}: the agent runs jailed by {}",
+            t.to_string_lossy()
+        ),
+        None => format!("squad work: {key}: spec.worker.jail is off; the agent runs unjailed"),
+    }
+}
+
+pub(crate) fn real(p: &Path) -> PathBuf {
+    fs::canonicalize(p)
+        .ok()
+        .or_else(|| Some(fs::canonicalize(p.parent()?).ok()?.join(p.file_name()?)))
+        .unwrap_or_else(|| p.to_path_buf())
+}
+
+pub(crate) struct Real {
+    pub home: PathBuf,
+    pub project: PathBuf,
+    pub run: PathBuf,
+    pub writable: Vec<PathBuf>,
+    pub hide: Vec<PathBuf>,
+}
+
+pub(crate) fn resolve(s: &Scope, tmp: &Path) -> Real {
     let (home, project, runs, run) = (real(s.home), real(s.project), real(s.runs), real(s.run));
-    let tmp = Path::new("/tmp");
-    add(&mut out, "--ro-bind", Path::new("/"), Path::new("/"));
-    add(&mut out, "--dev-bind", Path::new("/dev"), Path::new("/dev"));
-    add(&mut out, "--bind", tmp, tmp);
-    add(&mut out, "--ro-bind", &home, &home);
-    add(&mut out, "--ro-bind", &project, &project);
     let others = fs::read_dir(&runs)
         .into_iter()
         .flatten()
@@ -82,10 +101,6 @@ pub fn args(bwrap: &Path, s: &Scope) -> Vec<String> {
         .map(|e| e.path())
         .filter(|p| *p != run);
     let mut hide: Vec<PathBuf> = others.collect();
-    add(&mut out, "--bind", &run, &run);
-    for w in s.writable.iter().map(|w| real(w)) {
-        add(&mut out, "--bind", &w, &w);
-    }
     hide.extend(
         CREDENTIAL_DIRS
             .iter()
@@ -104,7 +119,41 @@ pub fn args(bwrap: &Path, s: &Scope) -> Vec<String> {
             .is_some_and(|n| n.to_string_lossy().starts_with("ssh-"))
     }));
     hide.extend(s.hidden.iter().map(|h| real(h)));
-    for p in hide.into_iter().filter(|p| p.is_absolute()) {
+    Real {
+        home,
+        project,
+        run,
+        writable: s.writable.iter().map(|w| real(w)).collect(),
+        hide: hide.into_iter().filter(|p| p.is_absolute()).collect(),
+    }
+}
+
+pub fn args(tool: &Path, s: &Scope) -> Vec<String> {
+    if tool.ends_with("sandbox-exec") {
+        return crate::jail_mac::args(tool, s);
+    }
+    let mut out: Vec<String> = vec![tool.to_string_lossy().into_owned()];
+    let add = |out: &mut Vec<String>, flag: &str, from: &Path, to: &Path| {
+        if to.is_absolute() && fs::symlink_metadata(to).is_ok() {
+            out.extend([
+                flag.into(),
+                from.to_string_lossy().into(),
+                to.to_string_lossy().into(),
+            ]);
+        }
+    };
+    let tmp = Path::new("/tmp");
+    let r = resolve(s, tmp);
+    add(&mut out, "--ro-bind", Path::new("/"), Path::new("/"));
+    add(&mut out, "--dev-bind", Path::new("/dev"), Path::new("/dev"));
+    add(&mut out, "--bind", tmp, tmp);
+    add(&mut out, "--ro-bind", &r.home, &r.home);
+    add(&mut out, "--ro-bind", &r.project, &r.project);
+    add(&mut out, "--bind", &r.run, &r.run);
+    for w in &r.writable {
+        add(&mut out, "--bind", w, w);
+    }
+    for p in r.hide {
         match fs::metadata(&p) {
             Ok(m) if m.is_dir() => {
                 let p = p.to_string_lossy().into_owned();
