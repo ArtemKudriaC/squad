@@ -9,8 +9,8 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    builtin, chief_lock, chief_rules_file, evidence, forge, forge_command, forge_for, harness,
-    home, lease_hook_output, load_chief_rules, load_machine, machine_file, wall_now, AdapterForge,
+    builtin, chief_lock, chief_rules_file, evidence, forge_command, forge_for, harness, home,
+    lease_hook_output, load_chief_rules, load_machine, machine_file, ship, wall_now, AdapterForge,
     CommandLaunch, CommandNotifier, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT,
     STATE_DIR,
 };
@@ -280,14 +280,18 @@ fn ship(a: &[String]) -> ExitCode {
     let Some(root) = state_root() else {
         return no_root();
     };
-    match forge::ship(
+    match ship::ship(
         &root,
         &a[1],
         &a[2],
         &env::var_os("PATH").unwrap_or_default(),
     ) {
-        Ok(url) => {
-            println!("{url}");
+        Ok(done) => {
+            println!("{}", done.url);
+            match done.held {
+                None => println!("merged"),
+                Some(why) => println!("not merged: {why}"),
+            }
             ExitCode::SUCCESS
         }
         Err(why) => {

@@ -212,8 +212,8 @@ settings such as `taste`, `ui_viewports` and `ui_test`) live in the pipeline's o
 `squad.yaml:<n>: spec.merge: per-repo merge rules live in the repo's settings.yaml, not in squad.yaml` (and the same
 for `spec.verify`).
 
-For the built-in worker the per-repo checks live in squad's state dir, one file per repo, so the target repo needs no
-squad file: the next section.
+For the built-in worker the per-repo checks and merge rules live in squad's state dir, one file per repo, so the
+target repo needs no squad file: the next two sections.
 
 ## Per-repo checks: the built-in worker's repo file
 
@@ -241,6 +241,34 @@ or an empty `verify:` list makes `squad evidence` exit 1 naming the file. `prote
 paths from the repo root, both empty by default (a value that is not a list fails with its line); `*` matches within one
 folder, `**` across folders, `?` one character. A run never edits the files that judge it: what they mean for the
 verdict is in [engine](engine.md#control-files).
+
+## Merge rules: when squad ship merges by itself
+
+The same repo file's `merge:` block says when `squad ship <project> <task_id>` may merge a run's merge request
+([engine](engine.md#cli), the order it checks them in). With no `merge:` block, squad merges nothing: every request
+waits for a person.
+
+```yaml repo
+merge:
+  owners: [my-name]           # forge namespaces that merge by themselves; a company one stays out, so it never does
+  max_risk: low               # optional: low, medium or high; the run's `## risk` must be at most this; default low
+  hold:                       # optional globs; a run that changes one waits; default the list below
+    - deploy/**
+  ci_required: true           # optional: true or false; true holds a run with no CI check; default true
+  ci_timeout_s: 1200          # optional, whole seconds above 0: how long squad waits for CI; default 1200
+```
+
+- `owners` is compared with the first part of the origin's path, ignoring case; an empty list merges nothing.
+- A red check, or a forge whose checks cannot be read, holds the merge whatever `ci_required` says;
+  `ci_required: false` only lets a repo with no CI merge.
+- `hold` replaces the default list, which holds CI, review and deploy files, infrastructure, migrations and SQL, auth,
+  security, payments and app signing: `.gitlab-ci.yml`, `.gitlab/**`, `.github/**`, `.circleci/**`, `**Jenkinsfile*`,
+  `**CODEOWNERS`, `vercel.json`, `**Dockerfile*`,
+  `**docker-compose*`, `**.tf`, `k8s/**`, `**/k8s/**`, `**migration**`, `**changelog*.xml`, `**changelog*.yaml`,
+  `**.sql`, `**.entitlements`, `**.xcconfig`, `**/auth/**`, `**/security/**`, `**payment**`, `**billing**`,
+  `**stripe**`. An empty list gets the default.
+- Another key, a `max_risk` other than the three, a `ci_required` other than true or false, or a bad `ci_timeout_s`
+  holds the merge with the file and line, such as `app.yaml:3: merge.max_risk is huge, not low, medium or high`.
 
 ## squad show: the applied config as one JSON object
 
