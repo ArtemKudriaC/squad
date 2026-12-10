@@ -460,8 +460,8 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   value or a reference; `error` is intake's own text, so intake keeps secrets out of it.
 
   `squad intake <p> [--json] [--dry-run]` is that intake, inside squad. It reads the applied `spec.sources` and, behind
-  one match on the kind, reads each `github-issues` source (other kinds are skipped with a line; `jira` comes next):
-  per repo in `repos`, the GitHub owner and name from the `origin` remote of the repo's checkout (`<root>/repos/<repo>/PATH`
+  one match on the kind, reads each `github-issues` and `jira` source (other kinds are skipped with a line). A
+  `github-issues` source: per repo in `repos`, the GitHub owner and name from the `origin` remote of the repo's checkout (`<root>/repos/<repo>/PATH`
   when set, else `<root>/../<repo>`; only a `github.com` origin), then `curl` GETs `https://api.github.com/repos/<owner>/<name>/issues`
   with `state=open`, `labels` and one query per `assignee:` handle, 100 a page up to 20 pages. The token comes from the
   source's `auth.token` secret (the first of its references that resolves: `env:NAME`, or `keychain:NAME` through macOS
@@ -476,6 +476,21 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   `would write ...` under `--dry-run`, which writes nothing), `skipped ...` and `error <p> <source>: ...` lines, then
   `intake <p>: <n> draft(s) written, <m> source error(s)`; `--json` prints `{"version": 1, "project", "dry_run",
   "sources": [<rows>], "files": [<paths>]}` instead. Exit 1 when a source failed, else 0.
+
+  A `jira` source (Jira Cloud): `curl` GETs `<site>/rest/api/3/search/jql` (an `https://` site only, else no
+  credentials are sent) with `jql`, `fields=summary,description,components,labels,assignee` and `maxResults=100`,
+  following `nextPageToken` up to 20 pages. `assignee:` (an email or accountId each) turns the query into
+  `(<query>) AND assignee in ("<handle>", ...)`, an `ORDER BY` kept at the end. Basic auth is `auth.user` and
+  `auth.token`, each the first of its references that resolves, in a config on curl's stdin, never on argv. A returned
+  ticket whose assignee (accountId or email) is on no listed handle is dropped; when Jira hid such an assignee's email
+  and a handle is an email, the source fails with `Jira hid the assignee's email on <n> ticket(s) (<key>); list that
+  person's accountId in assignee:`, and the tickets that matched still make drafts. The description, in Atlassian
+  document format, becomes plain text, a paragraph, heading or list item a line. The repo is the first of: a component
+  in `repo.byComponent`, a label in `repo.byLabel` or a `repo:<name>` label, then `repo.default`, each only when it is
+  in `spec.repos` (or the source's own rules); none fits: `repo` is `null` and `question` asks the owner to pick from
+  those repos, and under `into: lead` too the draft stays `open` for the owner, never the lead's inbox. Each ticket
+  writes `drafts/<source>-<key>.json`, its url `<site>/browse/<key>`, under the same dedup, `every` and failure rules
+  as above; a 401 is `HTTP 401` and a bad query `HTTP 400: <Jira's errorMessages>`.
 
   `squad queue` adds two items, both in version 1 of the queue contract (no new kind, only new optional fields):
   - an open draft is one item id `<p>:draft-<source>-<source_id>` (the file's name), kind `question`, `project` the

@@ -67,9 +67,9 @@ The tests use the same list, under the neutral project name `acme`: `crates/squa
 
 ## Task sources: what ai-core's intake writes
 
-`squad intake <p>` reads a project's `github-issues` sources itself (engine.md, `squad intake`), so a machine with no
-ai-core gets the same files; ai-core's `bin/intake --project <p>` still reads the `jira` sources and stays the
-scheduled caller until ai-core switches to the squad command. ai-core's `bin/intake --project <p>` is the intake of
+`squad intake <p>` reads a project's `github-issues` and `jira` sources itself (engine.md, `squad intake`), so a
+machine with no ai-core gets the same files, draft file names included, so either intake's dedup sees the other's
+drafts; ai-core's `bin/intake --project <p>` stays the scheduled caller until ai-core switches to the squad command. ai-core's `bin/intake --project <p>` is the intake of
 [engine.md](../engine.md) (Task sources and tracker drafts). It
 reads the project's sources from `squad show <p> --json`, and after each pass writes `.claude/squad/<p>/sources.json`
 and one `.claude/squad/<p>/drafts/<source>-<source_id>.json` per ticket in the shapes engine.md gives. It keeps a
