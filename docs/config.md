@@ -371,9 +371,33 @@ spec:
   so squad starts the card again after `until`.
 - **Cost.** `runs/<task_id>/cost.json` and the record's `cost` hold `minutes` (wall clock, one decimal) and
   `tokens_in`, `tokens_out`, `cache_read`, `cache_write` from the JSON result's `usage`; 0 when the output has none.
-- **Environment.** The agent inherits the worker's environment without the `dropEnv` names; no jail yet.
+- **Environment.** The agent inherits the worker's environment without the `dropEnv` names, under the jail below.
 
 `spec.agent` is checked by `squad validate` but not shown by `squad show` or `squad config`.
+
+## spec.worker.jail and spec.worker.hide: the built-in worker's jail
+
+On Linux `squad work` starts the agent under bubblewrap: it writes only its run folder (the worktree included) and its
+own agent state, and cannot read the credential folders, other runs or the hidden paths (engine.md, The worker jail).
+
+```yaml jail
+spec:
+  worker:
+    jail: on                  # on or off; default on. off runs the agent without a jail
+    hide: [eval/**/*.tar.gz]  # git glob patterns from the repo root; default none
+```
+
+- **jail.** `on` needs `bwrap` on Linux: without it the card fails, naming bwrap. `off` starts the agent with the
+  worker's full file access. Any other value is refused. On macOS there is no jail yet, whatever the value.
+- **hide.** Files the agent must never see, such as eval holdout archives: left out of the run's worktree
+  (skip-worktree, so the commit keeps them) and, under the jail, hidden in the project checkout; with the jail off or
+  on macOS only the run's worktree leaves them out. A pattern is relative to the repo: not absolute, no `..`, no
+  leading `:`.
+- **Agent state.** On a server, set `CLAUDE_CONFIG_DIR` for the worker: that whole folder is writable in the jail.
+  Without it `~/.claude` and an existing `~/.claude.json` are bound writable one by one, and a write that replaces
+  `~/.claude.json` by renaming a new file over it can fail.
+
+Both keys are checked by `squad validate` but not shown by `squad show` or `squad config`.
 
 ## machine.yaml
 

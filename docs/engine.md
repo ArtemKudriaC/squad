@@ -697,8 +697,33 @@ Not yet through the pipeline: the owner's rework round, the board, the lead desk
 `Cost` with the JSON result's token counts and `Text` with the whole log, and returns the exit code; past the timeout
 it kills the agent's process group and returns the error the card fails with. The worker reads a usage-limit stop from
 the `Text` (`agent::limit_hit`, `agent::limit_until`), so the port carries no limit field. Ported from the default pipeline's
-`bin/drain` (`launch`, `worker_env`, `LIMIT`, `limit_reset_until`, `cost`) without its jail, plugin flags, token cap
+`bin/drain` (`launch`, `worker_env`, `LIMIT`, `limit_reset_until`, `cost`) without its plugin flags, token cap
 or transcript-based "before any work" test: here no work means the worktree is as it was before claude started.
+
+### The worker jail
+
+On Linux `squad work` starts the agent under bubblewrap (`bwrap`), built by `squad_adapters::jail`. The whole
+filesystem is mounted read-only; writable are the run folder (`runs/<task_id>/`, its `worktree/` included), the
+agent's own state (`$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `~/.claude.json`), `/dev` and the shared `/tmp`. The
+home folder and the project checkout are bound read-only again after `/tmp`, so a checkout or home under `/tmp` stays
+read-only too. Hidden (an empty read-only folder, or `/dev/null` for a file): every other entry in the runs folder,
+`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.config/glab-cli`, `~/.kube`, `~/.gnupg`, `~/.config/gcloud`, `~/.azure`,
+`~/.netrc`, `~/.git-credentials`, the ssh-agent sockets (`SSH_AUTH_SOCK`, `/tmp/ssh-*`, the agent sockets under
+`$XDG_RUNTIME_DIR`) and the project checkout's files that `spec.worker.hide` names. `SSH_AUTH_SOCK` and
+`SSH_AGENT_PID` are unset; `--die-with-parent` ends the jail with the worker.
+
+- **No bwrap.** squad looks for `bwrap` on `PATH`, then in `/usr/local/bin`, `/usr/bin` and `/bin`. Not found, the
+  card fails before its worktree is made with `the worker jail needs bwrap (bubblewrap) ...`; `spec.worker.jail: off`
+  runs the agent unjailed (config.md).
+- **Hidden paths.** A non-empty `spec.worker.hide` makes the run's worktree with `--no-checkout`, marks the matching
+  tracked files skip-worktree and then checks out the rest: they are absent from the worktree and git counts no
+  deletion, so the commit keeps them.
+- **macOS.** No jail yet: `squad work` prints `no jail on this system yet` and runs the agent unjailed; the
+  sandbox-exec jail is the next step.
+- **Limits.** A run or a hidden file made after the agent starts stays readable; hidden files stay in git's objects
+  (`git show HEAD:<path>`); the agent cannot update the project's git index, so it cannot stage, as its prompt asks;
+  caches under home (`~/.cargo`, `~/.npm`) are read-only, so a build that must fetch fails inside the jail; the shared
+  `/tmp` stays readable and writable, as in the Python worker's jail this one ports.
 
 ### The worker prompt
 
