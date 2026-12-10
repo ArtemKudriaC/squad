@@ -41,6 +41,117 @@ fn page(items: &[String]) -> String {
 
 const SPEC: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  repos: [app-web, app-api, app-old]\n  secrets:\n    GH_TOKEN: [keychain:squad-test-absent-gh, env:APP_GH_TOKEN]\n  sources:\n  - name: web\n    kind: github-issues\n    repos: [app-web]\n    labels: [ai-squad]\n    assignee: [dev-one, dev-two]\n    auth:\n      token: GH_TOKEN\n  - name: lead\n    kind: github-issues\n    repos: [app-api]\n    assignee: [dev-one]\n    auth:\n      token: GH_TOKEN\n    into: lead\n  - name: broken\n    kind: github-issues\n    repos: [app-old]\n    auth:\n      token: GH_TOKEN\n";
 
+const JIRA_USER: &str = "bot@example.com";
+
+const STUB_CURL_ANSWERS_JIRA_BY_PROJECT_AND_PAGE: &str = r#"#!/bin/sh
+printf '%s\n' "$@" >> "$CAP/argv"
+echo "--" >> "$CAP/argv"
+cat >> "$CAP/stdin"
+key=""; next=""
+for a in "$@"; do
+  case "$a" in
+    jql=*) key=$(echo "$a" | sed -n 's/.*project = \([A-Z]*\).*/\1/p');;
+    nextPageToken=*) next="-${a#nextPageToken=}";;
+  esac
+done
+f="$STUB/$key$next"
+if [ -f "$f.json" ]; then cat "$f.json"; else echo '{"issues": [], "isLast": true}'; fi
+printf '\n%s' "$(cat "$f.code" 2>/dev/null || echo 200)"
+"#;
+
+const JIRA_SPEC: &str = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  repos: [app-web, app-api, app-jobs]\n  secrets:\n    JIRA_USER: [keychain:squad-test-absent-jira-user, env:APP_JIRA_USER]\n    JIRA_TOKEN: [keychain:squad-test-absent-jira, env:APP_JIRA_TOKEN]\n  sources:\n  - name: board\n    kind: jira\n    site: https://tracker.example/\n    auth:\n      user: JIRA_USER\n      token: JIRA_TOKEN\n    query: 'project = APP AND labels = ai-squad ORDER BY created DESC'\n    assignee: [dev@example.com, acc-dev-two]\n    repo:\n      byComponent:\n        Web: app-web\n      byLabel:\n        jobs: app-jobs\n  - name: ops\n    kind: jira\n    site: https://tracker.example\n    auth:\n      user: JIRA_USER\n      token: JIRA_TOKEN\n    query: project = OPS\n    assignee: [dev@example.com]\n    repo:\n      default: app-api\n    into: lead\n  - name: deny\n    kind: jira\n    site: https://tracker.example\n    auth:\n      user: JIRA_USER\n      token: JIRA_TOKEN\n    query: project = DENY\n  - name: badjql\n    kind: jira\n    site: https://tracker.example\n    auth:\n      user: JIRA_USER\n      token: JIRA_TOKEN\n    query: project = BAD AND (\n";
+
+fn person(account: &str, email: Option<&str>) -> String {
+    let email = email.map_or(String::new(), |e| format!(r#""emailAddress": "{e}", "#));
+    format!(
+        r#"{{"self": "https://tracker.example/rest/api/3/user?accountId={account}", "accountId": "{account}", {email}"avatarUrls": {{}}, "displayName": "Someone", "active": true, "timeZone": "Etc/UTC", "accountType": "atlassian"}}"#
+    )
+}
+
+fn jira_issue(
+    key: &str,
+    summary: &str,
+    adf: &str,
+    components: &[&str],
+    labels: &[&str],
+    assignee: &str,
+) -> String {
+    let id = key.rsplit('-').next().unwrap();
+    let components: Vec<String> = components
+        .iter()
+        .map(|c| format!(r#"{{"self": "https://tracker.example/rest/api/3/component/1{id}", "id": "1{id}", "name": "{c}"}}"#))
+        .collect();
+    let labels: Vec<String> = labels.iter().map(|l| format!("\"{l}\"")).collect();
+    format!(
+        r#"{{"expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations", "id": "100{id}", "self": "https://tracker.example/rest/api/3/issue/100{id}", "key": "{key}", "fields": {{"summary": "{summary}", "description": {adf}, "components": [{}], "labels": [{}], "assignee": {assignee}}}}}"#,
+        components.join(", "),
+        labels.join(", ")
+    )
+}
+
+fn jira_page(issues: &[String], next: Option<&str>) -> String {
+    let tail = next.map_or(r#""isLast": true"#.to_string(), |n| {
+        format!(r#""nextPageToken": "{n}", "isLast": false"#)
+    });
+    format!("{{\"issues\": [{}], {tail}}}", issues.join(",\n"))
+}
+
+const ADF: &str = r#"{"type": "doc", "version": 1, "content": [
+  {"type": "paragraph", "content": [{"type": "text", "text": "Steps: open "}, {"type": "text", "text": "login", "marks": [{"type": "strong"}]}, {"type": "text", "text": " page."}]},
+  {"type": "bulletList", "content": [
+    {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "first"}]}]},
+    {"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "second"}]}]}]}]}"#;
+
+fn jira_app_page(n: u8) -> String {
+    let dev = person("acc-dev-one", Some("dev@example.com"));
+    match n {
+        1 => jira_page(
+            &[
+                jira_issue("APP-1", "Login fails", ADF, &["Web"], &["ai-squad"], &dev),
+                jira_issue(
+                    "APP-2",
+                    "Not ours",
+                    "null",
+                    &["Web"],
+                    &[],
+                    &person("acc-other", Some("other@example.com")),
+                ),
+                jira_issue(
+                    "APP-3",
+                    "Queue backs up",
+                    "null",
+                    &[],
+                    &["ai-squad", "jobs"],
+                    &person("acc-dev-two", None),
+                ),
+            ],
+            Some("p2"),
+        ),
+        _ => jira_page(
+            &[
+                jira_issue(
+                    "APP-4",
+                    "Api timeout",
+                    "null",
+                    &["Unknown"],
+                    &["repo:app-api"],
+                    &dev,
+                ),
+                jira_issue(
+                    "APP-5",
+                    "Where does this go",
+                    "null",
+                    &["Unknown"],
+                    &["repo:not-ours"],
+                    &dev,
+                ),
+                jira_issue("APP-6", "Nobody has it", "null", &["Web"], &[], "null"),
+            ],
+            None,
+        ),
+    }
+}
+
 struct World {
     base: PathBuf,
     root: PathBuf,
@@ -48,7 +159,7 @@ struct World {
 }
 
 impl World {
-    fn new(name: &str) -> World {
+    fn make(name: &str, curl_script: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("squad-intake-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let (root, cap, stub) = (base.join("home"), base.join("cap"), base.join("stub"));
@@ -56,8 +167,21 @@ impl World {
             fs::create_dir_all(d).unwrap();
         }
         let curl = stub.join("bin/curl");
-        fs::write(&curl, STUB_CURL_ANSWERS_FROM_STUB_DIR_BY_REPO_AND_ASSIGNEE).unwrap();
+        fs::write(&curl, curl_script).unwrap();
         fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+        (base, root, cap, stub)
+    }
+
+    fn applied(self, spec: &str) -> World {
+        fs::write(self.state().join("squad.yaml"), spec).unwrap();
+        let o = self.squad(&["apply", "app"]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        self
+    }
+
+    fn new(name: &str) -> World {
+        let (base, root, cap, stub) =
+            World::make(name, STUB_CURL_ANSWERS_FROM_STUB_DIR_BY_REPO_AND_ASSIGNEE);
         for repo in ["app-web", "app-api", "app-old"] {
             let dir = base.join(repo);
             fs::create_dir_all(&dir).unwrap();
@@ -93,11 +217,23 @@ impl World {
             r#"{"message": "Bad credentials", "documentation_url": "https://docs.forge.example/rest"}"#,
         );
         answer("acme-app-old-all.code", "401");
-        let w = World { base, root, cap };
-        fs::write(w.state().join("squad.yaml"), SPEC).unwrap();
-        let o = w.squad(&["apply", "app"]);
-        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-        w
+        World { base, root, cap }.applied(SPEC)
+    }
+
+    fn jira(name: &str) -> World {
+        let (base, root, cap, stub) = World::make(name, STUB_CURL_ANSWERS_JIRA_BY_PROJECT_AND_PAGE);
+        for (f, body) in [
+            ("APP.json", jira_app_page(1)),
+            ("APP-p2.json", jira_app_page(2)),
+            ("OPS.json", jira_page(&[jira_issue("OPS-7", "Nightly job stuck", "null", &[], &[], &person("acc-dev-one", Some("dev@example.com")))], None)),
+            ("DENY.json", "Client must be authenticated to access this resource.".into()),
+            ("DENY.code", "401".into()),
+            ("BAD.json", r#"{"errorMessages": ["Error in the JQL Query: Expecting either a value, list or function but got 'EOF'. You must specify a value for the field 'project'."], "errors": {}}"#.into()),
+            ("BAD.code", "400".into()),
+        ] {
+            fs::write(stub.join(f), body).unwrap();
+        }
+        World { base, root, cap }.applied(JIRA_SPEC)
     }
 
     fn state(&self) -> PathBuf {
@@ -118,6 +254,8 @@ impl World {
             .env("CAP", &self.cap)
             .env("STUB", self.base.join("stub"))
             .env("APP_GH_TOKEN", TOKEN)
+            .env("APP_JIRA_USER", JIRA_USER)
+            .env("APP_JIRA_TOKEN", TOKEN)
             .env_remove("SQUAD_MACHINE")
             .output()
             .unwrap()
@@ -399,4 +537,170 @@ fn a_full_last_page_fails_the_source_and_keeps_the_issues_read() {
         "{lead:?}"
     );
     assert!(w.state().join("drafts/lead-app-api-100.json").is_file());
+}
+
+#[test]
+fn jira_query_is_jql_with_the_assignees_and_the_credentials_stay_on_stdin() {
+    let w = World::jira("jira-ask");
+    let (o, out) = w.intake(&[]);
+    assert_eq!(o.status.code(), Some(1), "two sources fail: {out}");
+    let argv = w.argv();
+    for want in [
+        "https://tracker.example/rest/api/3/search/jql\n",
+        "jql=(project = APP AND labels = ai-squad) AND assignee in (\"dev@example.com\", \"acc-dev-two\") ORDER BY created DESC\n",
+        "jql=(project = OPS) AND assignee in (\"dev@example.com\")\n",
+        "jql=project = DENY\n",
+        "fields=summary,description,components,labels,assignee\n",
+        "maxResults=100\n",
+        "nextPageToken=p2\n",
+        "-K\n",
+    ] {
+        assert!(argv.contains(want), "{want} not in {argv}");
+    }
+    assert!(!argv.contains(TOKEN) && !argv.contains(JIRA_USER), "{argv}");
+    let stdin = fs::read_to_string(w.cap.join("stdin")).unwrap();
+    assert!(
+        stdin.contains(&format!("user = \"{JIRA_USER}:{TOKEN}\"\n")),
+        "{stdin}"
+    );
+    for f in w.files() {
+        let text = String::from_utf8_lossy(&fs::read(&f).unwrap()).into_owned();
+        assert!(!text.contains(TOKEN) && !text.contains(JIRA_USER), "{f:?}");
+    }
+}
+
+#[test]
+fn jira_tickets_become_drafts_in_the_engine_shape_routed_by_component_and_label() {
+    let w = World::jira("jira-drafts");
+    w.intake(&[]);
+    let mut d = w.json("drafts/board-APP-1.json");
+    assert!(s(&d, "created_at").ends_with('Z'), "{d:?}");
+    if let Value::Obj(m) = &mut d {
+        m.retain(|(k, _)| k != "created_at");
+    }
+    let want = r#"{"source": "board", "source_id": "APP-1", "kind": "jira", "title": "Login fails",
+      "url": "https://tracker.example/browse/APP-1", "repo": "app-web", "status": "open",
+      "text": "Steps: open login page.\nfirst\n\nsecond"}"#;
+    assert_eq!(d, parse(want).unwrap());
+    assert_eq!(s(&w.json("drafts/board-APP-3.json"), "repo"), "app-jobs");
+    assert_eq!(s(&w.json("drafts/board-APP-4.json"), "repo"), "app-api");
+    let lost = w.json("drafts/board-APP-5.json");
+    assert_eq!(lost.get("repo"), Some(&Value::Null), "{lost:?}");
+    assert_eq!(s(&lost, "status"), "open");
+    assert_eq!(
+        s(&lost, "question"),
+        "Which repo is this ticket for? None of its components or labels names one; pick from: app-api, app-jobs, app-web."
+    );
+    for gone in ["APP-2", "APP-6"] {
+        assert!(
+            !w.state().join(format!("drafts/board-{gone}.json")).exists(),
+            "{gone}"
+        );
+    }
+    let st = w.json("sources.json");
+    let board = row(&st, "board");
+    assert_eq!(board.get("ok"), Some(&Value::Bool(true)), "{board:?}");
+    assert_eq!(num(board, "new_drafts"), Some(4.0));
+    assert_eq!(num(board, "open_drafts"), Some(4.0));
+    let o = w.squad(&["queue", "--json"]);
+    let queue = String::from_utf8_lossy(&o.stdout);
+    assert!(queue.contains("app:draft-board-APP-1"), "{queue}");
+    assert!(queue.contains("app:draft-board-APP-5"), "{queue}");
+}
+
+#[test]
+fn jira_into_lead_routes_by_default_into_the_leads_inbox() {
+    let w = World::jira("jira-lead");
+    w.intake(&[]);
+    let d = w.json("drafts/ops-OPS-7.json");
+    assert_eq!(
+        (s(&d, "status"), s(&d, "repo")),
+        ("approved".into(), "app-api".into())
+    );
+    let inbox: Vec<PathBuf> = fs::read_dir(w.state().join("inbox"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(inbox.len(), 1, "{inbox:?}");
+    let md = fs::read_to_string(&inbox[0]).unwrap();
+    let head = "---\nrepo: app-api\nproject: app\nsource: ops\nsource_id: OPS-7\nsource_url: https://tracker.example/browse/OPS-7\n";
+    assert!(md.starts_with(head), "{md}");
+    assert!(md.contains("\n> Nightly job stuck\n"), "{md}");
+}
+
+#[test]
+fn jira_401_and_bad_jql_fail_only_their_own_source_with_no_token() {
+    let w = World::jira("jira-fail");
+    let (o, out) = w.intake(&["--json"]);
+    assert_eq!(o.status.code(), Some(1), "{out}");
+    let st = w.json("sources.json");
+    let deny = row(&st, "deny");
+    assert_eq!(deny.get("ok"), Some(&Value::Bool(false)));
+    assert_eq!(s(deny, "error"), "HTTP 401");
+    assert_eq!(num(deny, "failed_passes"), Some(1.0));
+    let bad = row(&st, "badjql");
+    assert_eq!(bad.get("ok"), Some(&Value::Bool(false)));
+    let err = s(bad, "error");
+    assert!(err.starts_with("HTTP 400: Error in the JQL Query"), "{err}");
+    for good in ["board", "ops"] {
+        assert_eq!(row(&st, good).get("ok"), Some(&Value::Bool(true)), "{good}");
+    }
+    for r in [deny, bad] {
+        let shown = format!("{r:?}");
+        assert!(
+            !shown.contains(TOKEN) && !shown.contains(JIRA_USER),
+            "{shown}"
+        );
+        assert_eq!(s(r, "kind"), "jira");
+        let Some(Value::Arr(secrets)) = r.get("secrets") else {
+            panic!("{r:?}")
+        };
+        assert_eq!(secrets.len(), 2, "{r:?}");
+    }
+}
+
+#[test]
+fn jira_ticket_with_any_draft_file_is_not_written_again() {
+    let w = World::jira("jira-dedup");
+    fs::create_dir_all(w.state().join("drafts")).unwrap();
+    for (stem, status) in [("board-APP-1", "rejected"), ("ops-OPS-7", "approved")] {
+        let body = format!(r#"{{"source": "x", "source_id": "{stem}", "status": "{status}"}}"#);
+        fs::write(w.state().join(format!("drafts/{stem}.json")), body).unwrap();
+    }
+    w.intake(&[]);
+    assert_eq!(s(&w.json("drafts/board-APP-1.json"), "source"), "x");
+    assert!(!w.state().join("inbox").exists());
+    assert_eq!(
+        num(row(&w.json("sources.json"), "board"), "new_drafts"),
+        Some(3.0)
+    );
+    let (_, out) = w.intake(&[]);
+    assert!(out.contains("skipped board: next pass at "), "{out}");
+}
+
+#[test]
+fn jira_hides_an_email_handle_so_the_source_says_list_the_account_id() {
+    let w = World::jira("jira-hidden");
+    let page = jira_page(
+        &[jira_issue(
+            "APP-9",
+            "Hidden one",
+            "null",
+            &["Web"],
+            &[],
+            &person("acc-private", None),
+        )],
+        None,
+    );
+    fs::write(w.base.join("stub/APP-p2.json"), page).unwrap();
+    w.intake(&[]);
+    let board = row(&w.json("sources.json"), "board").clone();
+    assert_eq!(board.get("ok"), Some(&Value::Bool(false)));
+    assert_eq!(
+        s(&board, "error"),
+        "Jira hid the assignee's email on 1 ticket(s) (APP-9); list that person's accountId in assignee:"
+    );
+    assert!(w.state().join("drafts/board-APP-1.json").is_file());
+    assert!(!w.state().join("drafts/board-APP-9.json").exists());
 }
