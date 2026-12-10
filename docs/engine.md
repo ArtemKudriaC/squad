@@ -396,7 +396,10 @@ A card merged outside squad is closed by the owner or the lead: `end <p> <key> c
 `interrupted`, `stopped`, `waits_owner` or `running` record sets it `done` (a running attempt is stopped first), clears
 `hold`, keeps the old `reason` as `prior_reason` and sets `finished`; the cards after it start on the next tick. It
 refuses a `done` or `cancelled` record, and one whose merge request waits on the owner (merge or reject it instead), as
-`cancel` does. A worker's own `complete` writes only the event. Python wrote only the event for every actor.
+`cancel` does. The same close works on a `queued` record, which also leaves `queue.json` at once. `block` on a `queued`
+record makes it `needs_owner` (reason kept) and takes it out of the queue; `release` leaves it queued. A card with a card file
+but no worker record (it never ran) can be cancelled or completed by the lead or the owner; the record is then created
+with its `key` and `repo`. A worker's own `complete` writes only the event. Python wrote only the event for every actor.
 
 Each blocker is also written to the worker record (`status: queued`, `hold`, `reason`, `queued_at`) as Python's hold
 does, so `bin/squad status` shows it. A start reserves the record (`running`, `reserved`, `dispatch`, `attempt`,

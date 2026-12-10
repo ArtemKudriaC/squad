@@ -16,7 +16,8 @@ use std::hash::BuildHasher;
 use std::io;
 
 pub const OUTCOMES: [&str; 5] = ["complete", "fail", "release", "block", "cancel"];
-const CLOSABLE: [&str; 8] = [
+const CLOSABLE: [&str; 9] = [
+    "queued",
     "running",
     "failed",
     "unmet",
@@ -1310,6 +1311,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let path = format!("{p}/workers/{key}.json");
         let _lock = self.store.lock(&path)?;
         let mut cur = fence::read(&self.store, &path);
+        if !cur.truthy() {
+            cur = w.clone();
+        }
         let null = Value::Null;
         let moved = ["status", "dispatch", "attempt"]
             .into_iter()
@@ -1619,11 +1623,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "squad: card {key} is ended by worker-{key}, the lead of {p} or the owner, not {who}"
             )));
         }
-        let w = if slug(key, 81) {
+        let mut w = if slug(key, 81) {
             self.record(p, key)
         } else {
             obj()
         };
+        if !w.truthy() && matches!(what, "cancel" | "complete") && boss.contains(&who) {
+            if let Some(card) = slug(key, 81).then(|| self.card(p, key)).flatten() {
+                let repo = card.get("repo").map_or(Value::Null, Value::str);
+                w = Value::Obj(vec![("key".into(), Value::str(key)), ("repo".into(), repo)]);
+            }
+        }
         if !w.truthy() {
             return Err(Exit(format!("squad: card {key} of {p} has no worker")));
         }
@@ -1702,7 +1712,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 self.put(p, key, data, &attempt_of(&w))?;
             }
             message += "; the card is cancelled and stays out of the queue";
-        } else if close && CLOSABLE.contains(&status.as_str()) {
+        } else if close && (status.is_empty() || CLOSABLE.contains(&status.as_str())) {
             let why = if reason.is_empty() {
                 format!("completed by {who}")
             } else {
@@ -1721,6 +1731,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
             if stopped && self.close_done(p, key, &was, prior, &why)? {
                 message += "; the card is done and the cards after it can start";
             }
+        } else if what == "block" && status == "queued" {
+            let mut data = w.clone();
+            data.set("status", Value::str("needs_owner"));
+            data.set("hold", Value::Null);
+            data.set("reason", Value::str(reason));
+            data.set("finished", Value::str(&iso(self.clock.now())));
+            self.put(p, key, data, &attempt_of(&w))?;
+            message += "; the card waits for the owner and stays out of the queue";
         } else if worker {
             message += "; end your session now: ";
             message += match what {
@@ -1729,6 +1747,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 "release" => "squad puts the card back in the queue",
                 _ => "the owner answers in the card's thread",
             };
+        }
+        if what != "release" && text(&self.record(p, key), "status") != "queued" {
+            self.dequeue(p, key)?;
         }
         Ok(Value::Obj(vec![
             ("project".into(), Value::str(p)),
