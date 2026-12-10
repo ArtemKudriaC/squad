@@ -1,6 +1,6 @@
 # ADR-0004: The Forge port has no merge method
 
-- Status: Accepted
+- Status: Accepted, amended on 2026-12-10 by [ADR-0010](0010-squad-ship-merges-by-the-repos-rules.md)
 - Date: 2026-12-09 (recorded; the decision is older)
 
 ## Context

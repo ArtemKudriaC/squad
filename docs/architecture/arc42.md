@@ -15,7 +15,7 @@ product view, users and goals are in the [one-pager](../product/one-pager.md).
 
 | priority | quality | what it means here |
 |---|---|---|
-| 1 | Safety | no worker, pipeline or model can merge; a merge needs the owner's approval or the forge's own rules. |
+| 1 | Safety | no worker, pipeline or model can merge; a merge needs the owner's approval, a repo's own `merge:` rules (`squad ship`) or the forge's own rules. |
 | 2 | Correctness of state | a status move happens only along the fence's graph, by compare-and-set; a write is whole or absent. |
 | 3 | Recoverability | a lost lease, a dead process or a slept host is found and the card is queued again or ended with a reason. |
 | 4 | Replaceability | the agent, forge, sandbox, notifier and store sit behind ports; the core names none of them. |
@@ -81,7 +81,7 @@ flowchart TB
 
 | goal | approach | decision |
 |---|---|---|
-| Safety | the Forge port has no merge method; only the owner's `decide approve` merges, else the forge's rules | [ADR-0004](../adr/0004-forge-port-has-no-merge.md) |
+| Safety | the Forge port has no merge method; only the owner's `decide approve` merges, or `squad ship` for a repo whose `merge:` block allows it, else the forge's rules | [ADR-0004](../adr/0004-forge-port-has-no-merge.md), [ADR-0010](../adr/0010-squad-ship-merges-by-the-repos-rules.md) |
 | Correctness of state | the fence: an allowed-moves graph and compare-and-set writes under a file lock | [ADR-0008](../adr/0008-state-is-files-with-flock.md) |
 | Recoverability | leases with heartbeat, a reap step at the start of every tick | [engine.md](../engine.md#worker-launch) |
 | Replaceability | ports and adapters; a pure core checked by tests | [ADR-0003](../adr/0003-core-names-no-adapter.md) |
@@ -271,7 +271,7 @@ The decisions are ADRs in [docs/adr/](../adr/), one file each, listed in its [in
 
 | quality | scenario | expected response |
 |---|---|---|
-| Safety | a worker, a pipeline or a model tries to merge | it cannot: the Forge port has no merge method; only the owner's `decide approve` merges |
+| Safety | a worker, a pipeline or a model tries to merge | it cannot: the Forge port has no merge method; only the owner's `decide approve` or `squad ship` under the repo's `merge:` rules merges |
 | Correctness | two ticks run at once on one project | `run.lock` then `slots.lock`; no cap is passed twice |
 | Correctness | a worker writes its end after the reaper requeued the card | the fence refuses the stale attempt (exit 3), nothing is written |
 | Recoverability | the worker process dies mid-run | the next tick ends or requeues it with a reason; a resume continues the session up to 3 times |

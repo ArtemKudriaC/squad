@@ -52,7 +52,7 @@ An AI review node is advisory. Its own result picks no `fail` edge and never gra
 read its answer as one input, and that node's arithmetic decides.
 
 Merge permission stays in the forge, outside blueprints: branch protection, and the client's merge policy file
-(for the default pipeline, `merge-policy.json`).
+(for the default pipeline, `merge-policy.json`; for the built-in worker's repos, the `merge:` block that `squad ship` reads).
 A blueprint can only add a wait; it can never permit a merge the forge refuses.
 
 ## CI-round limit

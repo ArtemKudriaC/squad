@@ -79,8 +79,9 @@ stall in a row; `quietStopSeconds` is that rule as a threshold, and its default 
 the last 7 days counts, whatever its status, except the card's own, so a restart of the same card is not held. At
 the cap a card waits in the queue with blocker `week` (see engine.md, Queue). A card with `kind: fix-main` still
 starts. With no `starts` block there is no cap; the table shows `starts.perWeek: 0`.
-`usageLimitHoldSeconds` and `attachments.maxBytes` are read by the drain and the board, which the Rust squad does not
-run yet; they are shown and applied like the rest.
+`usageLimitHoldSeconds` is read by the built-in worker (`squad work`, see spec.agent below) and by the drain;
+`attachments.maxBytes` is read by the board, which the Rust squad does not run yet. Both are shown and applied like
+the rest.
 
 The minimal file of the first squad merge request still parses, with every other value at its default:
 
@@ -395,7 +396,8 @@ spec:
 - **Usage limit.** The reset time in the log's last 2000 bytes (`resets 3pm (Europe/Berlin)`, `resets Dec 12, 4pm`)
   plus 60 seconds becomes `until` when it is between `retries.usageLimitHoldSeconds` and 14 days away; the zone's
   offset comes from `TZ=<zone> date +%z` (an unknown zone reads as UTC). Otherwise `until` backs off:
-  `usageLimitHoldSeconds` times 2 per earlier attempt, at most 6 hours. The record turns `queued` with `hold: limit`,
+  `usageLimitHoldSeconds` times 2 per earlier attempt, at most 6 hours. Either way `until` is rounded up to the next
+  whole second, so a hold is never shorter than asked. The record turns `queued` with `hold: limit`,
   so squad starts the card again after `until`.
 - **Cost.** `runs/<task_id>/cost.json` and the record's `cost` hold `minutes` (wall clock, one decimal) and
   `tokens_in`, `tokens_out`, `cache_read`, `cache_write` from the JSON result's `usage`; 0 when the output has none.
@@ -405,8 +407,9 @@ spec:
 
 ## spec.worker.jail and spec.worker.hide: the built-in worker's jail
 
-On Linux `squad work` starts the agent under bubblewrap: it writes only its run folder (the worktree included) and its
-own agent state, and cannot read the credential folders, other runs or the hidden paths (engine.md, The worker jail).
+`squad work` starts the agent in a jail: bubblewrap on Linux, `sandbox-exec` on macOS. It writes only its run folder
+(the worktree included) and its own agent state, and cannot read the credential folders, other runs or the hidden paths
+(engine.md, The worker jail).
 
 ```yaml jail
 spec:
@@ -415,11 +418,12 @@ spec:
     hide: [eval/**/*.tar.gz]  # git glob patterns from the repo root; default none
 ```
 
-- **jail.** `on` needs `bwrap` on Linux: without it the card fails, naming bwrap. `off` starts the agent with the
-  worker's full file access. Any other value is refused. On macOS there is no jail yet, whatever the value.
+- **jail.** `on` needs `bwrap` on Linux and `sandbox-exec` on macOS: without the tool the card fails, naming it. It
+  also fails when squad itself already runs inside a macOS sandbox. `off` starts the agent with the worker's full
+  file access. Any other value is refused. On any other system `on` fails the card; only `off` runs.
 - **hide.** Files the agent must never see, such as eval holdout archives: left out of the run's worktree
-  (skip-worktree, so the commit keeps them) and, under the jail, hidden in the project checkout; with the jail off or
-  on macOS only the run's worktree leaves them out. A pattern is relative to the repo: not absolute, no `..`, no
+  (skip-worktree, so the commit keeps them) and, under the jail, hidden in the project checkout; with the jail off only
+  the run's worktree leaves them out. A pattern is relative to the repo: not absolute, no `..`, no
   leading `:`.
 - **Agent state.** On a server, set `CLAUDE_CONFIG_DIR` for the worker: that whole folder is writable in the jail.
   Without it `~/.claude` and an existing `~/.claude.json` are bound writable one by one, and a write that replaces

@@ -33,8 +33,9 @@ verdict and ship commands (`spec.pipeline`), which exchange files in versioned s
 ## Goals
 
 - **The owner keeps the merge.** Workers and pipelines open pull requests and cannot merge. squad merges only on the owner's approval (`squad decide <id> approve`), and only for repos the owner lists
-  in `merge-policy.json`; otherwise the forge's own rules merge.
-  See [ADR-0004](../adr/0004-forge-port-has-no-merge.md).
+  in `merge-policy.json`, or when `squad ship` finds that a repo's own `merge:` rules, which the owner wrote, allow it
+  (green CI, low risk, no held files, an owner's namespace); otherwise the forge's own rules merge.
+  See [ADR-0004](../adr/0004-forge-port-has-no-merge.md) and [ADR-0010](../adr/0010-squad-ship-merges-by-the-repos-rules.md).
 - **Nothing runs out of bounds.** Limits per project and per machine (workers, load, weekly starts) gate every start.
 - **State is visible and recoverable.** Every record is a file the owner can read; a dead or quiet worker is found,
   stopped and queued again.
@@ -46,7 +47,7 @@ request, owner minutes per card, mean time from card to pull request)?
 
 ## Non-goals
 
-- A merge without the owner. No card, pipeline or blueprint node can merge or grant a merge.
+- A merge without the owner's rules. No card, pipeline or blueprint node can merge or grant a merge; only the owner's approval or a repo's own `merge:` block can.
 - A general workflow engine. The blueprint plan allows two node kinds only ([blueprint.md](../blueprint.md)).
 
 ## Scope today
@@ -65,7 +66,7 @@ request, owner minutes per card, mean time from card to pull request)?
   owner reviews every pull request.
 - The port from the Python squad is partial: unported subcommands exit 2. Mitigation: the recorded fixtures pin the
   behaviour that is ported ([ADR-0005](../adr/0005-recorded-fixtures-are-the-oracle.md)).
-- The built-in pipeline does not see the merge; the owner ends the card by hand.
+- The built-in pipeline does not see the merge; the owner ends the card by hand (`squad end`).
 
 **Open questions for the owner:**
 
