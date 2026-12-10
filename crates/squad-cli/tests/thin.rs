@@ -58,7 +58,7 @@ const ADAPTER_NAMES: [&str; 14] = [
 ];
 
 // ponytail: these main.rs functions still wire adapters by hand; ceiling: each moves behind an Api method.
-const WIRED_BY_HAND: [&str; 15] = [
+const WIRED_BY_HAND: [&str; 16] = [
     "lease",
     "tick",
     "status",
@@ -74,6 +74,7 @@ const WIRED_BY_HAND: [&str; 15] = [
     "routed",
     "state_engine",
     "project_cmd",
+    "verdict_cmd",
 ];
 
 #[test]
@@ -155,4 +156,86 @@ fn a_flag_without_its_value_fails_with_its_usage() {
         String::from_utf8_lossy(&out.stderr),
         "squad: --request-id needs a value\n"
     );
+}
+
+fn squad_verdict(root: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .arg("verdict")
+        .args(args)
+        .env("SQUAD_ROOT", root)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn squad_verdict_writes_the_verdict_and_its_evidence_block() {
+    let root = std::env::temp_dir().join(format!("squad-thin-verdict-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (run, answers) = (root.join("runs/t-1"), root.join("runs/.contracts/t-1"));
+    for d in [
+        root.join(".claude/squad/p"),
+        run.clone(),
+        answers.clone(),
+        root.join("other"),
+    ] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(
+        run.join("evidence.json"),
+        r#"{"repo": "app", "steps": [{"label": "test", "exit": 0, "status": "ok"}],
+            "check": {"tree_exit": 0, "head_exit": 1}, "diff_stat": " a.rs | 2 +-", "porcelain": " M a.rs"}"#,
+    )
+    .unwrap();
+    fs::write(run.join("EVIDENCE.md"), "# Evidence\n").unwrap();
+    fs::write(
+        answers.join("0001-adversarial-review-a.md"),
+        "open:\n- High a.rs:1 x\n",
+    )
+    .unwrap();
+    fs::write(answers.join("0002-adversarial-review-a.md"), "open: none\n").unwrap();
+    fs::write(
+        root.join("other/0001-adversarial-review-a.md"),
+        "open:\n- High y\n",
+    )
+    .unwrap();
+
+    let out = squad_verdict(&root, &["p", "t-1"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "all-met\n");
+    let v =
+        squad_core::json::parse(&fs::read_to_string(run.join("verdict.json")).unwrap()).unwrap();
+    squad_core::schema::verdict(&v).unwrap();
+    assert_eq!(
+        v.get("schema").and_then(|s| s.as_str()),
+        Some("squad.verdict/v1")
+    );
+    squad_verdict(&root, &["p", "t-1", "--also", "web"]);
+    let md = fs::read_to_string(run.join("EVIDENCE.md")).unwrap();
+    assert_eq!(md.matches("## Verdict (squad verdict)").count(), 1, "{md}");
+    assert!(md.contains("| `adversarial-review` | MET |"), "{md}");
+    let v =
+        squad_core::json::parse(&fs::read_to_string(run.join("verdict.json")).unwrap()).unwrap();
+    assert!(v.get("repos").is_some());
+
+    let other = root.join("other").to_string_lossy().into_owned();
+    let out = squad_verdict(&root, &["p", "t-1", "--captures", &other]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "unmet\n");
+
+    let out = squad_verdict(&root, &["p", "t-2"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("evidence.json"));
+    for bad in [
+        &["p"][..],
+        &["p", "t-1", "--also", "a/b"],
+        &["p", "../t-1"],
+        &["p", "t-1", "--captures"],
+    ] {
+        assert_eq!(squad_verdict(&root, bad).status.code(), Some(2), "{bad:?}");
+    }
+    let _ = fs::remove_dir_all(&root);
 }

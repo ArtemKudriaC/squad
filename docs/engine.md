@@ -184,6 +184,36 @@ root for its life: a second `squad chief` exits 1 with `squad: chief: another ch
 the lock when the chief dies. Nothing waits on the chief: `squad ask`, `squad needs-you` and `squad answer` read and
 write the feed files without it, and a lead that asks gets its line at once.
 
+## Verdict
+
+`squad verdict <p> <task_id> [--also <repo>]... [--captures <dir>]` judges one run from its evidence by arithmetic, no
+model in the loop, with the same answers as the default pipeline's verdict script (`bin/verdict-json`); that script
+stays the default pipeline's `verdict` command until the cutover. `squad_core::verdict::judge` holds the arithmetic and
+is pure: no file, network or subprocess. `main.rs` reads `<pipeline.runs>/<task_id>/evidence.json` (a JSON object, else
+exit 1), its `STATE.md`, and the latest captured `*-adversarial-review-*.md` and `*-design-critic-*.md` answer (the last
+name sorted) from `--captures`, default `<pipeline.runs>/.contracts/<task_id>/`, where the default pipeline's
+review-capture hook writes them. It writes `verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md), `judge`
+`squad verdict`), puts the criterion table under `## Verdict (squad verdict)` as the last section of an existing
+`EVIDENCE.md` (an older table, its own or the script's `## Verdict (bin/verdict-json)`, removed first, so one
+appears), prints `overall` and exits 0; a bad
+argument exits 2. `--also` names another repo the task changed: the verdict then carries `repos`.
+
+| criterion | MET | not-verified (its class) | UNMET |
+|---|---|---|---|
+| `verify` | every step exited 0 | a red step the latest review answer rules `- <label>: not a defect` or `pre-existing` on a line of its own; a step that never ran is its own `verify:<label>`, classed only by its `manual_class` | a red step not so ruled; no steps at all with no class |
+| `check` | green on the tree, red on HEAD (an exit other than none, 0, 124, 126, 127); no check and the diff is tests only; no check and an empty diff on record | no check and `no-check: <class> <why>` in the done_condition or STATE.md; a bug fix (`bug_fix`) with `fail_to_pass_skip` (`owner-taste:bug-no-unit-test`), or whose HEAD failed to build or set up (`owner-taste:bug-base-build-error`, `-setup-error`) | anything else; a bug fix must have a check, red on HEAD for a real reason |
+| `adversarial-review` | no diff; the latest answer's last `open:` says `none` (on the line or as a lone bullet) | | no answer with a diff; no `open:` line; any item under it (bullet, number or bare line, to a blank line or a code fence) |
+| `runtime` (evidence has `runtime` and the diff changes more than tests, docs, repo meta or CI config) | a `[runtime]` step green; `none` gives the repo's no-runtime reason | no `[runtime]` step (`owner-taste:no-runtime`) | (a red one fails `verify`) |
+| `ui` (evidence `ui.files`) | shots and UI test present, the critic did not say FAIL, BLOCKED or TASTE | `needs_owner` led by a class; critic TASTE or a FAIL naming no `[defect]` (`owner-taste:design-critic`); BLOCKED (`owner-taste:design-critic-blocked`) | `missing` items; a critic FAIL with a `[defect]` line |
+| `gate:<name>` (each fired gate) | the owner's counted approval | a flagged gate (`owner-taste:gate-<name>`) | a failed gate |
+
+A not-verified item with no class (one of `external`, `permission`, `hardware`, `paid`, `owner-taste`, optionally
+`:<detail>`) is UNMET; items without their own class take STATE.md's `needs-owner: <class>` line or the first word of
+its `## needs-owner` section. `overall` is `unmet` with any UNMET, else `all-met-with-unverified` with any not-verified,
+else `all-met`: the script's names, which v1 reads this release, so the readers that match them keep working. The CI
+config paths (`.gitlab-ci.yml`, `.github/`, `.gitlab/`) come from `main.rs`, as squad-core names no forge.
+`crates/squad-core/tests/verdict.rs` replays the script's own test cases and checks each overall and criterion.
+
 ## Run ends
 
 A worker run ends in one of three statuses (`squad_core::result`):
@@ -639,7 +669,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json` and `squad sources <project> --json` run in `main.rs` outside the list (`intake` is in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json` and `squad verdict <p> <task_id>` run in `main.rs` outside the list (`intake` is in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
