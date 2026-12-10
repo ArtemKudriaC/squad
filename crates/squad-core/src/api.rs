@@ -79,6 +79,7 @@ api! {
     end: EndRequest { project: String, card: String, outcome: String, reason: String } -> EndResponse;
     channel: ChannelRequest { project: String, instruction: String } -> ChannelResponse;
     lease: LeaseRequest { project: String, key: String, payload: String } -> LeaseResponse;
+    intake: IntakeRequest { project: String, json: bool, dry_run: bool } -> IntakeResponse;
 }
 
 impl<S: Store, C: Clock> Api for Engine<S, C> {}

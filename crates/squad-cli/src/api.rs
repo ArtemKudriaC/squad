@@ -144,6 +144,19 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             })
         }
         "wait" => e.wait(WaitRequest { project: a.at(1) }),
+        "intake" => {
+            let (json, dry_run) = (a.flag("--json"), a.flag("--dry-run"));
+            if a.0.len() != 2 {
+                return Ok(Err(ApiError::Usage(
+                    "usage: squad intake <project> [--json] [--dry-run]".into(),
+                )));
+            }
+            e.intake(IntakeRequest {
+                project: a.at(1),
+                json,
+                dry_run,
+            })
+        }
         "model" => {
             let (effort, runner) = (a.opt("--effort")?, a.opt("--runner")?);
             let workers = a.opt("--workers")?;

@@ -429,6 +429,24 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
   find-generic-password -s <name>` finds (its attributes only; no keychain elsewhere). `secrets` never carries a
   value or a reference; `error` is intake's own text, so intake keeps secrets out of it.
 
+  `squad intake <p> [--json] [--dry-run]` is that intake, inside squad. It reads the applied `spec.sources` and, behind
+  one match on the kind, reads each `github-issues` source (other kinds are skipped with a line; `jira` comes next):
+  per repo in `repos`, the GitHub owner and name from the `origin` remote of the repo's checkout (`<root>/repos/<repo>/PATH`
+  when set, else `<root>/../<repo>`; only a `github.com` origin), then `curl` GETs `https://api.github.com/repos/<owner>/<name>/issues`
+  with `state=open`, `labels` and one query per `assignee:` handle, 100 a page up to 20 pages. The token comes from the
+  source's `auth.token` secret (the first of its references that resolves: `env:NAME`, or `keychain:NAME` through macOS
+  `security find-generic-password -s NAME -w`) and reaches curl only in a config on its stdin (`-K -`), never on argv. A
+  pull request, or an issue on no listed assignee, is dropped. Each new issue writes `drafts/<source>-<repo>-<number>.json`
+  (the fields above plus `text`, up to 2 KB with secrets removed); a ticket whose draft file exists in any status is not
+  written again. `into: lead` writes the draft `approved` and the ticket as `<p>/inbox/<stamp>-intake-<source>-<id>.md`,
+  its text quoted as untrusted data. A source runs again only after its `every`; a failed one (a refused secret, a repo
+  with no GitHub origin, a curl or HTTP error such as `HTTP 401: Bad credentials`) gets `ok: false`, an `error` with no
+  secret value in it and `failed_passes` plus one, and the other sources' passes stand. `sources.json` rows also carry
+  `kind`, `open_drafts` and `secrets` (name, resolved, via). Text output is one line per file (`wrote ...`, or
+  `would write ...` under `--dry-run`, which writes nothing), `skipped ...` and `error <p> <source>: ...` lines, then
+  `intake <p>: <n> draft(s) written, <m> source error(s)`; `--json` prints `{"version": 1, "project", "dry_run",
+  "sources": [<rows>], "files": [<paths>]}` instead. Exit 1 when a source failed, else 0.
+
   `squad queue` adds two items, both in version 1 of the queue contract (no new kind, only new optional fields):
   - an open draft is one item id `<p>:draft-<source>-<source_id>` (the file's name), kind `question`, `project` the
     squad project, title `<source_id>: <title>`, detail its question, `source` `{"type": "intake", "url": <the ticket>,
@@ -599,7 +617,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json` and `squad sources <project> --json` run in `main.rs` outside the list; the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json` and `squad sources <project> --json` run in `main.rs` outside the list (`intake` is in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
