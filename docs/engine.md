@@ -535,7 +535,9 @@ The engine reuses the worker side as it is: for the default pipeline, `bin/drain
 brief, writes `started` and `session` on the running record, and writes the end (`waits_owner` with `mr_url`, `done`
 once merged, or `failed` with the reason) from the run's `verdict.json` and `SHIPPED.json`, all through the fence on
 its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no pipeline path: the project's
-`.claude/squad/<p>/squad.yaml`, once applied, sets the command shown under squad.yaml.
+`.claude/squad/<p>/squad.yaml`, once applied, sets the command shown under squad.yaml. What any worker (a harness)
+gets and must give back is written down once as `squad.harness/v1-draft` in [harness.md](harness.md);
+`squad harness check <p>` runs the project's worker against a throwaway card and names each point it keeps or breaks.
 
 `squad ship <p> <run>` opens the merge request for a passed run, inside squad (a port of the Python ship script;
 the merge decision and the CI wait are not part of it, and nothing in squad merges). The run is
@@ -565,10 +567,12 @@ A start (Python's `_start_cards`):
   (the card's absolute path), `status: running`, `pid: null`, `reserved`, `dispatch` (12 hex digits), `attempt`,
   `retry_of`, `prior_status`, `prior_reason`; a start that loses the compare-and-set starts nothing (blocker `start`);
 - deletes `leases/<key>.json`, then runs the command from the root (the dir that holds `.claude/squad`) in its own
-  process group, stdin closed, stdout and stderr appended to `logs/<key>.worker.log`. `{root}`, `{card}`, `{project}`
-  and `{key}` in an argument are filled in; a relative program with a `/` is the root's;
-- sets `SQUAD_PROJECT`, `SQUAD_KEY`, `SQUAD_DISPATCH`, `SQUAD_ATTEMPT`, and `SQUAD_MODEL`, `SQUAD_EFFORT`,
-  `SQUAD_RUNNER` from `model.json` when set;
+  process group, stdin closed, stdout and stderr appended to `logs/<key>.worker.log`. `{root}`, `{card}`, `{project}`,
+  `{key}` and `{squad}` (the running binary) in an argument are filled in (`squad_adapters::worker_command`, which
+  `squad harness check` shares); a relative program with a `/` is the root's;
+- sets `SQUAD_PROJECT`, `SQUAD_DISPATCH`, `SQUAD_ATTEMPT`, and `SQUAD_MODEL`, `SQUAD_EFFORT`, `SQUAD_RUNNER` from
+  `model.json` when set; `SQUAD_KEY` only from the queue's start (`squad tick`) and the owner's rework round, not from
+  `squad run`'s, so a worker takes the key from `{key}` (harness.md);
 - writes the child's `pid` unless the worker wrote its own first.
 - when the command does not start, the record goes back to `queued` with this start's `prior_status` and
   `prior_reason` (Python fails it with `bin/drain did not start`).
@@ -725,7 +729,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json`, `squad sources <project> --json` and `squad verdict <p> <task_id>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad work <p> <key>` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
