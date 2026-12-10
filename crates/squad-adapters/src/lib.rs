@@ -19,6 +19,7 @@ pub mod desk;
 pub mod doctor;
 pub mod forge;
 pub mod gaps;
+pub mod harness;
 pub mod intake;
 pub mod lead;
 pub mod ops;
@@ -389,6 +390,61 @@ impl Load for SystemLoad {
     }
 }
 
+pub fn worker_command(
+    root: &Path,
+    state: &Path,
+    programs: &Path,
+    p: &str,
+    key: &str,
+    argv: &[String],
+) -> Result<(Command, String), String> {
+    let root_s = root.to_string_lossy();
+    let card = state.join(p).join("cards").join(format!("{key}.md"));
+    let card = card.to_string_lossy();
+    let squad = std::env::current_exe().unwrap_or_default();
+    let squad = squad.to_string_lossy();
+    let argv: Vec<String> = argv
+        .iter()
+        .map(|a| {
+            a.replace("{root}", &root_s)
+                .replace("{card}", &card)
+                .replace("{project}", p)
+                .replace("{key}", key)
+                .replace("{squad}", &squad)
+        })
+        .collect();
+    let Some(prog) = argv.first() else {
+        return Err("an empty worker command".into());
+    };
+    let exe = if prog.contains('/') {
+        programs.join(prog)
+    } else {
+        PathBuf::from(prog)
+    };
+    let log = state.join(p).join("logs").join(format!("{key}.worker.log"));
+    let open = || -> io::Result<File> {
+        fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
+        let old_name = log.with_file_name(format!("{key}.drain.log"));
+        if !log.exists() && fs::symlink_metadata(&old_name).is_ok_and(|m| m.is_file()) {
+            fs::rename(&old_name, &log)?;
+        }
+        let _ = std::os::unix::fs::symlink(format!("{key}.worker.log"), old_name);
+        OpenOptions::new().append(true).create(true).open(&log)
+    };
+    let (out, err) = match open().and_then(|f| Ok((f.try_clone()?, f))) {
+        Ok(pair) => pair,
+        Err(e) => return Err(format!("{}: {e}", log.display())),
+    };
+    let mut cmd = Command::new(exe);
+    cmd.args(&argv[1..])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .process_group(0);
+    Ok((cmd, prog.clone()))
+}
+
 pub struct CommandLaunch {
     pub root: PathBuf,
     pub state: PathBuf,
@@ -407,53 +463,9 @@ impl Launch for CommandLaunch {
         argv: &[String],
         env: &[(String, String)],
     ) -> Result<u32, String> {
-        let (root, card) = (self.root.to_string_lossy(), self.card(p, key));
-        let squad = std::env::current_exe().unwrap_or_default();
-        let squad = squad.to_string_lossy();
-        let argv: Vec<String> = argv
-            .iter()
-            .map(|a| {
-                a.replace("{root}", &root)
-                    .replace("{card}", &card)
-                    .replace("{project}", p)
-                    .replace("{key}", key)
-                    .replace("{squad}", &squad)
-            })
-            .collect();
-        let Some(prog) = argv.first() else {
-            return Err("an empty worker command".into());
-        };
-        let exe = if prog.contains('/') {
-            self.root.join(prog)
-        } else {
-            PathBuf::from(prog)
-        };
-        let log = self
-            .state
-            .join(p)
-            .join("logs")
-            .join(format!("{key}.worker.log"));
-        let open = || -> io::Result<File> {
-            fs::create_dir_all(log.parent().unwrap_or(Path::new(".")))?;
-            let old_name = log.with_file_name(format!("{key}.drain.log"));
-            if !log.exists() && fs::symlink_metadata(&old_name).is_ok_and(|m| m.is_file()) {
-                fs::rename(&old_name, &log)?;
-            }
-            let _ = std::os::unix::fs::symlink(format!("{key}.worker.log"), old_name);
-            OpenOptions::new().append(true).create(true).open(&log)
-        };
-        let (out, err) = match open().and_then(|f| Ok((f.try_clone()?, f))) {
-            Ok(pair) => pair,
-            Err(e) => return Err(format!("{}: {e}", log.display())),
-        };
-        let mut child = Command::new(exe)
-            .args(&argv[1..])
-            .current_dir(&self.root)
+        let (mut cmd, prog) = worker_command(&self.root, &self.state, &self.root, p, key, argv)?;
+        let mut child = cmd
             .envs(env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(out)
-            .stderr(err)
-            .process_group(0)
             .spawn()
             .map_err(|e| format!("{prog}: {e}"))?;
         let pid = child.id();
