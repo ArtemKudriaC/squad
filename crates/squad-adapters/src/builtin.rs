@@ -138,16 +138,13 @@ impl Worker<'_> {
             None => Default::default(),
         };
         let linux = cfg!(target_os = "linux");
-        let bwrap = jail::tool(jc.on, linux, &jail::search_dirs())?;
-        if jc.on && !linux {
-            eprintln!("squad work: {key}: no jail on this system yet; the agent runs unjailed");
-        }
+        let jailer = jail::tool(jc.on, linux, &jail::search_dirs())?;
         let runs = self.root.join(self.engine.pipeline(p).runs);
         let run = runs.join(&self.task);
         fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
         self.record(None, Vec::new())?;
 
-        let prefix = match &bwrap {
+        let prefix = match &jailer {
             Some(b) => {
                 let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
                 let hidden: Vec<PathBuf> = jail::tracked(self.root, &jc.hide)?
@@ -195,6 +192,7 @@ impl Worker<'_> {
                 git(&wt, &["checkout", "-q", "--", "."])?;
             }
         }
+        eprintln!("{}", jail::note(key, jailer.as_deref()));
         let end = self.in_worktree(&wt, &branch, &card, prefix, &cfg, &run);
         if end.is_ok() {
             let _ = git(self.root, &["worktree", "remove", "--force", &wt_s]);

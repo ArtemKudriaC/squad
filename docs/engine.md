@@ -741,7 +741,7 @@ or transcript-based "before any work" test: here no work means the worktree is a
 
 ### The worker jail
 
-On Linux `squad work` starts the agent under bubblewrap (`bwrap`), built by `squad_adapters::jail`. The whole
+On Linux `squad work` starts the agent under bubblewrap (`bwrap`), built by `squad_adapters::jail` (macOS: below). The whole
 filesystem is mounted read-only; writable are the run folder (`runs/<task_id>/`, its `worktree/` included), the
 agent's own state (`$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `~/.claude.json`), `/dev` and the shared `/tmp`. The
 home folder and the project checkout are bound read-only again after `/tmp`, so a checkout or home under `/tmp` stays
@@ -753,12 +753,29 @@ read-only too. Hidden (an empty read-only folder, or `/dev/null` for a file): ev
 
 - **No bwrap.** squad looks for `bwrap` on `PATH`, then in `/usr/local/bin`, `/usr/bin` and `/bin`. Not found, the
   card fails before its worktree is made with `the worker jail needs bwrap (bubblewrap) ...`; `spec.worker.jail: off`
-  runs the agent unjailed (config.md).
+  runs the agent unjailed (config.md). On a system that is neither Linux nor macOS the jail on fails the card the
+  same way (`the worker jail runs on Linux and macOS only ...`): only `jail: off` runs an agent unjailed.
+- **Worker log.** Before the agent starts, `squad work` writes `squad work: <key>: the agent runs jailed by bwrap`
+  (or `sandbox-exec`) to its log, or `spec.worker.jail is off; the agent runs unjailed` when it is off.
 - **Hidden paths.** A non-empty `spec.worker.hide` makes the run's worktree with `--no-checkout`, marks the matching
   tracked files skip-worktree and then checks out the rest: they are absent from the worktree and git counts no
   deletion, so the commit keeps them.
-- **macOS.** No jail yet: `squad work` prints `no jail on this system yet` and runs the agent unjailed; the
-  sandbox-exec jail is the next step.
+- **macOS.** The same `spec.worker.jail` and `spec.worker.hide` start the agent under `sandbox-exec -p <profile>
+  /usr/bin/env -u SSH_AUTH_SOCK -u SSH_AGENT_PID claude ...`, the profile written by `squad_adapters::jail_mac` from the
+  same paths, resolved (`/private/var`, never `/var`): writes are denied, then allowed in `/dev`, `/private/tmp` and
+  the per-user temp folder (`$TMPDIR` when it is under `/private/var/folders`), denied again in home and the project
+  checkout, allowed in the run folder and the agent's state. Reads, writes and unix-socket connects are denied under
+  each hidden path above (credential paths even when absent, so a socket inside `/tmp/ssh-*` or `~/.gnupg` is closed
+  too), and connects to every launchd agent socket. Rules are `subpath` only, no regex class over the runs folder.
+  squad looks for `sandbox-exec` as for `bwrap` (`the worker jail needs sandbox-exec ...` when absent) and first starts
+  an empty sandbox. When squad itself already runs inside one (`sandbox_apply: Operation not permitted`), the card
+  fails, as with a missing `bwrap` on Linux; there is no fallback to the outer sandbox. The jail probes that need a
+  live sandbox-exec (in `crates/squad-adapters/tests/jail.rs`) are `#[ignore]`d on macOS, since a jailed run cannot
+  start them: run them on the host, outside any sandbox, with `cargo test -p squad-adapters --test jail --
+  --ignored`. Inside a sandbox the generated profile is still compiled by sandbox-exec (exit 71 after the parse, 65 on
+  a syntax error). Squad's other worker tests set `jail: off`, and the `squad harness check` tests, whose throwaway
+  config has no worker section, put a pass-through `bwrap` and `sandbox-exec` on their `PATH`. The keychain is a
+  service, not a file: the agent can still ask it for items, as Claude Code itself does.
 - **Limits.** A run or a hidden file made after the agent starts stays readable; hidden files stay in git's objects
   (`git show HEAD:<path>`); the agent cannot update the project's git index, so it cannot stage, as its prompt asks;
   caches under home (`~/.cargo`, `~/.npm`) are read-only, so a build that must fetch fails inside the jail; the shared
