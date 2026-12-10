@@ -212,8 +212,9 @@ fn record(a: &[String]) -> ExitCode {
 }
 
 fn work(a: &[String]) -> ExitCode {
-    if a.len() != 3 || !slug(&a[1], 61) || !slug(&a[2], 200) {
-        eprintln!("usage: squad work <project> <key>");
+    let print = a.len() == 4 && a[3] == "--print-prompt";
+    if (a.len() != 3 && !print) || !slug(&a[1], 61) || !slug(&a[2], 200) {
+        eprintln!("usage: squad work <project> <key> [--print-prompt]");
         return ExitCode::from(2);
     }
     let Some(root) = state_root() else {
@@ -222,7 +223,10 @@ fn work(a: &[String]) -> ExitCode {
         );
         return ExitCode::from(1);
     };
-    builtin::work(&root, &a[1], &a[2])
+    match print {
+        true => builtin::print_prompt(&root, &a[1], &a[2]),
+        false => builtin::work(&root, &a[1], &a[2]),
+    }
 }
 
 fn ship(a: &[String]) -> ExitCode {

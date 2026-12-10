@@ -239,3 +239,86 @@ fn squad_verdict_writes_the_verdict_and_its_evidence_block() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+fn tree(dir: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        out.push(path.display().to_string());
+        if path.is_dir() {
+            out.extend(tree(&path));
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn work_print_prompt_prints_the_prompt_and_runs_nothing() {
+    let root = std::env::temp_dir().join(format!("squad-thin-prompt-{}", std::process::id()));
+    let state = root.join(".claude/squad/app");
+    fs::create_dir_all(state.join("cards")).unwrap();
+    fs::create_dir_all(state.join("prompts")).unwrap();
+    fs::create_dir_all(state.join("applied")).unwrap();
+    fs::write(
+        state.join("applied/squad.yaml"),
+        "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  repos: [app]\n",
+    )
+    .unwrap();
+    let meta =
+        "title: Ping\nrepo: app\ntests: T\nbehaviour: B\nuntouched: db/**\ntouches: src/ping.rs\n\
+                stop_if: S\nwiki: none: q\nevidence: default\nnot_verified: none\n";
+    fs::write(
+        state.join("cards/c1.md"),
+        format!("---\n{meta}---\nAdd ping.\n"),
+    )
+    .unwrap();
+    fs::write(
+        state.join("prompts/worker.md"),
+        "{body} | {tests} | {behaviour} | {touches} | {stop_if}\n",
+    )
+    .unwrap();
+    fs::write(
+        state.join("cards/c2.md"),
+        "---\ntitle: x\nrepo: app\n---\nbody\n",
+    )
+    .unwrap();
+    let before = tree(&root);
+    let squad = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_squad"))
+            .args(args)
+            .env("SQUAD_ROOT", &root)
+            .output()
+            .unwrap()
+    };
+    let ok = squad(&["work", "app", "c1", "--print-prompt"]);
+    let refused = squad(&["work", "app", "c2", "--print-prompt"]);
+    let bad_flag = squad(&["work", "app", "c1", "--prompt"]);
+    let after = tree(&root);
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        ok.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&ok.stdout),
+        "Add ping. | T | B | src/ping.rs | S\n"
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        "squad work: app/c2: c2.md needs its definition of done first: tests, behaviour, untouched, touches, stop_if, wiki, evidence, not_verified\n"
+    );
+    assert_eq!(bad_flag.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&bad_flag.stderr),
+        "usage: squad work <project> <key> [--print-prompt]\n"
+    );
+    assert_eq!(
+        before, after,
+        "--print-prompt wrote no run, worker record or worktree"
+    );
+}

@@ -613,6 +613,31 @@ pipeline's (the integration doc in `docs/integrations/` names its origin), so a 
 Not yet through the pipeline: the owner's rework round, the board, the lead desk and the ship-held pass still read
 `runs/`.
 
+### The worker prompt
+
+`squad work <project> <key> --print-prompt` reads `<project>/cards/<key>.md`, checks it with the default pipeline's
+`bin/drain` field rules listed below (`squad_adapters::card_prompt::read`; the drain checks not ported yet close this
+section), and prints the prompt a coding agent would get; it starts nothing and writes
+nothing. A refused card prints `squad work: <project>/<key>: <why>` and exits 1. Plain `squad work` does not use it yet.
+
+- **Refused:** no card or no front matter; an empty body; an empty or absent `title`, `repo`, `tests`, `behaviour`,
+  `untouched`, `touches`, `stop_if`, `wiki`, `evidence` or `not_verified` (all gaps named in one line:
+  `<key>.md needs its definition of done first: <fields>`); a `category`, `effort`, `model` or `model_rule` outside
+  the drain's values; a `repo` not in the applied `spec.repos` (`<repo> is not in the project's repos: (<list>)`).
+- **Path lists:** `touches` and `untouched` split on commas, trimmed, empties dropped.
+- **Templates:** `<project>/prompts/worker.md` is the prompt; `unattended.md`, `ship.md` and `quiet-builds.md` fill
+  its `{unattended}`, `{ship}` and `{quiet_builds}`. A missing or empty file falls back to the short built-in text
+  (`card_prompt::BUILTIN_TEMPLATES`). Each `{name}` (lowercase and `_`) is a card field, or `{project}`, `{key}`,
+  `{body}` (the trimmed card body), `{author}` (default `squad`) and `{done_condition}` (default
+  `<behaviour> These pass: <tests>. Evidence: <evidence>. Not verified: <not_verified>.`). A line naming an empty or
+  absent known field is left out, so an optional field such as `{base}` or `{refs}` takes its line with it. A name that is
+  neither a field the card holds nor a known one (`card_prompt::KNOWN`) stays as written, so a typo such as `{stopif}`
+  shows in the prompt instead of losing its line. Other braces stay as written, and a filled-in value is never scanned
+  again. A card with Windows line ends (CRLF) is read as if it had plain ones.
+
+Not ported from the drain yet: its version-2 card form (`goal`, `done`, `forbidden`), the look check (a style word
+needs `refs:`), and card_scope's comment-rewording, `writes:` and config-reader checks.
+
 ## Byte compatibility
 
 - JSON is written as `json.dumps(data, ensure_ascii=False, indent=1)`: keys in their order, `": "` and `","`
