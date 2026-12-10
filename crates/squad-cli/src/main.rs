@@ -9,9 +9,10 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    builtin, chief_lock, chief_rules_file, forge_command, forge_for, home, lease_hook_output,
-    load_chief_rules, load_machine, machine_file, wall_now, AdapterForge, CommandLaunch,
-    CommandNotifier, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT, STATE_DIR,
+    builtin, chief_lock, chief_rules_file, forge, forge_command, forge_for, home,
+    lease_hook_output, load_chief_rules, load_machine, machine_file, wall_now, AdapterForge,
+    CommandLaunch, CommandNotifier, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT,
+    STATE_DIR,
 };
 use squad_core::applied::render;
 use squad_core::chief::{Chief, EVERY_MIN};
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
         Some("lease") => lease(&a),
         Some("record") => record(&a),
         Some("work") => work(&a),
+        Some("ship") => ship(&a),
         Some(
             cmd @ ("run" | "end" | "reopen" | "tell" | "inbox" | "watch" | "post" | "read"
             | "react" | "resolve" | "settle"),
@@ -72,7 +74,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -219,6 +221,31 @@ fn work(a: &[String]) -> ExitCode {
         return ExitCode::from(1);
     };
     builtin::work(&root, &a[1], &a[2])
+}
+
+fn ship(a: &[String]) -> ExitCode {
+    if a.len() != 3 || !slug(&a[1], 61) || !slug(&a[2], 120) {
+        eprintln!("usage: squad ship <project> <run>");
+        return ExitCode::from(2);
+    }
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    match forge::ship(
+        &root,
+        &a[1],
+        &a[2],
+        &env::var_os("PATH").unwrap_or_default(),
+    ) {
+        Ok(url) => {
+            println!("{url}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("squad ship: {}: {why}", a[2]);
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn lead(a: &[String]) -> ExitCode {
