@@ -9,8 +9,8 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
-    builtin, chief_lock, chief_rules_file, forge, forge_command, forge_for, harness, home,
-    lease_hook_output, load_chief_rules, load_machine, machine_file, wall_now, AdapterForge,
+    builtin, chief_lock, chief_rules_file, evidence, forge, forge_command, forge_for, harness,
+    home, lease_hook_output, load_chief_rules, load_machine, machine_file, wall_now, AdapterForge,
     CommandLaunch, CommandNotifier, FileStore, Held, SystemClock, SystemLoad, FORGE_TIMEOUT,
     STATE_DIR,
 };
@@ -58,6 +58,7 @@ fn main() -> ExitCode {
         Some("sources") => sources(&a),
         Some("intake" | "tracker") => intake(&a),
         Some("verdict") => verdict_cmd(&a),
+        Some("evidence") => evidence_cmd(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
@@ -78,7 +79,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -229,6 +230,29 @@ fn work(a: &[String]) -> ExitCode {
         true => builtin::print_prompt(&root, &a[1], &a[2]),
         false => builtin::work(&root, &a[1], &a[2]),
     }
+}
+
+fn evidence_cmd(a: &[String]) -> ExitCode {
+    let repo = match a.get(3..) {
+        Some([]) => None,
+        Some([flag, r]) if flag == "--repo" && slug(r, 61) => Some(r.as_str()),
+        _ => Some(""),
+    };
+    let (Some(p), Some(task)) = (a.get(1), a.get(2)) else {
+        return evidence_usage();
+    };
+    if repo == Some("") || !slug(p, 61) || !slug(task, 120) {
+        return evidence_usage();
+    }
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    evidence::run(&root, p, task, repo)
+}
+
+fn evidence_usage() -> ExitCode {
+    eprintln!("usage: squad evidence <project> <task_id> [--repo <repo>]");
+    ExitCode::from(2)
 }
 
 fn harness_cmd(a: &[String]) -> ExitCode {

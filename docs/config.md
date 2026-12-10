@@ -212,6 +212,27 @@ settings such as `taste`, `ui_viewports` and `ui_test`) live in the pipeline's o
 `squad.yaml:<n>: spec.merge: per-repo merge rules live in the repo's settings.yaml, not in squad.yaml` (and the same
 for `spec.verify`).
 
+For the built-in worker the per-repo checks live in squad's state dir, one file per repo, so the target repo needs no
+squad file: the next section.
+
+## Per-repo checks: the built-in worker's repo file
+
+`<state>/<project>/repos/<repo>.yaml` lists the checks `squad evidence <project> <task_id>` runs for a run of that repo
+([engine](engine.md#evidence)). It mirrors the default pipeline's `repos/<repo>/settings.yaml`; squad reads only its
+`verify:` key and leaves other top-level keys alone.
+
+```yaml repo
+verify:
+  - name: fmt                 # letters, digits, - _ . ; unique ignoring case; names the step and its log
+    run: cargo fmt --check    # a bash command, run in the run's worktree
+    timeout_s: 300            # optional, whole seconds above 0, default 900
+  - name: test
+    run: cargo test --workspace
+```
+
+A step with another key, no `name` or `run`, a bad `timeout_s` or a repeated name fails with its line. A missing file
+or an empty `verify:` list makes `squad evidence` exit 1 naming the file.
+
 ## squad show: the applied config as one JSON object
 
 `squad show <project> --json` prints the applied snapshot (`<state>/<p>/applied/squad.yaml`) as one JSON object on one

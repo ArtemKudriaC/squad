@@ -194,6 +194,28 @@ root for its life: a second `squad chief` exits 1 with `squad: chief: another ch
 the lock when the chief dies. Nothing waits on the chief: `squad ask`, `squad needs-you` and `squad answer` read and
 write the feed files without it, and a lead that asks gets its line at once.
 
+## Evidence
+
+`squad evidence <p> <task_id> [--repo <repo>]` runs a repo's own checks for one run and writes the evidence bundle
+that `squad verdict` judges, with no pipeline script in the loop. The repo is `--repo`, else the project's only
+`spec.repos` entry (none or several: exit 1 asking for `--repo`). It reads the repo's steps from
+`<state>/<p>/repos/<repo>.yaml` ([config](config.md#per-repo-checks-the-built-in-workers-repo-file)); a missing file or
+an empty `verify:` list exits 1 naming the file and writes nothing. The run is `<pipeline.runs>/<task_id>/`, its tree
+`<run>/worktree/`, where `squad work` puts it (none: exit 1). The base is the merge-base of the tree's `HEAD` and
+`origin/HEAD` (else the main checkout's `HEAD`), the ref `squad work` branches from.
+
+Each step runs `bash -o pipefail -c <run>` in the tree, in its own process group, output to `<run>/verify/<name>.log`;
+on macOS under `caffeinate -d -i -u`, so a display that sleeps does not hang a UI test, elsewhere plainly. A step past
+its `timeout_s` is killed with its group and recorded exit 124, status `timed out`. A step that cannot start (no `bash`, no `caffeinate`) is a red step, exit 127, the reason in its log. When `STATE.md` has a `## check`
+with a `command:` line (and `files:`, its test files), the command runs on the tree and on the base, in a temporary
+detached worktree `<run>/base/` with the `files:` copied in (a path outside the tree, or a missing file, leaves `head_exit` null with `head_error`, which fails the check criterion) and removed after (logs `<run>/check/tree.log`, `base.log`).
+`evidence.json` holds `repo`, `task_id`, `generated`, `worktree`, `tested_sha` (`base`, `head`), `done_condition`
+(STATE.md's section), `steps` (each `label`, `command`, `exit`, `status` `ok`, `failed` or `timed out`, `log` relative
+to the run, `secs`, `timeout_s`, `timed_out`), `check` (`command`, `files`, `against` the base, `tree_exit`,
+`head_exit`), `changed`, `diff_stat` and `porcelain` against the base: the fields `squad verdict` reads, no new one.
+A rerun first removes the run's old `evidence.json` and `EVIDENCE.md`. `EVIDENCE.md` gets one line per step and one for the check; `squad verdict` then adds its table. It prints the
+`evidence.json` path and exits 0 with red steps too (the verdict judges them); a bad argument exits 2.
+
 ## Verdict
 
 `squad verdict <p> <task_id> [--also <repo>]... [--captures <dir>]` judges one run from its evidence by arithmetic, no
@@ -778,7 +800,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad work <p> <key>`, `squad run-info <p> <key> --json` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad evidence <p> <task_id>`, `squad work <p> <key>`, `squad run-info <p> <key> --json` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
