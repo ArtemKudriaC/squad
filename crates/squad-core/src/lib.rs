@@ -16,6 +16,7 @@ pub mod owner;
 pub mod ports;
 pub mod queue;
 pub mod result;
+pub mod run_info;
 pub mod schema;
 pub mod sources;
 pub mod status;

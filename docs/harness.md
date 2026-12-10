@@ -108,8 +108,25 @@ nothing more and exits 1. A record written past the fence is the one thing that 
 |---|---|---|
 | `verdict.json` | yes, once the work was judged | [squad.verdict/v1](schemas/verdict.v1.md): `task_id`, `overall` (`met`, `met-with-unverified`, `unmet`), `criteria` |
 | `SHIPPED.json` | when it opened a merge request | [squad.shipped/v1](schemas/shipped.v1.md): `task_id`, `branch`, `commit`, `mr_url`, `ts` |
-| `STATE.md` | no | `## title`, `## risk` and the merge request sections `squad ship` reads |
+| `STATE.md` | no | `## title`, `## risk` and the merge request sections `squad ship` reads; the optional outputs below |
+| `screenshots/` | no | an optional output below |
 | anything else | no | the harness's own; squad reads none of it |
+
+### Optional outputs
+
+`squad run-info` ([engine](engine.md#cli)) shows these when the harness leaves them and `null` when it does not; a
+harness that leaves none still keeps the contract.
+
+| output | where | what |
+|---|---|---|
+| worktree path | `STATE.md` `## worktree`, its first line without backticks (relative to `{root}`, or absolute); else the record's `agent_worktree` (absolute) | the git worktree that holds the change |
+| why | `STATE.md` `## why` | a few plain sentences: the problem, what changed, what it means for the owner |
+| how to check | `STATE.md` `## how_to_check` | the steps that verify the change and the result to expect |
+| screenshots | the files under `<runs>/<task_id>/screenshots/`, up to 3 folders deep | pictures of the change |
+| worker session id | the record's `session`; else its `agent_session` | the coding agent's session, to find its transcript |
+
+The built-in worker writes `agent_worktree` and `agent_session` on the record; the others are free text a harness may
+write; a `## ` line inside a fenced code block does not end a section. squad reads no other file of the run for them.
 
 ### The merge request
 
