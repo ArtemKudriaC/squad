@@ -1,0 +1,566 @@
+use crate::secrets::secret_kinds;
+use crate::{wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use squad_core::card::Card;
+use squad_core::fence::{self, Want};
+use squad_core::forge::{branch_name, describe, ship_title, Shipment};
+use squad_core::json::{dumps, parse, Value};
+use squad_core::ports::{Forge, MergeRequest, MergeRequestSpec, MrState};
+use squad_core::schema::overall_lets_it_ship;
+use squad_core::{iso, Engine, Store};
+use std::collections::HashSet;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MEGABYTE: u64 = 1024 * 1024;
+const MAX_BYTES: u64 = 5 * MEGABYTE;
+const MAX_TOTAL: u64 = 20 * MEGABYTE;
+const MAX_FILES: usize = 300;
+const KEY_FILES: [&str; 8] = [
+    ".npmrc",
+    ".netrc",
+    ".pypirc",
+    "kubeconfig",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+];
+const KEY_EXTENSIONS: [&str; 8] = [
+    "p8",
+    "p12",
+    "pfx",
+    "pem",
+    "key",
+    "jks",
+    "keystore",
+    "mobileprovision",
+];
+const CREDENTIAL_EXTENSIONS: [&str; 7] = ["json", "yaml", "yml", "toml", "ini", "csv", "txt"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Gitlab,
+    Github,
+}
+
+pub struct CliForge {
+    pub dir: PathBuf,
+    pub kind: Kind,
+    pub path: OsString,
+}
+
+// ponytail: no timeout on git and the forge tools; ceiling: a hung push or forge call holds squad ship until killed.
+fn run(
+    dir: &Path,
+    path: &OsStr,
+    prog: &str,
+    args: &[&str],
+    index: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let mut cmd = Command::new(prog);
+    cmd.args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .stdin(Stdio::null());
+    if let Some(i) = index {
+        cmd.env("GIT_INDEX_FILE", i);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("{prog} did not start: {e}"))?;
+    match out.status.success() {
+        true => Ok(out.stdout),
+        false => Err(format!(
+            "{prog} {} failed: {}",
+            args.first().unwrap_or(&""),
+            no_userinfo(String::from_utf8_lossy(&out.stderr).trim())
+        )),
+    }
+}
+
+fn no_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        out.push_str(&rest[..at + 3]);
+        rest = &rest[at + 3..];
+        let host_end = rest
+            .find(|c: char| c == '/' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        if let Some(user) = rest[..host_end].rfind('@') {
+            rest = &rest[user + 1..];
+        }
+    }
+    out + rest
+}
+
+fn line(bytes: Vec<u8>) -> String {
+    String::from_utf8_lossy(&bytes).trim().to_string()
+}
+
+impl CliForge {
+    fn cli(&self, args: &[&str]) -> Result<String, String> {
+        let prog = match self.kind {
+            Kind::Gitlab => "glab",
+            Kind::Github => "gh",
+        };
+        run(&self.dir, &self.path, prog, args, None).map(line)
+    }
+
+    pub fn open_request(&self, origin: &str, branch: &str) -> Option<String> {
+        let (host, path) = forge_id(origin);
+        let query = match self.kind {
+            Kind::Gitlab => format!(
+                "projects/{}/merge_requests?source_branch={}&state=opened",
+                encode(&path),
+                encode(branch)
+            ),
+            Kind::Github => {
+                let owner = path.split('/').next().unwrap_or("");
+                format!(
+                    "repos/{path}/pulls?head={owner}:{}&state=open",
+                    encode(branch)
+                )
+            }
+        };
+        let Ok(Value::Arr(found)) = parse(&self.cli(&["api", "--hostname", &host, &query]).ok()?)
+        else {
+            return None;
+        };
+        found.iter().find_map(|m| {
+            ["web_url", "html_url"]
+                .iter()
+                .find_map(|k| m.get(k).and_then(Value::as_str))
+                .filter(|u| !u.is_empty())
+                .map(String::from)
+        })
+    }
+}
+
+impl Forge for CliForge {
+    fn open_merge_request(&self, spec: &MergeRequestSpec) -> Result<MergeRequest, String> {
+        let (branch, title, body) = (&spec.branch, &spec.title, &spec.body);
+        let (mut args, target): (Vec<&str>, &str) = match self.kind {
+            Kind::Gitlab => (
+                vec![
+                    "mr",
+                    "create",
+                    "--source-branch",
+                    branch,
+                    "--title",
+                    title,
+                    "--description",
+                    body,
+                    "--remove-source-branch",
+                    "--yes",
+                ],
+                "--target-branch",
+            ),
+            Kind::Github => (
+                vec![
+                    "pr", "create", "--head", branch, "--title", title, "--body", body,
+                ],
+                "--base",
+            ),
+        };
+        if !spec.target.is_empty() {
+            args.extend([target, &spec.target]);
+        }
+        let out = self.cli(&args)?;
+        let url = out
+            .split_whitespace()
+            .rfind(|w| w.starts_with("https://") || w.starts_with("http://"))
+            .ok_or_else(|| format!("{} {} printed no URL: {out}", args[0], args[1]))?;
+        let number = url.rsplit('/').next().and_then(|n| n.parse().ok());
+        Ok(MergeRequest {
+            url: url.to_string(),
+            number: number.unwrap_or(0),
+        })
+    }
+
+    fn state(&self, _repo: &str, url: &str) -> Result<MrState, String> {
+        let state = match self.kind {
+            Kind::Gitlab => {
+                let (base, number) = url
+                    .split_once("/-/merge_requests/")
+                    .ok_or_else(|| format!("{url} is no merge request URL"))?;
+                let (host, path) = forge_id(base);
+                let query = format!("projects/{}/merge_requests/{number}", encode(&path));
+                let answer = parse(&self.cli(&["api", "--hostname", &host, &query])?)?;
+                answer
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string()
+            }
+            Kind::Github => self.cli(&["pr", "view", url, "--json", "state", "--jq", ".state"])?,
+        };
+        match state.to_lowercase().as_str() {
+            "open" | "opened" => Ok(MrState::Open),
+            "merged" => Ok(MrState::Merged),
+            "closed" => Ok(MrState::Closed),
+            other => Err(format!("{url}: unknown state {other:?}")),
+        }
+    }
+}
+
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(
+            |b| match b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                true => (b as char).to_string(),
+                false => format!("%{b:02X}"),
+            },
+        )
+        .collect()
+}
+
+fn forge_id(origin: &str) -> (String, String) {
+    let s = origin.trim().to_lowercase();
+    let s = s.split_once("://").map_or(s.as_str(), |(_, rest)| rest);
+    let s = s.trim_end_matches('/');
+    let s = s.strip_suffix(".git").unwrap_or(s);
+    let s = match s.split_once('@') {
+        Some((user, rest)) if !user.contains('/') => rest,
+        _ => s,
+    };
+    let Some(at) = s.find([':', '/']) else {
+        return (s.to_string(), String::new());
+    };
+    let (host, mut path) = (&s[..at], &s[at + 1..]);
+    if s[at..].starts_with(':') {
+        let port = path.find(|c: char| !c.is_ascii_digit()).unwrap_or(0);
+        if port > 0 && path[port..].starts_with('/') {
+            path = &path[port + 1..];
+        }
+    }
+    (host.to_string(), path.to_string())
+}
+
+fn secret_file(name: &str) -> bool {
+    let base = name.rsplit('/').next().unwrap_or(name).to_lowercase();
+    let ext = base.rsplit_once('.');
+    let env = match base.strip_prefix(".env") {
+        Some(rest) => {
+            rest.is_empty()
+                || rest.len() > 1
+                    && rest.starts_with('.')
+                    && !["example", "sample", "template"].contains(&&rest[1..])
+        }
+        None => base.ends_with(".env") && base != "verify.env",
+    };
+    let credentials = base == "credentials"
+        || matches!(ext, Some(("credentials", e)) if CREDENTIAL_EXTENSIONS.contains(&e));
+    let service = base.ends_with(".json")
+        && base.match_indices("service").any(|(i, _)| {
+            [i + 7, i + 8].iter().any(|&at| {
+                base.get(at..)
+                    .is_some_and(|rest| rest.starts_with("account"))
+            })
+        });
+    let key = matches!(ext, Some((stem, e)) if !stem.is_empty() && KEY_EXTENSIONS.contains(&e));
+    env || credentials || service || key || KEY_FILES.contains(&base.as_str())
+}
+
+struct Git<'a> {
+    dir: &'a Path,
+    path: &'a OsStr,
+    index: Option<&'a Path>,
+}
+
+impl Git<'_> {
+    fn bytes(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        run(self.dir, self.path, "git", args, self.index)
+    }
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        self.bytes(args).map(line)
+    }
+    fn blob(&self, sha: &str) -> Result<String, String> {
+        let bytes = self.bytes(&["cat-file", "blob", sha])?;
+        Ok(bytes
+            .into_iter()
+            .filter(|b| *b != 0)
+            .map(char::from)
+            .collect())
+    }
+}
+
+fn check_contents(g: &Git) -> Result<(), String> {
+    let raw = g.bytes(&[
+        "diff",
+        "--raw",
+        "--no-renames",
+        "--no-abbrev",
+        "-z",
+        "--cached",
+        "HEAD",
+    ])?;
+    let raw = String::from_utf8_lossy(&raw);
+    let fields: Vec<&str> = raw.split('\0').collect();
+    let (mut hits, mut files, mut total) = (Vec::new(), 0usize, 0u64);
+    for pair in fields.chunks(2).filter(|p| p.len() == 2) {
+        let (meta, name) = (pair[0].split(' ').collect::<Vec<_>>(), pair[1]);
+        let [_, mode, old, new, status] = meta[..] else {
+            continue;
+        };
+        if status == "D" {
+            continue;
+        }
+        files += 1;
+        if mode == "160000" {
+            hits.push(format!(
+                "{name} (a nested repository, the forge would get a dead link)"
+            ));
+            continue;
+        }
+        if secret_file(name) {
+            hits.push(format!("{name} (secret file)"));
+        }
+        let size: u64 = g.run(&["cat-file", "-s", new])?.parse().unwrap_or(0);
+        total += size;
+        if size > MAX_BYTES {
+            hits.push(format!("{name} ({} MB)", size / MEGABYTE));
+            continue;
+        }
+        let known: HashSet<String> = match status {
+            "A" => HashSet::new(),
+            _ => g.blob(old)?.split('\n').map(String::from).collect(),
+        };
+        let text = g.blob(new)?;
+        let added: Vec<&str> = text.split('\n').filter(|l| !known.contains(*l)).collect();
+        hits.extend(
+            secret_kinds(&added.join("\n"))
+                .into_iter()
+                .map(|k| format!("{name} ({k})")),
+        );
+    }
+    if files > MAX_FILES {
+        hits.push(format!("{files} files"));
+    }
+    if total > MAX_TOTAL {
+        hits.push(format!("{} MB in all", total / MEGABYTE));
+    }
+    hits.sort();
+    hits.dedup();
+    match hits.is_empty() {
+        true => Ok(()),
+        false => Err(format!(
+            "this must not leave the machine: {}",
+            hits.join(", ")
+        )),
+    }
+}
+
+fn staged_tree(wt: &Path, path: &OsStr, run: &Path) -> Result<String, String> {
+    let index = run.join("ship.index");
+    let g = Git {
+        dir: wt,
+        path,
+        index: Some(&index),
+    };
+    let tree = g
+        .run(&["read-tree", "HEAD"])
+        .and_then(|_| g.run(&["add", "-A"]))
+        .and_then(|_| g.run(&["write-tree"]))
+        .and_then(|tree| check_contents(&g).map(|_| tree));
+    let _ = fs::remove_file(&index);
+    tree
+}
+
+fn kind_of(g: &Git, origin: &str) -> Result<Kind, String> {
+    let set = g
+        .run(&["config", "--get", "squad.forge"])
+        .unwrap_or_default();
+    match set.as_str() {
+        "gitlab" => Ok(Kind::Gitlab),
+        "github" => Ok(Kind::Github),
+        "" if forge_id(origin).0.contains("gitlab") => Ok(Kind::Gitlab),
+        "" if forge_id(origin).0.contains("github") => Ok(Kind::Github),
+        _ => Err(format!(
+            "no forge for origin host {}: set `git config squad.forge gitlab` or `github` in the repo",
+            forge_id(origin).0
+        )),
+    }
+}
+
+fn free_branch(g: &Git, stem: &str) -> Result<String, String> {
+    for n in 1.. {
+        let name = match n {
+            1 => stem.to_string(),
+            n => format!("{stem}-{n}"),
+        };
+        let held = g.run(&[
+            "ls-remote",
+            "--heads",
+            "origin",
+            &format!("refs/heads/{name}"),
+        ])?;
+        if held.is_empty() {
+            return Ok(name);
+        }
+    }
+    unreachable!()
+}
+
+fn write_json(file: &Path, v: &Value) -> Result<(), String> {
+    fs::write(file, dumps(v, Some(1))).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<String, String> {
+    let engine = Engine {
+        store: FileStore::new(root.join(STATE_DIR)),
+        clock: SystemClock,
+        yaml: crate::yaml::node,
+    };
+    let workers = engine.workers(p).map_err(|e| format!("{p}/workers: {e}"))?;
+    let key = workers
+        .iter()
+        .find(|w| w.get("task_id").and_then(Value::as_str) == Some(run_id))
+        .and_then(|w| w.get("key").and_then(Value::as_str))
+        .ok_or_else(|| format!("no worker record of {p} names run {run_id}"))?
+        .to_string();
+    let card = Card::parse(&engine.text_of(&format!("{p}/cards/{key}.md")));
+    let card_title = card.as_ref().and_then(|c| c.get("title")).unwrap_or(&key);
+    let dir = std::path::absolute(root.join(engine.pipeline(p).runs).join(run_id))
+        .map_err(|e| format!("run {run_id}: {e}"))?;
+    let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let verdict = parse(&read("verdict.json")).unwrap_or(Value::Null);
+    let overall = verdict.get("overall").and_then(Value::as_str).unwrap_or("");
+    if !overall_lets_it_ship(overall) {
+        return Err(format!(
+            "run {run_id} has no passing verdict ({}): squad ships only a passing run",
+            if overall.is_empty() { "none" } else { overall }
+        ));
+    }
+    let one_at_a_time = fs::File::open(&dir).and_then(|f| f.lock().map(|_| f));
+    let _shipping = one_at_a_time.map_err(|e| format!("{}: {e}", dir.display()))?;
+    let shipped_file = dir.join("SHIPPED.json");
+    let mut shipped = match parse(&read("SHIPPED.json")) {
+        Ok(v @ Value::Obj(_)) => v,
+        _ => Value::Obj(Vec::new()),
+    };
+    let field = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let record = |url: &str| -> Result<String, String> {
+        let file = format!("{p}/workers/{key}.json");
+        let store = &engine.store;
+        let _held = store.lock(&file).map_err(|e| e.to_string())?;
+        let mut data = fence::read(store, &file);
+        data.set("mr_url", Value::str(url));
+        fence::put(
+            &Held(store),
+            &file,
+            data,
+            &[("task_id", Want::Is(Value::str(run_id)))],
+        )
+        .map_err(|e| format!("{url} is open, but the worker record refused it: {e}"))?;
+        Ok(url.to_string())
+    };
+    let url = field(&shipped, "mr_url");
+    if !url.is_empty() {
+        // ponytail: a change made after the request opened is not pushed; ceiling: fix rounds are a later card.
+        return record(&url);
+    }
+    let wt = dir.join("worktree");
+    if !wt.is_dir() {
+        return Err(format!("{} is gone", wt.display()));
+    }
+    let g = Git {
+        dir: &wt,
+        path,
+        index: None,
+    };
+    let origin = g
+        .run(&["config", "--get", "remote.origin.url"])
+        .map_err(|_| "this repo has no origin to push to".to_string())?;
+    let kind = kind_of(&g, &origin)?;
+    let tree = staged_tree(&wt, path, &dir)?;
+    let head = g.run(&["rev-parse", "HEAD"])?;
+    if tree == g.run(&["rev-parse", "HEAD^{tree}"])? {
+        return Err("the worktree holds no change to ship".into());
+    }
+    let title = ship_title(&read("STATE.md"), card_title);
+    let commit = match field(&shipped, "commit") {
+        c if c.is_empty() => {
+            let message = format!(
+                "{title}\n\nRun {run_id}, verdict {overall}.\n\nRun: {run_id}\nSquad-Card: {p}/{key}"
+            );
+            g.run(&["commit-tree", &tree, "-p", &head, "-m", &message])?
+        }
+        c if g.run(&["rev-parse", &format!("{c}^{{tree}}")]).ok() == Some(tree.clone()) => c,
+        c => {
+            return Err(format!(
+            "the worktree changed since commit {c} was shipped; a fix round is not supported yet"
+        ))
+        }
+    };
+    let stat = g.run(&["diff", "--stat", &head, &commit])?;
+    let state = read("STATE.md");
+    let body = describe(&Shipment {
+        state: &state,
+        run: run_id,
+        card: &format!("{p}/{key}"),
+        verdict: &verdict,
+        stat: &stat,
+    });
+    let leaks = secret_kinds(&format!("{title}\n{body}"));
+    if !leaks.is_empty() {
+        return Err(format!(
+            "the merge request text holds a secret: {}",
+            leaks.join(", ")
+        ));
+    }
+    let branch = match field(&shipped, "branch") {
+        b if b.is_empty() => free_branch(&g, &branch_name(card_title, &key))?,
+        b => b,
+    };
+    let target = g
+        .run(&["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"])
+        .ok()
+        .and_then(|t| t.strip_prefix("origin/").map(String::from))
+        .unwrap_or_default();
+    for (k, v) in [
+        ("schema", "squad.shipped/v1"),
+        ("task_id", run_id),
+        ("branch", &branch),
+        ("commit", &commit),
+        ("target", &target),
+        ("mr_url", ""),
+    ] {
+        shipped.set(k, Value::str(v));
+    }
+    write_json(&shipped_file, &shipped)?;
+    g.run(&[
+        "push",
+        "-q",
+        "origin",
+        &format!("{commit}:refs/heads/{branch}"),
+    ])?;
+    let forge = CliForge {
+        dir: wt.clone(),
+        kind,
+        path: path.to_owned(),
+    };
+    let url = match forge.open_request(&origin, &branch) {
+        Some(open) => open,
+        None => {
+            let spec = MergeRequestSpec {
+                repo: card
+                    .as_ref()
+                    .and_then(|c| c.get("repo"))
+                    .unwrap_or(&key)
+                    .to_string(),
+                branch: branch.clone(),
+                target,
+                title,
+                body,
+            };
+            forge.open_merge_request(&spec)?.url
+        }
+    };
+    shipped.set("mr_url", Value::str(&url));
+    shipped.set("ts", Value::str(&iso(wall_now())));
+    write_json(&shipped_file, &shipped)?;
+    record(&url)
+}

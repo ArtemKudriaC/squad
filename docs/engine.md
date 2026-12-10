@@ -476,6 +476,28 @@ once merged, or `failed` with the reason) from the run's `verdict.json` and `SHI
 its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no pipeline path: the project's
 `.claude/squad/<p>/squad.yaml`, once applied, sets the command shown under squad.yaml.
 
+`squad ship <p> <run>` opens the merge request for a passed run, inside squad (a port of the Python ship script;
+the merge decision and the CI wait are not part of it, and nothing in squad merges). The run is
+`<pipeline.runs>/<run>/` with its `verdict.json` (overall must let it ship), `STATE.md` and the change uncommitted in
+`worktree/`; the card is the one whose `<p>/workers/<key>.json` has `task_id` `<run>`. It stages the worktree in a
+throwaway index and refuses, before anything moves, a tree with no change, a secret file name (`.env`, keys,
+credentials), a token in an added line (the secret scan's patterns), a nested repository, a file over 5 MB, over 300
+files or over 20 MB in all; the refusal names the file and the kind, never the value. The commit (title from
+`STATE.md` `## title`, else the card title; trailers `Run:` and `Squad-Card: <p>/<key>`) has the worktree's `HEAD`
+as its parent and moves no local ref; it is pushed to `<type>/<slug>` from the card title (a ticket key first; the card key when no word is left;
+`-2`, `-3` when origin holds the name). The forge is `git config squad.forge` (`gitlab` or `github`), else the origin
+host naming one: `glab mr create` or `gh pr create`, the body `## What and why`, `## How to check`, `## Risks / what to
+watch` (a medium or high `## risk`, and the verdict's `not_verified`) and `## Details` from `STATE.md`, with every line that
+starts like a GitLab quick action (`/` and a word not followed by another `/`, such as `/merge`) escaped, code blocks
+included, and an `@name` outside a code block in backticks. An open request on the
+branch (`glab api` or `gh api`) is reused instead of opening another. `SHIPPED.json` (`squad.shipped/v1`: `branch`,
+`commit`, `target`, `mr_url`) is written before the push and again with the URL; a second call with its `mr_url`
+prints it again and pushes nothing (a fix round is a later step), and a call whose commit is recorded but whose
+worktree changed since is refused. One call at a time per run (a lock on the run directory). Error text carries no
+`user:password@` of a URL. The URL goes on the
+worker record as `mr_url` (the status stays, through the fence on `task_id`), and is printed. Exit 0, or 1 with the
+reason; 2 for usage.
+
 A start (Python's `_start_cards`):
 
 - reserves `workers/<key>.json` by compare-and-set on its `status`, `dispatch` and `attempt`: `key`, `repo`, `card`
