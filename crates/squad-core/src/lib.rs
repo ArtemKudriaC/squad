@@ -19,6 +19,7 @@ pub mod result;
 pub mod schema;
 pub mod sources;
 pub mod status;
+pub mod verdict;
 pub mod wake;
 
 pub use engine::{epoch, iso, slug, Clock, Engine, Store};

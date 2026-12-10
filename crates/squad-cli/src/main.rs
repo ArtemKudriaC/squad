@@ -25,6 +25,7 @@ use squad_core::json::{dumps, parse, Value};
 use squad_core::model::Source;
 use squad_core::owner::Front;
 use squad_core::queue::{Host, Load, TICK_SEC};
+use squad_core::verdict::{self, Capture, Inputs};
 use squad_core::{iso, slug, Engine, Store};
 use std::env;
 use std::fs;
@@ -54,6 +55,7 @@ fn main() -> ExitCode {
         Some("show") => show_config(&a),
         Some("sources") => sources(&a),
         Some("intake") => intake(&a),
+        Some("verdict") => verdict_cmd(&a),
         Some("setup") => setup(&a),
         Some("plan") if a.len() == 1 => plan(),
         Some("apply") if a.len() == 1 || a.len() == 2 && a[1] == "--force" => apply(a.len() == 2),
@@ -74,7 +76,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
             );
             ExitCode::from(2)
         }
@@ -263,6 +265,91 @@ fn intake(a: &[String]) -> ExitCode {
         return no_root();
     };
     api::call(&Intake::at(root), a)
+}
+
+// ponytail: the CI config paths a docs-only diff may touch, fixed; a project setting once a layout needs another.
+const CI_CONFIG: [&str; 3] = [".gitlab-ci.yml", ".github/", ".gitlab/"];
+
+fn verdict_cmd(a: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>]");
+        ExitCode::from(2)
+    };
+    let (mut words, mut also, mut captures) = (Vec::new(), Vec::new(), None);
+    let mut it = a.iter().skip(1);
+    while let Some(w) = it.next() {
+        if !matches!(w.as_str(), "--also" | "--captures") {
+            words.push(w.as_str());
+            continue;
+        }
+        match (w.as_str(), it.next()) {
+            ("--also", Some(r)) if !r.contains('/') => also.push(r.clone()),
+            ("--captures", Some(d)) => captures = Some(PathBuf::from(d)),
+            _ => return usage(),
+        }
+    }
+    let [p, task] = words[..] else {
+        return usage();
+    };
+    if !slug(p, 61) || !slug(task, 120) {
+        return usage();
+    }
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let runs = root.join(engine.pipeline(p).runs);
+    let run = runs.join(task);
+    let read = |f: &Path| fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let ev = read(&run.join("evidence.json"))
+        .map_err(|e| e.to_string())
+        .and_then(|t| parse(&t));
+    let ev = match ev {
+        Ok(v @ Value::Obj(_)) => v,
+        other => {
+            let why = other.err().unwrap_or_else(|| "not a JSON object".into());
+            eprintln!(
+                "squad verdict: no readable {}/evidence.json ({why}): run the evidence step first",
+                run.display()
+            );
+            return ExitCode::from(1);
+        }
+    };
+    let dir = captures.unwrap_or_else(|| runs.join(".contracts").join(task));
+    let names: Vec<String> = fs::read_dir(&dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let capture = |kind: &str| {
+        verdict::latest(&names, kind).map(|n| (n.clone(), read(&dir.join(n)).unwrap_or_default()))
+    };
+    let (review, critic) = (capture("adversarial-review"), capture("design-critic"));
+    let state = read(&run.join("STATE.md")).unwrap_or_default();
+    let v = verdict::judge(&Inputs {
+        task_id: task,
+        evidence: &ev,
+        state: &state,
+        review: review.as_ref().map(|(name, text)| Capture { name, text }),
+        critic: critic.as_ref().map(|(name, text)| Capture { name, text }),
+        ci_paths: &CI_CONFIG,
+        also: &also,
+    });
+    let evidence_md = run.join("EVIDENCE.md");
+    let written = fs::write(run.join("verdict.json"), dumps(&v, Some(1)) + "\n").and_then(|()| {
+        match read(&evidence_md) {
+            Ok(md) => fs::write(&evidence_md, verdict::with_block(&md, &v)),
+            Err(_) => Ok(()),
+        }
+    });
+    if let Err(e) = written {
+        eprintln!("squad verdict: {}: {e}", run.display());
+        return ExitCode::from(1);
+    }
+    println!("{}", v.get("overall").and_then(Value::as_str).unwrap_or(""));
+    ExitCode::SUCCESS
 }
 
 fn routed(a: &[String]) -> ExitCode {
