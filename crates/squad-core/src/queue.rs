@@ -740,6 +740,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         Ok(true)
     }
+    pub(crate) fn dequeue(&self, p: &str, key: &str) -> io::Result<()> {
+        let listed = |q: &[Entry]| q.iter().any(|e| e.key == key && e.project == p);
+        if !listed(&self.queue(p)) {
+            return Ok(());
+        }
+        let _run = self.store.lock(&format!("{p}/run"))?;
+        let q = self.queue(p);
+        if listed(&q) {
+            let rest = q.iter().filter(|e| e.key != key).map(Entry::value);
+            let all = dumps(&Value::Arr(rest.collect()), Some(1));
+            self.store
+                .write(&format!("{p}/queue.json"), all.as_bytes())?;
+        }
+        Ok(())
+    }
 
     pub(crate) fn ended_early(&self, p: &str, w: &Value, host: &Host) -> bool {
         let runs = self.in_runs(p, host.forge);
