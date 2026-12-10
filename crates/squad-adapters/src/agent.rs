@@ -338,12 +338,12 @@ pub fn limit_until(
         if let Some(at) = target(&r, now, offset(zone)) {
             let delta = at - now + 60.0;
             if (hold..=MAX_HOLD).contains(&delta) {
-                return now + delta;
+                return (now + delta).ceil();
             }
         }
     }
     let steps = attempt.saturating_sub(1).min(5);
-    now + MAX_BACKOFF.min(hold * f64::from(1u32 << steps))
+    (now + MAX_BACKOFF.min(hold * f64::from(1u32 << steps))).ceil()
 }
 
 pub fn tree_state(dir: &std::path::Path) -> Option<Vec<u8>> {
