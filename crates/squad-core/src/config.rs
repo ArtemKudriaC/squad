@@ -18,6 +18,25 @@ pub struct Config {
     pub pass_command: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub permission_mode: String,
+    pub settings: String,
+    pub timeout_minutes: f64,
+    pub drop_env: Vec<String>,
+}
+
+impl Default for Agent {
+    fn default() -> Self {
+        Agent {
+            permission_mode: "acceptEdits".into(),
+            settings: String::new(),
+            timeout_minutes: 120.0,
+            drop_env: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Limits {
     pub pass_seconds: f64,
@@ -892,6 +911,7 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,
+            "agent" => drop(agent_block(v, no)?),
             "rust" => {
                 cfg.rust = match bare(v, no, "spec.rust")?.as_str() {
                     "true" => true,
@@ -914,6 +934,48 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
         pl.worker = cfg.worker_command.clone();
     }
     Ok((cfg, pl, sources))
+}
+
+pub fn agent(yaml: Yaml, text: &str) -> Result<Agent, ConfigError> {
+    let (_, spec) = resource(checked(yaml, text)?, "Squad")?;
+    match spec.into_iter().find(|(_, k, _)| k == "agent") {
+        Some((no, _, v)) => agent_block(v, no),
+        None => Ok(Agent::default()),
+    }
+}
+
+fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
+    let mut a = Agent::default();
+    for (no, k, v) in fields(v, no, "spec.agent")? {
+        let at = format!("spec.agent.{k}");
+        match k.as_str() {
+            "permissionMode" => a.permission_mode = filled(v, no, &at)?,
+            "settings" => a.settings = filled(v, no, &at)?,
+            "timeoutMinutes" => {
+                let t = bare(v, no, &at)?;
+                let decimal = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+                a.timeout_minutes = match t.parse::<f64>() {
+                    Ok(n) if decimal && n > 0.0 && n.is_finite() => n,
+                    _ => return fail(no, format!("{at} is {t}, not a number above 0")),
+                }
+            }
+            "dropEnv" => {
+                a.drop_env = plain(items(v, no, &at)?)?;
+                let name = |n: &str| {
+                    n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                        && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                };
+                if let Some(bad) = a.drop_env.iter().find(|n| !name(n)) {
+                    return fail(
+                        no,
+                        format!("{at}: {bad} is not an environment variable name"),
+                    );
+                }
+            }
+            _ => return fail(no, format!("unknown key {at}")),
+        }
+    }
+    Ok(a)
 }
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {

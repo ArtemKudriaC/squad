@@ -279,8 +279,9 @@ spec:
 
 1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from
    `origin/HEAD` (from `HEAD` when the checkout has no `origin/HEAD`), where the task_id is `<key>-<dispatch>`;
-2. runs `claude -p <the card's title and body> --permission-mode acceptEdits` in it: the agent may edit files and
-   does not run shell commands;
+2. runs Claude Code headless in it, as `spec.agent` below says: `claude -p <prompt> --session-id <new id>`, or
+   `--resume <id>` when the card's last attempt stopped before its end and left its worktree (step 6), which this
+   attempt then reuses with its task_id and branch;
 3. stages what the agent changed, then runs `spec.test.command` in the worktree, its output in
    `runs/<task_id>/test.log`; a file the test writes is not staged, so it never ships;
 4. writes `runs/<task_id>/verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md)) with two criteria: `change`
@@ -299,7 +300,8 @@ The card ends in one of these states, with its reason:
 | `waits_owner` | the pull request is open; `mr_url` holds its URL | `opened <url>` |
 | `unmet` | a criterion is UNMET | `verdict unmet: <criteria>` |
 | `verified` | the verdict passed and the ship stopped; the commit stays on its local branch | `ship stopped: neither gh nor glab is on PATH; install one, then run the card again`, or the failed push or create |
-| `failed` | no card, no worktree, claude did not start or exited non-zero, or the commit failed | what failed; the worktree stays |
+| `failed` | no card, no worktree, claude did not start, exited non-zero or ran past `spec.agent.timeoutMinutes`, or the commit failed | what failed, such as `claude ran past its 120-minute limit (spec.agent.timeoutMinutes) and was stopped`; the worktree stays |
+| `queued`, `hold: limit` | claude exited non-zero, its output says the account's usage limit was hit (`hit your <word> limit`), and the worktree is as it was before claude started | `the usage limit before any work; it starts again after <until>`; `until` holds the time; the worker exits 75 |
 
 The worker log `<state>/<project>/logs/<key>.worker.log` ends with one line `squad work: <key>: <end>: <reason>`.
 The built-in pipeline writes no other run file and has no forge adapter yet: squad does not see the merge, so the
@@ -308,6 +310,40 @@ owner ends the card with `squad end <project> <key> complete`.
 `squad setup` offers it: each chosen project that is a git checkout with no `.claude/squad` folder gets
 `.claude/squad/<name>/squad.yaml` with `pipeline: builtin`, and setup prints the file and the next step (set
 `spec.test.command`, then `squad apply <name>`). Setup never writes over a squad.yaml.
+
+## spec.agent: how the built-in worker starts Claude Code
+
+`squad work` reads `spec.agent` from the applied squad.yaml; every key is optional.
+
+```yaml agent
+spec:
+  agent:
+    permissionMode: acceptEdits        # claude --permission-mode; default acceptEdits
+    settings: .claude/worker.json      # claude --settings, as given (a relative path is the worktree's); default none
+    timeoutMinutes: 120                # a number above 0; past it the agent's process group is killed; default 120
+    dropEnv: [DEPLOY_TOKEN, CLOUD_KEY] # variables removed from the agent's environment; default none
+```
+
+- **Command.** `claude -p <prompt> --session-id <new id> --permission-mode <mode> --output-format json`, plus
+  `--settings <file>` when set, `--model` from `SQUAD_MODEL` and `--effort` from `SQUAD_EFFORT` when set. A card with
+  its whole definition of done gets the `--print-prompt` prompt (engine.md, The worker prompt); a bare card gets its
+  title and body. Both end with the line that says not to commit or push. stdout and stderr go to
+  `runs/<task_id>/claude.log`.
+- **Resume.** The worker record keeps `agent_session` and `agent_worktree`. The next attempt of a card whose
+  worktree still exists (a `failed` end keeps it) runs `--resume <agent_session>` there; any other attempt starts a
+  new session in a new worktree. A claude that exits non-zero clears `agent_session`, so a session that never
+  started is not resumed; a timeout keeps it. The agent's process group is killed when claude ends, so nothing it
+  started keeps writing to the worktree.
+- **Usage limit.** The reset time in the log's last 2000 bytes (`resets 3pm (Europe/Berlin)`, `resets Dec 12, 4pm`)
+  plus 60 seconds becomes `until` when it is between `retries.usageLimitHoldSeconds` and 14 days away; the zone's
+  offset comes from `TZ=<zone> date +%z` (an unknown zone reads as UTC). Otherwise `until` backs off:
+  `usageLimitHoldSeconds` times 2 per earlier attempt, at most 6 hours. The record turns `queued` with `hold: limit`,
+  so squad starts the card again after `until`.
+- **Cost.** `runs/<task_id>/cost.json` and the record's `cost` hold `minutes` (wall clock, one decimal) and
+  `tokens_in`, `tokens_out`, `cache_read`, `cache_write` from the JSON result's `usage`; 0 when the output has none.
+- **Environment.** The agent inherits the worker's environment without the `dropEnv` names; no jail yet.
+
+`spec.agent` is checked by `squad validate` but not shown by `squad show` or `squad config`.
 
 ## machine.yaml
 

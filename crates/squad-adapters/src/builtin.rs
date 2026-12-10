@@ -1,7 +1,9 @@
+use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::{card_prompt, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
 use squad_core::json::{dumps, Value};
+use squad_core::ports::{AgentEvent, AgentRunner, AgentSpec, Usage, Workspace};
 use squad_core::result::by_verdict;
 use squad_core::{iso, Engine, Store};
 use std::env;
@@ -23,6 +25,7 @@ struct Worker<'a> {
     key: &'a str,
     dispatch: String,
     task: String,
+    resume: Option<(String, PathBuf)>,
 }
 
 pub fn print_prompt(root: &Path, p: &str, key: &str) -> ExitCode {
@@ -49,23 +52,39 @@ pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
         "" => format!("{}", wall_now() as u64),
         d => d.to_string(),
     };
+    let engine = Engine {
+        store: FileStore::new(root.join(STATE_DIR)),
+        clock: SystemClock,
+        yaml: crate::yaml::node,
+    };
+    let old = fence::read(&engine.store, &format!("{p}/workers/{key}.json"));
+    let field = |k: &str| old.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let (sid, prior) = (
+        field("agent_session"),
+        PathBuf::from(field("agent_worktree")),
+    );
+    let resume = (!sid.is_empty() && prior.is_absolute() && prior.join(".git").exists())
+        .then_some((sid, prior));
+    let task = match resume.as_ref().and_then(|(_, wt)| wt.parent()?.file_name()) {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => format!("{}-{stamp}", key.chars().take(100).collect::<String>()),
+    };
     let w = Worker {
         root,
-        engine: Engine {
-            store: FileStore::new(root.join(STATE_DIR)),
-            clock: SystemClock,
-            yaml: crate::yaml::node,
-        },
+        engine,
         p,
         key,
         dispatch,
-        task: format!("{}-{stamp}", key.chars().take(100).collect::<String>()),
+        task,
+        resume,
     };
     let (status, mut fields) = w
         .go()
         .unwrap_or_else(|why| ("failed", vec![("reason", Value::Str(why))]));
     fields.push(("pid", Value::Null));
-    fields.push(("finished", Value::str(&iso(wall_now()))));
+    if status != "queued" {
+        fields.push(("finished", Value::str(&iso(wall_now()))));
+    }
     let reason = fields
         .iter()
         .find(|(k, _)| *k == "reason")
@@ -74,6 +93,7 @@ pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
         .to_string();
     eprintln!("squad work: {key}: {status}: {reason}");
     match w.record(Some(status), fields) {
+        Ok(()) if status == "queued" => ExitCode::from(LIMIT_EXIT),
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("squad work: {p}/{key}: {e}");
@@ -124,12 +144,14 @@ impl Worker<'_> {
             Ok(_) => "origin/HEAD",
             Err(_) => "HEAD",
         };
-        git(
-            self.root,
-            &["worktree", "add", "-q", "-b", &branch, &wt_s, base],
-        )
-        .map_err(|e| format!("git worktree add failed: {e}"))?;
-        let end = self.in_worktree(&wt, &branch, &card, &title, &cfg.test_command, &run);
+        if self.resume.is_none() {
+            git(
+                self.root,
+                &["worktree", "add", "-q", "-b", &branch, &wt_s, base],
+            )
+            .map_err(|e| format!("git worktree add failed: {e}"))?;
+        }
+        let end = self.in_worktree(&wt, &branch, &card, &title, &cfg, &run);
         if end.is_ok() {
             let _ = git(self.root, &["worktree", "remove", "--force", &wt_s]);
             let ahead = git(
@@ -149,26 +171,112 @@ impl Worker<'_> {
         branch: &str,
         card: &Card,
         title: &str,
-        test_command: &[String],
+        cfg: &squad_core::config::Config,
         run: &Path,
     ) -> Result<End, String> {
+        let test_command = &cfg.test_command;
         let test = test_command.join(" ");
         let after = match test.as_str() {
             "" => "squad commits your changes and opens a pull request.".to_string(),
             t => format!("squad then runs `{t}` here and opens a pull request when it passes."),
         };
+        let task = match card_prompt::read(&self.engine, self.p, self.key) {
+            Ok(full) => card_prompt::prompt(&self.engine, self.p, self.key, &full),
+            Err(_) => format!("{title}\n\n{}", card.body),
+        };
         let prompt = format!(
-            "{title}\n\n{}\nWork in this directory, a git worktree of the repo, and do not commit or push: {after}",
-            card.body
+            "{task}\nWork in this directory, a git worktree of the repo, and do not commit or push: {after}"
         );
-        let claude = Command::new("claude")
-            .args(["-p", &prompt, "--permission-mode", "acceptEdits"])
-            .current_dir(wt)
-            .stdin(Stdio::null())
-            .status()
-            .map_err(|e| format!("claude did not start: {e}"))?;
-        if !claude.success() {
-            return Err(format!("claude {}", ended(claude.code())));
+        let a = match self.engine.applied(self.p).map_err(|e| e.to_string())? {
+            Some((text, _)) => {
+                squad_core::config::agent(crate::yaml::node, &text).map_err(|e| e.to_string())?
+            }
+            None => squad_core::config::Agent::default(),
+        };
+        let mut runner = ClaudeCode {
+            permission_mode: a.permission_mode.clone(),
+            settings: a.settings.clone(),
+            timeout_minutes: a.timeout_minutes,
+            drop_env: a.drop_env.clone(),
+            effort: env::var("SQUAD_EFFORT").ok(),
+            log: run.join("claude.log"),
+        };
+        let spec = AgentSpec {
+            work_item_id: format!("{}/{}", self.p, self.key),
+            prompt,
+            model: env::var("SQUAD_MODEL").ok(),
+        };
+        let ws = Workspace {
+            id: wt.to_string_lossy().into_owned(),
+            env: Vec::new(),
+        };
+        let (t0, mut text, mut usage, mut noted) =
+            (wall_now(), String::new(), Usage::default(), Ok(()));
+        let resume = self.resume.as_ref().map(|(sid, _)| sid.as_str());
+        let before = agent::tree_state(wt);
+        let exit = runner.run(&spec, &ws, resume, &mut |e| match e {
+            AgentEvent::Started { session } => {
+                noted = self.record(
+                    None,
+                    vec![
+                        ("agent_session", Value::str(&session)),
+                        ("agent_worktree", Value::str(&ws.id)),
+                    ],
+                )
+            }
+            AgentEvent::Text(t) => text = t,
+            AgentEvent::Cost(u) => usage = u,
+            AgentEvent::Progress { .. } => {}
+        });
+        noted?;
+        let exit = exit?;
+        let cost = agent::cost_record((wall_now() - t0) / 60.0, &usage);
+        fs::write(run.join("cost.json"), dumps(&cost, Some(1)))
+            .map_err(|e| format!("cost.json: {e}"))?;
+        self.record(None, vec![("cost", cost)])?;
+        let idle = before.is_some() && agent::tree_state(wt) == before;
+        if exit.exit != 0 && agent::limit_hit(&text) && idle {
+            let attempt = fence::read(
+                &self.engine.store,
+                &format!("{}/workers/{}.json", self.p, self.key),
+            )
+            .get("attempt")
+            .and_then(Value::as_f64)
+            .unwrap_or(1.0) as u32;
+            let hold = self
+                .engine
+                .config(self.p)
+                .map_err(|e| e.to_string())?
+                .limits
+                .usage_limit_hold_seconds;
+            let until = iso(agent::limit_until(
+                &text,
+                wall_now(),
+                attempt,
+                hold,
+                &agent::zone_offset,
+            ));
+            return Ok((
+                "queued",
+                vec![
+                    ("hold", Value::str("limit")),
+                    ("until", Value::str(&until)),
+                    ("prior_status", Value::str("queued")),
+                    ("queued_at", Value::str(&iso(t0))),
+                    ("agent_session", Value::Null),
+                    ("agent_worktree", Value::Null),
+                    (
+                        "reason",
+                        Value::Str(format!(
+                            "the usage limit before any work; it starts again after {until}"
+                        )),
+                    ),
+                ],
+            ));
+        }
+        if exit.exit != 0 {
+            self.record(None, vec![("agent_session", Value::Null)])?;
+            return Err(format!("claude {}", ended(Some(exit.exit))));
         }
 
         git(wt, &["add", "-A"])?;
