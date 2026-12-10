@@ -197,7 +197,7 @@ fn conventional(title: &str) -> Option<(String, &str)> {
         rest = &rest[rest.find(')')? + 1..];
     }
     let rest = rest.strip_prefix('!').unwrap_or(rest).strip_prefix(':')?;
-    Some((kind.to_lowercase(), rest.trim_start())).filter(|_| n > 0)
+    (n > 0).then_some((kind.to_lowercase(), rest.trim_start()))
 }
 
 fn is_key(word: &str) -> bool {
