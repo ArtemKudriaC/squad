@@ -1,6 +1,9 @@
 use crate::secrets::secret_kinds;
 use crate::{FileStore, SystemClock, STATE_DIR};
-use squad_core::api::{Api, ApiError, IntakeRequest, IntakeResponse, Reply};
+use squad_core::api::{
+    Api, ApiError, IntakeRequest, IntakeResponse, Reply, TrackerRequest, TrackerResponse,
+    TRACKER_USAGE,
+};
 use squad_core::config::{self, TaskSource};
 use squad_core::json::{dumps, parse, Value};
 use squad_core::{iso, slug, Clock, Engine};
@@ -168,12 +171,39 @@ fn config_value(secret: &str) -> Result<String, String> {
 }
 
 fn curl_page(url: &str, query: &[String], accept: &str, config: &str) -> Result<Value, String> {
-    let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "--max-time", "30", "-G", url]);
+    let mut args = vec!["-G".to_string(), url.to_string()];
     for q in query {
-        cmd.args(["--data-urlencode", q]);
+        args.extend(["--data-urlencode".to_string(), q.clone()]);
     }
-    cmd.args(["-H", &format!("Accept: {accept}")])
+    curl(&args, accept, config, |code| code == "200")
+}
+
+fn send(
+    method: &str,
+    url: &str,
+    body: Option<Value>,
+    accept: &str,
+    config: &str,
+) -> Result<Value, String> {
+    let mut args = vec!["-X".to_string(), method.to_string(), url.to_string()];
+    // ponytail: the body rides on argv as bin/tracker-comment's did; ceiling: Linux's 128 KB per argument, past either tracker's comment limit.
+    if let Some(b) = body {
+        args.extend(["-H", "Content-Type: application/json", "--data-binary"].map(String::from));
+        args.push(dumps(&b, None));
+    }
+    curl(&args, accept, config, |code| code.starts_with('2'))
+}
+
+fn curl(
+    args: &[String],
+    accept: &str,
+    config: &str,
+    ok: fn(&str) -> bool,
+) -> Result<Value, String> {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-sS", "--max-time", "30"])
+        .args(args)
+        .args(["-H", &format!("Accept: {accept}")])
         .args(["-w", "\\n%{http_code}", "-K", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -194,7 +224,7 @@ fn curl_page(url: &str, query: &[String], accept: &str, config: &str) -> Result<
     }
     let (body, code) = stdout.rsplit_once('\n').unwrap_or(("", &stdout));
     let got = parse(body).unwrap_or(Value::Null);
-    if code != "200" {
+    if !ok(code) {
         let why = match got.get("errorMessages") {
             Some(Value::Arr(m)) => m
                 .iter()
@@ -323,13 +353,7 @@ fn jira_read(
         let shown = if site.is_empty() { "(none)" } else { site };
         return Err(format!("site {shown} is not https; no credentials sent"));
     }
-    let cred = |role: &str| {
-        creds
-            .iter()
-            .find(|(r, _)| r == role)
-            .map(|(_, v)| v.as_str())
-    };
-    let (Some(user), Some(token)) = (cred("user"), cred("token")) else {
+    let (Some(user), Some(token)) = (cred(creds, "user"), cred(creds, "token")) else {
         return Err("a jira source needs auth.user and auth.token".into());
     };
     let config = format!(
@@ -553,10 +577,7 @@ impl Intake {
     }
 
     fn github(&self, src: &TaskSource, creds: &Creds, _: &[String]) -> (Vec<Ticket>, Vec<String>) {
-        let token = creds
-            .iter()
-            .find(|(r, _)| r == "token")
-            .map(|(_, v)| v.as_str());
+        let token = cred(creds, "token");
         let (mut out, mut errs) = (Vec::new(), Vec::new());
         for repo in &src.repos {
             if let Err(e) = self.github_repo(src, repo, token, &mut out) {
@@ -572,6 +593,143 @@ impl Intake {
             .display()
             .to_string()
     }
+}
+
+fn auth(src: &TaskSource, secrets: &[(String, String)]) -> (Creds, Vec<Value>) {
+    let (mut creds, mut srows) = (Creds::new(), Vec::new());
+    for (role, sname) in &src.auth {
+        let refs = secrets
+            .iter()
+            .find(|(k, _)| k == sname)
+            .map_or("", |(_, r)| r);
+        let got = config::resolve_secret(refs, &secret_value);
+        let via = got
+            .as_ref()
+            .and_then(|(r, _)| r.split_once(':'))
+            .map(|(s, _)| s);
+        srows.push(obj(vec![
+            ("name", Value::str(sname)),
+            ("resolved", Value::Bool(got.is_some())),
+            ("via", via.map_or(Value::Null, Value::str)),
+        ]));
+        if let Some((_, v)) = got {
+            creds.push((role.clone(), v));
+        }
+    }
+    (creds, srows)
+}
+
+fn cred<'a>(creds: &'a Creds, role: &str) -> Option<&'a str> {
+    creds
+        .iter()
+        .find(|(r, _)| r == role)
+        .map(|(_, v)| v.as_str())
+}
+
+fn jira_key(key: &str) -> bool {
+    let Some((project, n)) = key.rsplit_once('-') else {
+        return false;
+    };
+    project.starts_with(|c: char| c.is_ascii_uppercase())
+        && project
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn jira_write(
+    src: &TaskSource,
+    key: &str,
+    creds: &Creds,
+    (comment, target): (Option<&str>, Option<&str>),
+    lines: &mut Vec<String>,
+) -> Result<(), String> {
+    let site = src.site.trim_end_matches('/');
+    if !site.starts_with("https://") {
+        let shown = if site.is_empty() { "(none)" } else { site };
+        return Err(format!("site {shown} is not https; no credentials sent"));
+    }
+    if !jira_key(key) {
+        return Err(format!("{key} is not a Jira key"));
+    }
+    let config = format!(
+        "user = \"{}:{}\"\n",
+        config_value(cred(creds, "user").unwrap_or(""))?,
+        config_value(cred(creds, "token").unwrap_or(""))?
+    );
+    let api = |method: &str, path: &str, body: Option<Value>| {
+        let url = format!("{site}/rest/api/3/issue/{key}{path}");
+        send(method, &url, body, "application/json", &config)
+    };
+    let mut step = None;
+    if let Some(target) = target {
+        let offers = match api("GET", "/transitions", None)?.get("transitions") {
+            Some(Value::Arr(t)) => t.clone(),
+            _ => Vec::new(),
+        };
+        let to = |t: &Value| t.get("to").map_or(String::new(), |to| text(to, "name"));
+        step = Some(match offers.iter().find(|t| same(&to(t), target)) {
+            Some(pick) => match pick.get("id") {
+                Some(Value::Str(v) | Value::Num(v)) => Ok(v.clone()),
+                _ => return Err(format!("the transition to {target:?} has no id")),
+            },
+            None => {
+                let got = api("GET", "?fields=status", None)?;
+                let status = got.get("fields").and_then(|f| f.get("status"));
+                let now = status.map_or(String::new(), |st| text(st, "name"));
+                if !same(&now, target) {
+                    let names: Vec<String> = offers.iter().map(to).collect();
+                    let names = match names.is_empty() {
+                        true => "none".to_string(),
+                        false => names.join(", "),
+                    };
+                    return Err(format!(
+                        "no transition of {key} leads to status {target:?} (it offers: {names})"
+                    ));
+                }
+                Err(format!("{key} is already in {now}"))
+            }
+        });
+    }
+    if let Some(comment) = comment {
+        let paragraph = |l: &str| {
+            let run = obj(vec![("type", Value::str("text")), ("text", Value::str(l))]);
+            obj(vec![
+                ("type", Value::str("paragraph")),
+                ("content", Value::Arr(vec![run])),
+            ])
+        };
+        let content = comment
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(paragraph);
+        let doc = obj(vec![
+            ("type", Value::str("doc")),
+            ("version", Value::int(1)),
+            ("content", Value::Arr(content.collect())),
+        ]);
+        api("POST", "/comment", Some(obj(vec![("body", doc)])))?;
+        lines.push(format!("commented on {key}"));
+    }
+    let (Some(target), Some(step)) = (target, step) else {
+        return Ok(());
+    };
+    let id = match step {
+        Ok(id) => id,
+        Err(already) => {
+            lines.push(already);
+            return Ok(());
+        }
+    };
+    let body = obj(vec![("transition", obj(vec![("id", Value::str(&id))]))]);
+    api("POST", "/transitions", Some(body))?;
+    lines.push(format!("moved {key} to {target}"));
+    Ok(())
 }
 
 struct Pass<'a> {
@@ -606,6 +764,117 @@ fn fail(pass: &mut Pass, row: &mut Value, old: &Value, creds: &Creds, err: &str)
 }
 
 impl Api for Intake {
+    fn tracker(&self, req: TrackerRequest) -> Result<TrackerResponse, ApiError> {
+        let (p, id) = (req.project.as_str(), req.draft.as_str());
+        let status_ok = matches!(req.status.as_deref(), None | Some("in-progress"));
+        let asked = req.text_file.is_some() || req.status.is_some();
+        if req.action != "comment" || !slug(p, 61) || !repo_name(id) || !status_ok || !asked {
+            return Err(ApiError::Usage(TRACKER_USAGE.into()));
+        }
+        let refused = |why: String| ApiError::Refused(format!("squad: tracker: {why}"));
+        let Some((_, draft)) = self
+            .engine
+            .drafts(p)
+            .into_iter()
+            .find(|(stem, _)| stem == id)
+        else {
+            let why = format!("squad: tracker: no draft {id} in project {p}\n{TRACKER_USAGE}");
+            return Err(ApiError::Usage(why));
+        };
+        let (name, ticket) = (text(&draft, "source"), text(&draft, "source_id"));
+        let (list, secrets, _) = self.applied_sources(p, "tracker")?;
+        let src = list
+            .iter()
+            .find(|s| s.name == name && ["jira", "github-issues"].contains(&s.kind.as_str()))
+            .ok_or_else(|| {
+                refused(format!(
+                    "draft {id} names source {name:?}, no jira or github-issues source of {p}"
+                ))
+            })?;
+        let jira = src.kind == "jira";
+        if req.status.is_some() && !jira {
+            return Err(refused(format!(
+                "--status moves only a jira ticket; source {name} is {}",
+                src.kind
+            )));
+        }
+        let comment = match &req.text_file {
+            Some(f) => {
+                let raw = fs::read_to_string(f).map_err(|e| refused(format!("{f}: {e}")))?;
+                let t = scrub(raw.trim());
+                if t.is_empty() {
+                    return Err(refused(format!("{f} is empty")));
+                }
+                Some(t)
+            }
+            None => None,
+        };
+        let mut lines = Vec::new();
+        let target = req.status.as_ref().map(|_| src.in_progress.as_str());
+        let target = match target {
+            Some("") => {
+                lines.push(format!(
+                    "{name}: no statuses.inProgress set; nothing to move"
+                ));
+                None
+            }
+            t => t,
+        };
+        if comment.is_none() && target.is_none() {
+            return Ok(Reply {
+                text: lines.join("\n"),
+                json: None,
+                exit: 0,
+            });
+        }
+        let roles: &[&str] = if jira { &["user", "token"] } else { &["token"] };
+        let (creds, _) = auth(src, &secrets);
+        let missing: Vec<String> = roles
+            .iter()
+            .filter(|r| cred(&creds, r).is_none())
+            .map(|r| match src.auth.iter().find(|(role, _)| role == r) {
+                Some((_, sname)) => sname.clone(),
+                None => format!("auth.{r} (not set)"),
+            })
+            .collect();
+        let wrote = match missing.is_empty() {
+            false => Err(format!(
+                "secret {} did not resolve from spec.secrets; nothing sent",
+                missing.join(", ")
+            )),
+            true if jira => jira_write(
+                src,
+                &ticket,
+                &creds,
+                (comment.as_deref(), target),
+                &mut lines,
+            ),
+            true => {
+                let (token, text) = (
+                    cred(&creds, "token").unwrap_or(""),
+                    comment.as_deref().unwrap_or(""),
+                );
+                self.github_write(src, &ticket, token, text)
+                    .map(|l| lines.push(l))
+            }
+        };
+        match wrote {
+            Ok(()) => Ok(Reply {
+                text: lines.join("\n"),
+                json: None,
+                exit: 0,
+            }),
+            Err(e) => {
+                let mut e = e;
+                for (_, v) in &creds {
+                    e = e.replace(v.as_str(), "[secret removed]");
+                }
+                lines.push(format!("error {p} {name} {ticket}: {}", scrub(&e)));
+                Err(ApiError::Refused(lines.join("\n")))
+            }
+        }
+    }
+
     fn intake(&self, req: IntakeRequest) -> Result<IntakeResponse, ApiError> {
         let p = req.project.as_str();
         if !slug(p, 61) {
@@ -613,22 +882,7 @@ impl Api for Intake {
                 "usage: squad intake <project> [--json] [--dry-run]".into(),
             ));
         }
-        let applied = self.engine.applied(p).and_then(|a| match a {
-            Some((t, cfg)) => Ok((
-                config::sources(self.engine.yaml, &t)?,
-                cfg.secrets,
-                cfg.repos,
-            )),
-            None => Err(config::ConfigError {
-                file: "env".into(),
-                line: 0,
-                msg: format!("intake: project {p} has no applied squad.yaml; run squad apply {p}"),
-            }),
-        });
-        let (list, secrets, spec_repos) = applied.map_err(|e| match e.file.as_str() {
-            "env" => ApiError::Refused(format!("squad: {}", e.msg)),
-            _ => ApiError::Refused(format!("squad: {e}")),
-        })?;
+        let (list, secrets, spec_repos) = self.applied_sources(p, "intake")?;
         let now = self.engine.clock.now();
         let mut pass = Pass {
             p,
@@ -693,7 +947,58 @@ impl Api for Intake {
     }
 }
 
+type Applied = (Vec<TaskSource>, Vec<(String, String)>, Vec<String>);
+
 impl Intake {
+    fn applied_sources(&self, p: &str, cmd: &str) -> Result<Applied, ApiError> {
+        let applied = self.engine.applied(p).and_then(|a| match a {
+            Some((t, cfg)) => Ok((
+                config::sources(self.engine.yaml, &t)?,
+                cfg.secrets,
+                cfg.repos,
+            )),
+            None => Err(config::ConfigError {
+                file: "env".into(),
+                line: 0,
+                msg: format!("{cmd}: project {p} has no applied squad.yaml; run squad apply {p}"),
+            }),
+        });
+        applied.map_err(|e| match e.file.as_str() {
+            "env" => ApiError::Refused(format!("squad: {}", e.msg)),
+            _ => ApiError::Refused(format!("squad: {e}")),
+        })
+    }
+
+    fn github_write(
+        &self,
+        src: &TaskSource,
+        id: &str,
+        token: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        let issue = src.repos.iter().find_map(|r| {
+            let n = id.strip_prefix(r.as_str())?.strip_prefix('-')?;
+            (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some((r, n))
+        });
+        let (repo, n) = issue.ok_or(format!("{id} is no issue of the source's repos"))?;
+        let slug = github_slug(&self.origin(repo))
+            .ok_or(format!("{repo}: no checkout with a GitHub origin"))?;
+        let config = format!(
+            "header = \"Authorization: Bearer {}\"\n",
+            config_value(token)?
+        );
+        let url = format!("{GITHUB_API}/repos/{slug}/issues/{n}/comments");
+        let body = obj(vec![("body", Value::str(text))]);
+        send(
+            "POST",
+            &url,
+            Some(body),
+            "application/vnd.github+json",
+            &config,
+        )?;
+        Ok(format!("commented on {slug}#{n}"))
+    }
+
     fn source(
         &self,
         pass: &mut Pass,
@@ -717,26 +1022,7 @@ impl Intake {
             return old;
         }
         let every = every_secs(&src.every);
-        let (mut creds, mut srows) = (Creds::new(), Vec::new());
-        for (role, sname) in &src.auth {
-            let refs = secrets
-                .iter()
-                .find(|(k, _)| k == sname)
-                .map_or("", |(_, r)| r);
-            let got = config::resolve_secret(refs, &secret_value);
-            let via = got
-                .as_ref()
-                .and_then(|(r, _)| r.split_once(':'))
-                .map(|(s, _)| s);
-            srows.push(obj(vec![
-                ("name", Value::str(sname)),
-                ("resolved", Value::Bool(got.is_some())),
-                ("via", via.map_or(Value::Null, Value::str)),
-            ]));
-            if let Some((_, v)) = got {
-                creds.push((role.clone(), v));
-            }
-        }
+        let (creds, srows) = auth(src, secrets);
         let mut row = obj(vec![
             ("name", Value::str(name)),
             ("kind", Value::str(&src.kind)),

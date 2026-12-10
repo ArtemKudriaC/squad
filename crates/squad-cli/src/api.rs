@@ -157,6 +157,19 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
                 dry_run,
             })
         }
+        "tracker" => {
+            let (text_file, status) = (a.opt("--text-file")?, a.opt("--status")?);
+            if a.0.len() != 4 {
+                return Ok(Err(ApiError::Usage(TRACKER_USAGE.into())));
+            }
+            e.tracker(TrackerRequest {
+                action: a.at(1),
+                project: a.at(2),
+                draft: a.at(3),
+                text_file,
+                status,
+            })
+        }
         "model" => {
             let (effort, runner) = (a.opt("--effort")?, a.opt("--runner")?);
             let workers = a.opt("--workers")?;

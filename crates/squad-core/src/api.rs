@@ -1,6 +1,9 @@
 use crate::engine::{Clock, Engine, Store};
 use crate::json::Value;
 
+pub const TRACKER_USAGE: &str =
+    "usage: squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress]";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reply {
     pub text: String,
@@ -80,6 +83,7 @@ api! {
     channel: ChannelRequest { project: String, instruction: String } -> ChannelResponse;
     lease: LeaseRequest { project: String, key: String, payload: String } -> LeaseResponse;
     intake: IntakeRequest { project: String, json: bool, dry_run: bool } -> IntakeResponse;
+    tracker: TrackerRequest { project: String, action: String, draft: String, text_file: Option<String>, status: Option<String> } -> TrackerResponse;
 }
 
 impl<S: Store, C: Clock> Api for Engine<S, C> {}
