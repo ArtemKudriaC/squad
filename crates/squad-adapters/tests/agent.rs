@@ -455,3 +455,10 @@ fn the_docs_agent_example_is_a_tagged_block_that_parses() {
     assert_eq!(a.timeout_minutes, 120.0);
     assert_eq!(a.drop_env, ["DEPLOY_TOKEN", "CLOUD_KEY"]);
 }
+
+#[test]
+fn a_hold_is_never_shorter_than_asked_when_the_reset_is_under_the_minimum_away() {
+    let now = epoch("2026-12-10T14:55:00Z").unwrap() + 0.5;
+    let until = limit_until("resets 3pm (UTC)", now, 1, 600.0, &|_: &str| 0);
+    assert!(epoch(&iso(until)).unwrap() >= now + 600.0, "{}", iso(until));
+}
