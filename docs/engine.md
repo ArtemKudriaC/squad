@@ -636,12 +636,23 @@ pipeline's (the integration doc in `docs/integrations/` names its origin), so a 
 Not yet through the pipeline: the owner's rework round, the board, the lead desk and the ship-held pass still read
 `runs/`.
 
+### The coding agent
+
+`squad work` starts Claude Code through the `AgentRunner` port: `ClaudeCode` in `squad_adapters::agent` runs one
+`claude -p` in the run's worktree with the settings in `spec.agent` (config.md), emits `Started` with the session id,
+`Cost` with the JSON result's token counts and `Text` with the whole log, and returns the exit code; past the timeout
+it kills the agent's process group and returns the error the card fails with. The worker reads a usage-limit stop from
+the `Text` (`agent::limit_hit`, `agent::limit_until`), so the port carries no limit field. Ported from the default pipeline's
+`bin/drain` (`launch`, `worker_env`, `LIMIT`, `limit_reset_until`, `cost`) without its jail, plugin flags, token cap
+or transcript-based "before any work" test: here no work means the worktree is as it was before claude started.
+
 ### The worker prompt
 
 `squad work <project> <key> --print-prompt` reads `<project>/cards/<key>.md`, checks it with the default pipeline's
 `bin/drain` field rules listed below (`squad_adapters::card_prompt::read`; the drain checks not ported yet close this
 section), and prints the prompt a coding agent would get; it starts nothing and writes
-nothing. A refused card prints `squad work: <project>/<key>: <why>` and exits 1. Plain `squad work` does not use it yet.
+nothing. A refused card prints `squad work: <project>/<key>: <why>` and exits 1. Plain `squad work` gives this prompt
+to Claude Code when the card passes these checks, and the card's title and body when it does not.
 
 - **Refused:** no card or no front matter; an empty body; an empty or absent `title`, `repo`, `tests`, `behaviour`,
   `untouched`, `touches`, `stop_if`, `wiki`, `evidence` or `not_verified` (all gaps named in one line:
