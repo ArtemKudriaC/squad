@@ -944,6 +944,65 @@ pub fn agent(yaml: Yaml, text: &str) -> Result<Agent, ConfigError> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerifyStep {
+    pub name: String,
+    pub run: String,
+    pub timeout_s: u64,
+}
+
+pub const STEP_TIMEOUT_S: u64 = 900;
+
+pub fn verify_steps(yaml: Yaml, text: &str) -> Result<Vec<VerifyStep>, ConfigError> {
+    let root = checked(yaml, text)?;
+    let Some((no, v)) = fields(root, 1, "the document")?
+        .into_iter()
+        .find_map(|(no, k, v)| (k == "verify").then_some((no, v)))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut steps: Vec<VerifyStep> = Vec::new();
+    for (no, item) in items(v, no, "verify")? {
+        let (mut name, mut run, mut timeout_s) = (String::new(), String::new(), STEP_TIMEOUT_S);
+        for (no, k, v) in fields(item, no, "a verify step")? {
+            let at = format!("verify.{k}");
+            match k.as_str() {
+                "name" => name = filled(v, no, &at)?,
+                "run" => run = filled(v, no, &at)?,
+                "timeout_s" => {
+                    let t = bare(v, no, &at)?;
+                    timeout_s = match t.parse::<u64>() {
+                        Ok(n) if n > 0 => n,
+                        _ => return fail(no, format!("{at} is {t}, not a whole number above 0")),
+                    }
+                }
+                _ => return fail(no, format!("unknown key {at}")),
+            }
+        }
+        let named = name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+        if name.is_empty() || run.is_empty() {
+            return fail(no, "a verify step needs a name and a run");
+        }
+        if !named || name.starts_with('.') {
+            return fail(
+                no,
+                format!("verify step name {name}: use letters, digits, - _ ."),
+            );
+        }
+        if steps.iter().any(|s| s.name.eq_ignore_ascii_case(&name)) {
+            return fail(no, format!("verify step {name} is named twice"));
+        }
+        steps.push(VerifyStep {
+            name,
+            run,
+            timeout_s,
+        });
+    }
+    Ok(steps)
+}
+
 fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
     let mut a = Agent::default();
     for (no, k, v) in fields(v, no, "spec.agent")? {
@@ -1580,5 +1639,57 @@ mod sources_tests {
                 ]
             )]
         );
+    }
+}
+
+#[cfg(test)]
+mod verify_steps_tests {
+    use super::*;
+
+    #[test]
+    fn a_step_gets_the_default_timeout_and_a_bad_step_names_its_line() {
+        let ok = verify_steps(
+            doc,
+            "auto_merge: x\nverify:\n  - name: test\n    run: cargo test\n",
+        );
+        assert_eq!(
+            ok,
+            Ok(vec![VerifyStep {
+                name: "test".into(),
+                run: "cargo test".into(),
+                timeout_s: STEP_TIMEOUT_S,
+            }])
+        );
+        for (text, line, msg) in [
+            (
+                "verify:\n  - name: a\n    run: x\n    extra: 1\n",
+                4,
+                "unknown key verify.extra",
+            ),
+            (
+                "verify:\n  - name: a\n    run: x\n    timeout_s: 0\n",
+                4,
+                "verify.timeout_s is 0, not a whole number above 0",
+            ),
+            (
+                "verify:\n  - name: a\n",
+                2,
+                "a verify step needs a name and a run",
+            ),
+            (
+                "verify:\n  - name: a/b\n    run: x\n",
+                2,
+                "verify step name a/b: use letters, digits, - _ .",
+            ),
+            (
+                "verify:\n  - name: a\n    run: x\n  - name: A\n    run: y\n",
+                4,
+                "verify step A is named twice",
+            ),
+            ("verify: x\n", 1, "verify must be a list"),
+        ] {
+            let e = verify_steps(doc, text).unwrap_err();
+            assert_eq!((e.line, e.msg.as_str()), (line, msg), "{text}");
+        }
     }
 }
