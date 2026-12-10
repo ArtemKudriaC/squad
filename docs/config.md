@@ -218,8 +218,8 @@ squad file: the next section.
 ## Per-repo checks: the built-in worker's repo file
 
 `<state>/<project>/repos/<repo>.yaml` lists the checks `squad evidence <project> <task_id>` runs for a run of that repo
-([engine](engine.md#evidence)). It mirrors the default pipeline's `repos/<repo>/settings.yaml`; squad reads only its
-`verify:` key and leaves other top-level keys alone.
+([engine](engine.md#evidence)). It mirrors the default pipeline's `repos/<repo>/settings.yaml`; squad reads its
+`verify:`, `protected:` and `immutable:` keys and leaves other top-level keys alone.
 
 ```yaml repo
 verify:
@@ -228,10 +228,19 @@ verify:
     timeout_s: 300            # optional, whole seconds above 0, default 900
   - name: test
     run: cargo test --workspace
+protected:                    # optional globs; a run whose diff touches one is unmet
+  - .github/**                # CI
+  - deploy/**                 # deploy config
+  - Cargo.toml                # the verify config itself, here the build the steps run
+immutable:                    # optional globs; changing or deleting one that exists at the base is unmet
+  - migrations/*.sql          # adding a new one is fine
 ```
 
 A step with another key, no `name` or `run`, a bad `timeout_s` or a repeated name fails with its line. A missing file
-or an empty `verify:` list makes `squad evidence` exit 1 naming the file.
+or an empty `verify:` list makes `squad evidence` exit 1 naming the file. `protected:` and `immutable:` are lists of
+paths from the repo root, both empty by default (a value that is not a list fails with its line); `*` matches within one
+folder, `**` across folders, `?` one character. A run never edits the files that judge it: what they mean for the
+verdict is in [engine](engine.md#control-files).
 
 ## squad show: the applied config as one JSON object
 

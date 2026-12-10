@@ -1,6 +1,8 @@
 use crate::{wall_now, FileStore, SystemClock, STATE_DIR};
+use squad_core::cmds::record_path;
 use squad_core::config::{self, VerifyStep, STEP_TIMEOUT_S};
-use squad_core::json::{dumps, py_float, Value};
+use squad_core::json::{dumps, parse, py_float, Value};
+use squad_core::verdict::{proves_nothing_on_head, test_path};
 use squad_core::{iso, Engine};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -63,6 +65,11 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
     if steps.is_empty() {
         return Err(format!("{} lists no `verify:` steps", file.display()));
     }
+    let globs = |key: &str| {
+        config::path_globs(crate::yaml::node, &text, key)
+            .map_err(|e| e.in_file(file.display().to_string()).to_string())
+    };
+    let (protected, immutable) = (globs("protected")?, globs("immutable")?);
 
     let run = root.join(engine.pipeline(p).runs).join(task);
     let wt = run.join("worktree");
@@ -85,6 +92,55 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
     let state = fs::read_to_string(run.join("STATE.md"))
         .unwrap_or_default()
         .replace("\r\n", "\n");
+    let check = section(&state, "check");
+    let field = |k: &str| {
+        check
+            .lines()
+            .find_map(|l| l.strip_prefix(k).map(str::trim))
+            .filter(|v| !v.is_empty())
+    };
+    let files: Vec<&str> = field("files:")
+        .unwrap_or("")
+        .split([',', ' ', '\t'])
+        .filter(|f| !f.is_empty())
+        .collect();
+    let rules = format!("repos/{repo}.yaml");
+    let (mut failed, mut flagged) = (Vec::new(), Vec::new());
+    for (status, path) in statuses(&wt, &base)? {
+        let hit = |globs: &[String]| {
+            globs
+                .iter()
+                .find(|g| record_path(&path, std::slice::from_ref(g)))
+                .cloned()
+        };
+        if let Some(g) = hit(&protected) {
+            let detail = format!(
+                "`{path}` matches protected `{g}` in {rules}: a run never edits the CI, deploy or verify \
+                 config that judges it; revert it (git checkout {base} -- {path})"
+            );
+            failed.push(("protected", path.clone(), detail));
+        }
+        if let Some(g) = hit(&immutable).filter(|_| status != "A") {
+            let how = if status == "D" { "deleted" } else { "modified" };
+            let detail = format!(
+                "`{path}` matches immutable `{g}` in {rules} and exists at base, but was {how}: add a new file instead"
+            );
+            failed.push(("immutable", path.clone(), detail));
+        }
+        if status != "A" && (test_path(&path) || files.contains(&path.as_str())) {
+            if let Some(detail) = weakened(&wt, &base, &status, &path)? {
+                flagged.push(("tests", path.clone(), detail));
+            }
+        }
+    }
+    let gate_lines: Vec<String> = [("FAILED", &failed), ("FLAG", &flagged)]
+        .iter()
+        .flat_map(|(said, gs)| gs.iter().map(move |(g, _, d)| format!("- {said} {g}: {d}")))
+        .collect();
+    let gates = Value::Obj(vec![
+        ("failed".into(), Value::Arr(gates_of(&failed))),
+        ("flagged".into(), Value::Arr(gates_of(&flagged))),
+    ]);
     for old in ["evidence.json", "EVIDENCE.md"] {
         match fs::remove_file(run.join(old)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
@@ -139,37 +195,30 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
         ("diff_stat".into(), Value::str(&diff_stat)),
         ("porcelain".into(), Value::str(&porcelain)),
     ];
-    let check = section(&state, "check");
-    let field = |k: &str| {
-        check
-            .lines()
-            .find_map(|l| l.strip_prefix(k).map(str::trim))
-            .filter(|v| !v.is_empty())
-    };
     let check_line = match field("command:") {
         Some(cmd) => {
-            let files: Vec<&str> = field("files:")
-                .unwrap_or("")
-                .split([',', ' ', '\t'])
-                .filter(|f| !f.is_empty())
-                .collect();
             let (value, line) = check_run(cmd, &files, &wt, &run, &base)?;
             out.push(("check".into(), value));
             line
         }
         None => "- none: STATE.md has no `## check` with a `command:` line".into(),
     };
+    out.push(("gates".into(), gates));
 
     let json = run.join("evidence.json");
     fs::write(&json, dumps(&Value::Obj(out), Some(1)) + "\n")
         .map_err(|e| format!("{}: {e}", json.display()))?;
     let md = format!(
         "# Evidence: {task}\n\ngenerated {} by `squad evidence` · repo `{repo}` · base `{base}` · worktree `{}`\n\n\
-         ## Verify\n\nsource: `{}`\n\n{}\n\n## Check\n\n{check_line}\n",
+         ## Verify\n\nsource: `{}`\n\n{}\n\n## Check\n\n{check_line}\n\n## Control files\n\n{}\n",
         iso(wall_now()),
         wt.display(),
         file.display(),
         lines.join("\n"),
+        match gate_lines.is_empty() {
+            true => "- none: no protected, immutable or weakened test path in the diff".to_string(),
+            false => gate_lines.join("\n"),
+        },
     );
     fs::write(run.join("EVIDENCE.md"), md).map_err(|e| format!("EVIDENCE.md: {e}"))?;
     Ok(format!("{} written", json.display()))
@@ -184,6 +233,13 @@ fn check_run(
 ) -> Result<(Value, String), String> {
     let logs = run.join("check");
     fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+    let lock_file = run.join("check.lock");
+    let now = lock_of(cmd, files, wt)?;
+    let locked = match fs::read_to_string(&lock_file) {
+        Ok(t) => Some(parse(&t).ok().filter(|l| matches!(l, Value::Obj(_)))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", lock_file.display())),
+    };
     let tree = step(cmd, wt, &logs.join("tree.log"), STEP_TIMEOUT_S)?;
     let scratch = run.join("base");
     let scratch_s = scratch.to_string_lossy().into_owned();
@@ -195,7 +251,7 @@ fn check_run(
     drop_scratch();
     let head = git(wt, &["worktree", "add", "-q", "--detach", &scratch_s, base]).and_then(|_| {
         for f in files {
-            if f.starts_with('/') || f.split('/').any(|part| part == "..") {
+            if outside(f) {
                 return Err(format!("check file {f} is outside the worktree"));
             }
             let to = scratch.join(f);
@@ -207,6 +263,20 @@ fn check_run(
         step(cmd, &scratch, &run.join("check/base.log"), STEP_TIMEOUT_S)
     });
     drop_scratch();
+    let lock_changed: Vec<Value> = match &locked {
+        Some(Some(l)) => moved(l, &now).iter().map(|m| Value::str(m)).collect(),
+        Some(None) => vec![Value::str("check.lock unreadable")],
+        // ponytail: a deleted check.lock re-locks silently; keep a lock history beside it if a run ever deletes it.
+        None => {
+            let proved =
+                matches!(&head, Ok(h) if !proves_nothing_on_head(&Value::int(h.exit.into())));
+            if tree.exit == 0 && !tree.timed_out && proved {
+                fs::write(&lock_file, dumps(&now, Some(1)) + "\n")
+                    .map_err(|e| format!("{}: {e}", lock_file.display()))?;
+            }
+            Vec::new()
+        }
+    };
     let mut v = vec![
         ("command".to_string(), Value::str(cmd)),
         (
@@ -215,6 +285,7 @@ fn check_run(
         ),
         ("against".into(), Value::str(base)),
         ("tree_exit".into(), Value::int(tree.exit.into())),
+        ("lock_changed".into(), Value::Arr(lock_changed)),
     ];
     let base_said = match &head {
         Ok(h) => {
@@ -232,6 +303,119 @@ fn check_run(
         said(&tree, STEP_TIMEOUT_S)
     );
     Ok((Value::Obj(v), line))
+}
+
+fn outside(f: &str) -> bool {
+    f.starts_with('/') || f.split('/').any(|part| part == "..")
+}
+
+fn lock_of(cmd: &str, files: &[&str], wt: &Path) -> Result<Value, String> {
+    let mut digests = Vec::new();
+    for f in files.iter().filter(|f| !outside(f)) {
+        let blob = match wt.join(f).is_file() {
+            true => git(wt, &["hash-object", "--", f])?,
+            false => "missing".into(),
+        };
+        digests.push((f.to_string(), Value::Str(blob)));
+    }
+    Ok(Value::Obj(vec![
+        ("command".into(), Value::str(cmd)),
+        ("files".into(), Value::Obj(digests)),
+    ]))
+}
+
+fn moved(locked: &Value, now: &Value) -> Vec<String> {
+    let mut out: Vec<String> = match locked.get("command") == now.get("command") {
+        true => Vec::new(),
+        false => vec!["command".into()],
+    };
+    if let (Some(Value::Obj(was)), Some(is)) = (locked.get("files"), now.get("files")) {
+        out.extend(
+            was.iter()
+                .filter(|(f, d)| is.get(f) != Some(d))
+                .map(|(f, _)| f.clone()),
+        );
+    }
+    out
+}
+
+fn statuses(wt: &Path, base: &str) -> Result<Vec<(String, String)>, String> {
+    let tracked = git(wt, &["diff", "--name-status", "--no-renames", "-z", base])?;
+    let mut parts = tracked.split('\0').filter(|p| !p.is_empty());
+    let mut out = Vec::new();
+    while let (Some(st), Some(path)) = (parts.next(), parts.next()) {
+        out.push((st[..1].to_string(), path.to_string()));
+    }
+    let untracked = git(wt, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    out.extend(
+        untracked
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(|p| ("A".to_string(), p.to_string())),
+    );
+    Ok(out)
+}
+
+fn asserts(line: &str) -> bool {
+    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|w| w.starts_with("assert") || matches!(w, "expect" | "verify" | "should"))
+}
+
+fn weakened(wt: &Path, base: &str, status: &str, path: &str) -> Result<Option<String>, String> {
+    if status == "D" {
+        return Ok(Some(format!(
+            "test file `{path}` deleted: restore it and make it pass"
+        )));
+    }
+    let patch = git(wt, &["diff", base, "--", &format!(":(literal){path}")])?;
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    for l in patch.lines().skip_while(|l| !l.starts_with("@@")) {
+        if let Some(r) = l.strip_prefix('-') {
+            removed.push(r.trim());
+        } else if let Some(a) = l.strip_prefix('+') {
+            added.push(a.trim());
+        }
+    }
+    let count = |ls: &[&str]| ls.iter().filter(|l| asserts(l)).count();
+    let lost = count(&removed).saturating_sub(count(&added));
+    let gone: Vec<&&str> = removed
+        .iter()
+        .filter(|l| asserts(l) && !added.contains(l))
+        .collect();
+    Ok(match (lost, gone.first()) {
+        (0, None) => None,
+        (0, Some(first)) => Some(format!(
+            "{} existing assertion line(s) changed in `{path}`, first: {first}: restore it and fix the code",
+            gone.len()
+        )),
+        (n, _) => Some(format!(
+            "net {n} assertion line(s) removed from `{path}`: keep them and fix the code"
+        )),
+    })
+}
+
+fn gates_of(found: &[(&str, String, String)]) -> Vec<Value> {
+    let mut names: Vec<&str> = Vec::new();
+    for (g, _, _) in found {
+        if !names.contains(g) {
+            names.push(g);
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| {
+            let (files, details): (Vec<&str>, Vec<&str>) = found
+                .iter()
+                .filter(|(g, _, _)| *g == name)
+                .map(|(_, f, d)| (f.as_str(), d.as_str()))
+                .unzip();
+            Value::Obj(vec![
+                ("gate".into(), Value::str(name)),
+                ("file".into(), Value::Str(files.join(", "))),
+                ("detail".into(), Value::Str(details.join("; "))),
+            ])
+        })
+        .collect()
 }
 
 fn step_json(s: &VerifyStep, r: &Ran, log: &str) -> Value {

@@ -1003,6 +1003,16 @@ pub fn verify_steps(yaml: Yaml, text: &str) -> Result<Vec<VerifyStep>, ConfigErr
     Ok(steps)
 }
 
+pub fn path_globs(yaml: Yaml, text: &str, key: &str) -> Result<Vec<String>, ConfigError> {
+    match fields(checked(yaml, text)?, 1, "the document")?
+        .into_iter()
+        .find(|(_, k, _)| k == key)
+    {
+        Some((no, _, v)) => plain(items(v, no, key)?),
+        None => Ok(Vec::new()),
+    }
+}
+
 fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
     let mut a = Agent::default();
     for (no, k, v) in fields(v, no, "spec.agent")? {
@@ -1691,5 +1701,17 @@ mod verify_steps_tests {
             let e = verify_steps(doc, text).unwrap_err();
             assert_eq!((e.line, e.msg.as_str()), (line, msg), "{text}");
         }
+    }
+
+    #[test]
+    fn path_globs_default_to_empty_and_must_be_a_list() {
+        let text = "verify:\n  - name: a\n    run: x\nprotected:\n  - ci/**\n  - deploy/**\n";
+        assert_eq!(
+            path_globs(doc, text, "protected"),
+            Ok(vec!["ci/**".to_string(), "deploy/**".to_string()])
+        );
+        assert_eq!(path_globs(doc, text, "immutable"), Ok(Vec::new()));
+        let e = path_globs(doc, "immutable: x\n", "immutable").unwrap_err();
+        assert_eq!((e.line, e.msg.as_str()), (1, "immutable must be a list"));
     }
 }
