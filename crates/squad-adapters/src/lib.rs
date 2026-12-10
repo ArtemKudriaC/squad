@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub mod board;
 pub mod builtin;
+pub mod card_prompt;
 pub mod desk;
 pub mod doctor;
 pub mod forge;

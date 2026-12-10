@@ -1,4 +1,4 @@
-use crate::{wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use crate::{card_prompt, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
 use squad_core::json::{dumps, Value};
@@ -23,6 +23,24 @@ struct Worker<'a> {
     key: &'a str,
     dispatch: String,
     task: String,
+}
+
+pub fn print_prompt(root: &Path, p: &str, key: &str) -> ExitCode {
+    let engine = Engine {
+        store: FileStore::new(root.join(STATE_DIR)),
+        clock: SystemClock,
+        yaml: crate::yaml::node,
+    };
+    match card_prompt::read(&engine, p, key) {
+        Ok(card) => {
+            println!("{}", card_prompt::prompt(&engine, p, key, &card));
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("squad work: {p}/{key}: {why}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
