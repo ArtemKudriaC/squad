@@ -596,8 +596,8 @@ its `SQUAD_DISPATCH` and `SQUAD_ATTEMPT`. The binary names no pipeline path: the
 gets and must give back is written down once as `squad.harness/v1-draft` in [harness.md](harness.md);
 `squad harness check <p>` runs the project's worker against a throwaway card and names each point it keeps or breaks.
 
-`squad ship <p> <run>` opens the merge request for a passed run, inside squad (a port of the Python ship script;
-the merge decision and the CI wait are not part of it, and nothing in squad merges). The run is
+`squad ship <p> <run>` opens or updates the merge request for a passed run, waits for its CI and merges it when the
+repo's `merge:` rules allow it, inside squad (a port of the Python ship script and its merge policy). The run is
 `<pipeline.runs>/<run>/` with its `verdict.json` (overall must let it ship), `STATE.md` and the change uncommitted in
 `worktree/`; the card is the one whose `<p>/workers/<key>.json` has `task_id` `<run>`. It stages the worktree in a
 throwaway index and refuses, before anything moves, a tree with no change, a secret file name (`.env`, keys,
@@ -611,12 +611,51 @@ watch` (a medium or high `## risk`, and the verdict's `not_verified`) and `## De
 starts like a GitLab quick action (`/` and a word not followed by another `/`, such as `/merge`) escaped, code blocks
 included, and an `@name` outside a code block in backticks. An open request on the
 branch (`glab api` or `gh api`) is reused instead of opening another. `SHIPPED.json` (`squad.shipped/v1`: `branch`,
-`commit`, `target`, `mr_url`) is written before the push and again with the URL; a second call with its `mr_url`
-prints it again and pushes nothing (a fix round is a later step), and a call whose commit is recorded but whose
-worktree changed since is refused. One call at a time per run (a lock on the run directory). Error text carries no
-`user:password@` of a URL. The URL goes on the
-worker record as `mr_url` (the status stays, through the fence on `task_id`), and is printed. Exit 0, or 1 with the
-reason; 2 for usage.
+`commit`, `target`, `mr_url`) is written before the push and again with the URL. A second call with its `mr_url` and an
+unchanged worktree pushes nothing; one whose worktree changed since (a fix round) commits the new tree on top of the
+recorded commit, pushes it to the same branch and records the new `commit`, so the same request shows the change. A
+call whose commit is recorded with no request yet and whose worktree changed since is refused. A run whose verdict no
+longer passes but whose request is open skips the open step and goes straight to the decision below. One call at a
+time per run (a lock on the run directory). Error text carries no `user:password@` of a URL. The URL goes on the
+worker record as `mr_url` (the status stays, through the fence on `task_id`).
+
+Then the merge decision, in this order; the first rule that fails holds the merge and the request stays open:
+
+0. A run whose `SHIPPED.json` already says `merge_state: merged` stays merged; squad asks the forge nothing more.
+1. `<state>/<p>/repos/<repo>.yaml` has a `merge:` block ([config](config.md#merge-rules-when-squad-ship-merges-by-itself));
+   with none, squad merges nothing. The repo is the worker record's `repo`, else the card's.
+2. The verdict is `met` (or `all-met`); `met-with-unverified` and `unmet` wait for a person.
+3. The origin's namespace (the first part of its path, `team` in `https://forge.example/team/app.git`) is in
+   `merge.owners`. A company namespace is never listed, so its runs never merge by themselves.
+4. No changed file matches `merge.hold`: the files `git diff --name-only --no-renames` lists from the worktree's `HEAD`
+   to the shipped commit, and from the commit's merge base with `origin/<target>` when `SHIPPED.json` names a target,
+   so a file committed inside the worktree still counts.
+5. The run's `STATE.md` `## risk` level (`low`, `medium`, `high`; missing or unknown counts as `high`) is at most
+   `merge.max_risk`.
+6. CI on the shipped commit: squad reads the checks every 10 s for up to `merge.ci_timeout_s`. A red check holds at
+   once, whatever `ci_required` says (`CI red: <names>`). CI counts as passed when two reads in a row show the same
+   green checks (so a check that registers after the first read is still waited for), or a green read at the time
+   limit; with `ci_required: false`, no check at all counts as passed the same way. At the time limit a check still
+   running holds (`CI not finished in <n> s: <names>`), no check holds when `ci_required` is true
+   (`CI required, none reported in <n> s`), and a forge that cannot be read holds whatever `ci_required` says
+   (`CI could not be read in <n> s`).
+7. The merge itself, pinned to the shipped commit; a refusal holds with `the merge failed: <forge error>`.
+
+The CI read and the merge go through the forge adapter (`SQUAD_FORGE_COMMAND`, else `spec.pipeline.forge`) with two
+`squad.adapter/v1` ops: `ci-checks` (`cwd`: the worktree, `url`, `sha`) answers
+`{"checks": [{"name": "build", "state": "green"|"pending"|"red"}]}`, any other state counting as red; `merge` (`cwd`,
+`url`, `sha`) answers exit 0 when merged, else `{"error": "<text>"}`. With no adapter (the built-in pipeline) squad asks
+the forge itself: GitLab commit statuses through `glab api` (`success`, `skipped`, `manual` green; `failed`, `canceled`
+red unless the job has `allow_failure`; the rest running) and `glab mr merge <url> --squash --yes --sha <commit>`;
+GitHub check runs and commit statuses through `gh api` and `gh pr merge <url> --rebase --delete-branch
+--match-head-commit <commit>`. A read that returns a full page of 100 checks (or a `total_count` above the rows it holds) counts as a forge that
+cannot be read, so a check past the first page can never let a merge through. The forge token is the
+one gh or glab already holds; squad stores none.
+
+The result goes into `SHIPPED.json` as `merge_state` (`merged` or `held`) and `merge_why` (harness.md), written to a
+side file and renamed over it. It prints the
+URL, then `merged` or `not merged: <why>`, and exits 0; 1 with the reason when the request could not be opened or
+updated; 2 for usage.
 
 A start (Python's `_start_cards`):
 
@@ -783,7 +822,7 @@ subcommand moves behind the Engine API. `Clock` is already the target port (wall
 | Executor | `capabilities` (network egress allowlist, declared secret references), `open` (secrets injected at run time, a forge credential refused), `close` | a git worktree plus bwrap on Linux or the macOS jail | `queue::Launch` (the worktree side) |
 | AgentRunner | `run(spec, workspace env, resume session)` streams `AgentEvent`s (started with the session id, progress, cost, text) and returns the exit code | Claude Code; it reports transcript growth as its progress signal | `queue::Launch`, `cmds::Ops::transcript` |
 | Verifier | `verify(task id, named commands, env)` gives a `squad.verdict/v1` JSON; the env is the whole env, nothing inherited | the default pipeline's `bin/evidence` and `bin/verdict-json`, in a clean env | `queue::Forge::run_file` (it reads the verdict file) |
-| Forge | `open_merge_request`, `state`; there is no merge method, by design: a merge is the owner's or the forge's own rule | GitHub and GitLab, as the default pipeline's `bin/ship-run` does today | `queue::Forge` |
+| Forge | `open_merge_request`, `state`; there is no merge method on the port, by design: only `squad ship` merges, in the adapters, under the repo's `merge:` rules | GitHub and GitLab, as the default pipeline's `bin/ship-run` does today | `queue::Forge` |
 | Notifier | `reply(source, text)`: the answer goes to the work item's own source | inbox and board | none: `cmds` writes the inbox and board directly |
 | Store | `get`, `put_if` (compare-and-set on a version; a stale expect is refused and nothing is written; a put is whole or not at all), `append_event`, `list`, `lock` (one writer per project) | files under the state dir (`run.lock` per project) | `engine::Store` |
 | Clock | `now`, `mono`, `sleep` | the system clock | the same trait |
@@ -822,7 +861,7 @@ now: text or JSON, and an exit code, the Python contract). `Engine` implements `
 `ApiError::Unimplemented(<name>)` today. A flag with no value fails before the call, as Python's `opt` does: `squad: <flag> needs a value`, exit 1. `tests/subcommands.txt` lists the subcommands; the `api!` list in
 `api.rs` makes both the methods and `SUBCOMMANDS` from one table, and `crates/squad-fakes/tests/api.rs` checks the
 two lists are equal and that each method answers with its own name. `squad config <project>`, `squad show <project>
---json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad evidence <p> <task_id>`, `squad work <p> <key>`, `squad run-info <p> <key> --json` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
+--json`, `squad sources <project> --json`, `squad verdict <p> <task_id>`, `squad evidence <p> <task_id>`, `squad work <p> <key>`, `squad ship <p> <run>`, `squad run-info <p> <key> --json` and `squad harness check <p>` run in `main.rs` outside the list (`intake` and `tracker` are in the list, served by the Intake adapter); the Python forms `thread`, `config` with no project and `config --max-workers` are gone.
 
 `queue` and `decide` are ported behind their `Api` methods: `owner::Front` holds the Engine, the `Desk` port (the
 runs, the Forge adapter's `mr-info` and `mr-description`, the forge actions, queue cards, the runner's
@@ -877,7 +916,8 @@ The owner's message to a project with no lead waits in the coordinator's `inbox/
   reads every project's running workers today to find a touches overlap; under namespaces core reads the index and
   nothing else of another project.
 - A project's merge rules are its own. A corporate project sets every risk to `owner` (`Project::owner_merges_only`),
-  and the Forge port has no merge method, so no merge happens in the forge without the owner.
+  and the Forge port has no merge method; `squad ship` merges only a repo whose `merge:` block names the namespace in
+  `owners`, so a company repo never merges without the owner.
 - Secrets are references per project; the Executor injects their values at run time and never a forge credential.
 
 ## Plan: the squad-d daemon

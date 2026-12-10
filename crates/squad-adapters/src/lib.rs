@@ -29,6 +29,7 @@ pub mod ops;
 pub mod secrets;
 pub mod services;
 pub mod setup;
+pub mod ship;
 pub mod yaml;
 
 pub const STATE_DIR: &str = ".claude/squad";
@@ -681,7 +682,7 @@ impl AdapterForge {
         &self,
         repo: Option<&str>,
         op: &str,
-        field: (&str, Value),
+        more: Vec<(&str, Value)>,
     ) -> Option<(Option<i32>, Value)> {
         let cmd = self
             .command
@@ -697,7 +698,7 @@ impl AdapterForge {
             let cwd = self.root.parent().unwrap_or(&self.root).join(repo);
             ask.push(("cwd".into(), Value::str(&cwd.to_string_lossy())));
         }
-        ask.push((field.0.into(), field.1));
+        ask.extend(more.into_iter().map(|(k, v)| (k.to_string(), v)));
         let ask = Value::Obj(ask);
         let mut child = Command::new(argv.next()?)
             .args(argv)
@@ -736,8 +737,12 @@ impl AdapterForge {
         self.root.parent().unwrap_or(&self.root).join(repo)
     }
 
+    pub fn call(&self, op: &str, fields: Vec<(&str, Value)>) -> Option<(Option<i32>, Value)> {
+        self.ask(None, op, fields)
+    }
+
     pub fn answer(&self, op: &str, repo: &str, url: &str) -> Option<Value> {
-        match self.ask(Some(repo), op, ("url", Value::str(url)))? {
+        match self.ask(Some(repo), op, vec![("url", Value::str(url))])? {
             (Some(0), answer) => Some(answer),
             _ => None,
         }
@@ -756,7 +761,7 @@ const UNKNOWN_OP: i32 = 2;
 
 impl Forge for AdapterForge {
     fn mr_state(&self, repo: &str, url: &str) -> Option<String> {
-        match self.ask(Some(repo), "mr-state", ("url", Value::str(url)))? {
+        match self.ask(Some(repo), "mr-state", vec![("url", Value::str(url))])? {
             (Some(0), answer) => answer.get("state")?.as_str().map(String::from),
             _ => None,
         }
@@ -769,12 +774,12 @@ impl Forge for AdapterForge {
             return out;
         }
         let urls = Value::Arr(asks.iter().map(|(_, u)| Value::str(u)).collect());
-        let answer = match self.ask(None, "mr-states", ("urls", urls)) {
+        let answer = match self.ask(None, "mr-states", vec![("urls", urls)]) {
             Some((Some(UNKNOWN_OP), _)) => {
                 for (repo, url) in asks.into_iter().take(limit) {
                     out.sent += 1;
                     let Some((code, answer)) =
-                        self.ask(Some(repo), "mr-state", ("url", Value::str(url)))
+                        self.ask(Some(repo), "mr-state", vec![("url", Value::str(url))])
                     else {
                         continue;
                     };

@@ -131,7 +131,15 @@ write; a `## ` line inside a fenced code block does not end a section. squad rea
 ### The merge request
 
 A harness that opened one writes `SHIPPED.json` and puts the same URL on the record as `mr_url`; squad follows it until
-it merges or closes. One that opened none writes neither. squad never merges, and a harness must not either.
+it merges or closes. One that opened none writes neither. A harness never merges: only `squad ship` does, under the
+repo's `merge:` rules ([config](config.md#merge-rules-when-squad-ship-merges-by-itself)).
+
+`squad ship` adds two fields to `SHIPPED.json` each time it runs, so the shipped record says what became of the merge:
+
+| field | value |
+|---|---|
+| `merge_state` | `merged` when squad merged it; `held` when the request stays open for a person |
+| `merge_why` | empty when merged; else one line naming the rule that held it, such as `CI red: build` or `risk medium is above merge.max_risk low` |
 
 ### The worker record at the end
 

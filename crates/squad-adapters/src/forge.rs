@@ -139,6 +139,91 @@ impl CliForge {
     }
 }
 
+const CI_PAGE: usize = 100;
+
+impl CliForge {
+    pub fn checks(&self, origin: &str, sha: &str) -> Option<Vec<(String, String)>> {
+        let (host, path) = forge_id(origin);
+        let rows = |v: Option<&Value>, total: Option<&Value>| match v {
+            Some(Value::Arr(a))
+                if a.len() < CI_PAGE
+                    && total.and_then(Value::as_f64).unwrap_or(0.0) <= a.len() as f64 =>
+            {
+                Some(a.clone())
+            }
+            _ => None,
+        };
+        let name = |c: &Value, k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        match self.kind {
+            Kind::Gitlab => {
+                let query = format!(
+                    "projects/{}/repository/commits/{sha}/statuses?per_page=100",
+                    encode(&path)
+                );
+                let found = parse(&self.cli(&["api", "--hostname", &host, &query]).ok()?).ok()?;
+                let state = |c: &Value| match name(c, "status").as_str() {
+                    "success" | "skipped" | "manual" => "green",
+                    "failed" | "canceled" if c.get("allow_failure") == Some(&Value::Bool(true)) => {
+                        "green"
+                    }
+                    "failed" | "canceled" => "red",
+                    _ => "pending",
+                };
+                let found = rows(Some(&found), None)?;
+                Some(
+                    found
+                        .iter()
+                        .map(|c| (name(c, "name"), state(c).into()))
+                        .collect(),
+                )
+            }
+            Kind::Github => {
+                let query = format!("repos/{path}/commits/{sha}/check-runs?per_page=100");
+                let found = parse(&self.cli(&["api", "--hostname", &host, &query]).ok()?).ok()?;
+                let state = |c: &Value| match (
+                    name(c, "status").as_str(),
+                    name(c, "conclusion").as_str(),
+                ) {
+                    (s, _) if s != "completed" => "pending",
+                    (_, "success" | "neutral" | "skipped") => "green",
+                    _ => "red",
+                };
+                let query = format!("repos/{path}/commits/{sha}/status");
+                let legacy = parse(&self.cli(&["api", "--hostname", &host, &query]).ok()?).ok()?;
+                let old = |c: &Value| match name(c, "state").as_str() {
+                    "success" => "green",
+                    "pending" => "pending",
+                    _ => "red",
+                };
+                let runs = rows(found.get("check_runs"), found.get("total_count"))?;
+                let statuses = rows(legacy.get("statuses"), legacy.get("total_count"))?;
+                let mut out: Vec<(String, String)> = runs
+                    .iter()
+                    .map(|c| (name(c, "name"), state(c).into()))
+                    .collect();
+                out.extend(statuses.iter().map(|c| (name(c, "context"), old(c).into())));
+                Some(out)
+            }
+        }
+    }
+
+    pub fn merge(&self, url: &str, sha: &str) -> Result<(), String> {
+        let args = match self.kind {
+            Kind::Gitlab => vec!["mr", "merge", url, "--squash", "--yes", "--sha", sha],
+            Kind::Github => vec![
+                "pr",
+                "merge",
+                url,
+                "--rebase",
+                "--delete-branch",
+                "--match-head-commit",
+                sha,
+            ],
+        };
+        self.cli(&args).map(|_| ())
+    }
+}
+
 impl Forge for CliForge {
     fn open_merge_request(&self, spec: &MergeRequestSpec) -> Result<MergeRequest, String> {
         let (branch, title, body) = (&spec.branch, &spec.title, &spec.body);
@@ -217,7 +302,7 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-fn forge_id(origin: &str) -> (String, String) {
+pub(crate) fn forge_id(origin: &str) -> (String, String) {
     let s = origin.trim().to_lowercase();
     let s = s.split_once("://").map_or(s.as_str(), |(_, rest)| rest);
     let s = s.trim_end_matches('/');
@@ -385,6 +470,57 @@ fn kind_of(g: &Git, origin: &str) -> Result<Kind, String> {
     }
 }
 
+pub(crate) fn origin_of(wt: &Path, path: &OsStr) -> Result<String, String> {
+    let g = Git {
+        dir: wt,
+        path,
+        index: None,
+    };
+    g.run(&["config", "--get", "remote.origin.url"])
+        .map_err(|_| "this repo has no origin".to_string())
+}
+
+pub(crate) fn cli_at(wt: &Path, path: &OsStr, origin: &str) -> Result<CliForge, String> {
+    let g = Git {
+        dir: wt,
+        path,
+        index: None,
+    };
+    Ok(CliForge {
+        dir: wt.to_path_buf(),
+        kind: kind_of(&g, origin)?,
+        path: path.to_owned(),
+    })
+}
+
+pub(crate) fn changed(
+    wt: &Path,
+    path: &OsStr,
+    commit: &str,
+    target: &str,
+) -> Result<Vec<String>, String> {
+    let g = Git {
+        dir: wt,
+        path,
+        index: None,
+    };
+    let mut bases = vec!["HEAD".to_string()];
+    if !target.is_empty() {
+        let main = format!("refs/remotes/origin/{target}");
+        if let Ok(base) = g.run(&["merge-base", commit, &main]) {
+            bases.push(base);
+        }
+    }
+    let mut names = Vec::new();
+    for base in bases {
+        let found = g.run(&["diff", "--name-only", "--no-renames", &base, commit])?;
+        names.extend(found.lines().map(String::from));
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
 fn free_branch(g: &Git, stem: &str) -> Result<String, String> {
     for n in 1.. {
         let name = match n {
@@ -458,11 +594,10 @@ pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<String, 
         Ok(url.to_string())
     };
     let url = field(&shipped, "mr_url");
-    if !url.is_empty() {
-        // ponytail: a change made after the request opened is not pushed; ceiling: fix rounds are a later card.
+    let wt = dir.join("worktree");
+    if !url.is_empty() && !wt.is_dir() {
         return record(&url);
     }
-    let wt = dir.join("worktree");
     if !wt.is_dir() {
         return Err(format!("{} is gone", wt.display()));
     }
@@ -474,27 +609,50 @@ pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<String, 
     let origin = g
         .run(&["config", "--get", "remote.origin.url"])
         .map_err(|_| "this repo has no origin to push to".to_string())?;
-    let kind = kind_of(&g, &origin)?;
     let tree = staged_tree(&wt, path, &dir)?;
     let head = g.run(&["rev-parse", "HEAD"])?;
     if tree == g.run(&["rev-parse", "HEAD^{tree}"])? {
+        if !url.is_empty() {
+            return record(&url);
+        }
         return Err("the worktree holds no change to ship".into());
     }
     let title = ship_title(&read("STATE.md"), card_title);
+    let message = format!(
+        "{title}\n\nRun {run_id}, verdict {overall}.\n\nRun: {run_id}\nSquad-Card: {p}/{key}"
+    );
     let commit = match field(&shipped, "commit") {
-        c if c.is_empty() => {
-            let message = format!(
-                "{title}\n\nRun {run_id}, verdict {overall}.\n\nRun: {run_id}\nSquad-Card: {p}/{key}"
-            );
-            g.run(&["commit-tree", &tree, "-p", &head, "-m", &message])?
-        }
+        c if c.is_empty() => g.run(&["commit-tree", &tree, "-p", &head, "-m", &message])?,
         c if g.run(&["rev-parse", &format!("{c}^{{tree}}")]).ok() == Some(tree.clone()) => c,
+        c if !url.is_empty() => g.run(&["commit-tree", &tree, "-p", &c, "-m", &message])?,
         c => {
             return Err(format!(
-            "the worktree changed since commit {c} was shipped; a fix round is not supported yet"
+            "the worktree changed since commit {c} was shipped, and no merge request holds it yet"
         ))
         }
     };
+    if !url.is_empty() {
+        if commit != field(&shipped, "commit") {
+            let branch = field(&shipped, "branch");
+            if branch.is_empty() {
+                return Err(format!(
+                    "{} names no branch to update",
+                    shipped_file.display()
+                ));
+            }
+            g.run(&[
+                "push",
+                "-q",
+                "origin",
+                &format!("{commit}:refs/heads/{branch}"),
+            ])?;
+            shipped.set("commit", Value::str(&commit));
+            shipped.set("ts", Value::str(&iso(wall_now())));
+            write_json(&shipped_file, &shipped)?;
+        }
+        return record(&url);
+    }
+    let kind = kind_of(&g, &origin)?;
     let stat = g.run(&["diff", "--stat", &head, &commit])?;
     let state = read("STATE.md");
     let body = describe(&Shipment {

@@ -1063,6 +1063,66 @@ pub fn path_globs(yaml: Yaml, text: &str, key: &str) -> Result<Vec<String>, Conf
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MergeRules {
+    pub owners: Vec<String>,
+    pub max_risk: String,
+    pub hold: Vec<String>,
+    pub ci_required: bool,
+    pub ci_timeout_s: u64,
+}
+
+pub const RISKS: [&str; 3] = ["low", "medium", "high"];
+pub const CI_TIMEOUT_S: u64 = 1200;
+
+pub fn merge_rules(yaml: Yaml, text: &str) -> Result<Option<MergeRules>, ConfigError> {
+    let Some((no, v)) = fields(checked(yaml, text)?, 1, "the document")?
+        .into_iter()
+        .find_map(|(no, k, v)| (k == "merge").then_some((no, v)))
+    else {
+        return Ok(None);
+    };
+    let mut r = MergeRules {
+        owners: Vec::new(),
+        max_risk: "low".into(),
+        hold: Vec::new(),
+        ci_required: true,
+        ci_timeout_s: CI_TIMEOUT_S,
+    };
+    for (no, k, v) in fields(v, no, "merge")? {
+        let at = format!("merge.{k}");
+        match k.as_str() {
+            "owners" => r.owners = plain(items(v, no, &at)?)?,
+            "hold" => r.hold = plain(items(v, no, &at)?)?,
+            "max_risk" => {
+                r.max_risk = bare(v, no, &at)?;
+                if !RISKS.contains(&r.max_risk.as_str()) {
+                    return fail(
+                        no,
+                        format!("{at} is {}, not low, medium or high", r.max_risk),
+                    );
+                }
+            }
+            "ci_required" => {
+                r.ci_required = match bare(v, no, &at)?.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    t => return fail(no, format!("{at} is {t}, not true or false")),
+                }
+            }
+            "ci_timeout_s" => {
+                let t = bare(v, no, &at)?;
+                r.ci_timeout_s = match t.parse::<u64>() {
+                    Ok(n) if n > 0 => n,
+                    _ => return fail(no, format!("{at} is {t}, not a whole number above 0")),
+                }
+            }
+            _ => return fail(no, format!("unknown key {at}")),
+        }
+    }
+    Ok(Some(r))
+}
+
 fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
     let mut a = Agent::default();
     for (no, k, v) in fields(v, no, "spec.agent")? {
@@ -1763,5 +1823,56 @@ mod verify_steps_tests {
         assert_eq!(path_globs(doc, text, "immutable"), Ok(Vec::new()));
         let e = path_globs(doc, "immutable: x\n", "immutable").unwrap_err();
         assert_eq!((e.line, e.msg.as_str()), (1, "immutable must be a list"));
+    }
+
+    #[test]
+    fn merge_rules_default_to_none_and_to_safe_values_and_name_a_bad_line() {
+        assert_eq!(
+            merge_rules(doc, "verify:\n  - name: a\n    run: x\n"),
+            Ok(None)
+        );
+        let r = merge_rules(doc, "merge:\n  owners: [team]\n")
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.owners, vec!["team".to_string()]);
+        assert_eq!(
+            (r.max_risk.as_str(), r.ci_required, r.ci_timeout_s),
+            ("low", true, CI_TIMEOUT_S)
+        );
+        assert!(r.hold.is_empty());
+        let text = "merge:\n  owners:\n    - a\n  max_risk: high\n  hold: [db/**]\n  ci_required: false\n  ci_timeout_s: 5\n";
+        let r = merge_rules(doc, text).unwrap().unwrap();
+        assert_eq!(
+            r,
+            MergeRules {
+                owners: vec!["a".into()],
+                max_risk: "high".into(),
+                hold: vec!["db/**".into()],
+                ci_required: false,
+                ci_timeout_s: 5,
+            }
+        );
+        for (text, line, msg) in [
+            (
+                "merge:\n  max_risk: huge\n",
+                2,
+                "merge.max_risk is huge, not low, medium or high",
+            ),
+            (
+                "merge:\n  ci_required: yes\n",
+                2,
+                "merge.ci_required is yes, not true or false",
+            ),
+            (
+                "merge:\n  ci_timeout_s: 0\n",
+                2,
+                "merge.ci_timeout_s is 0, not a whole number above 0",
+            ),
+            ("merge:\n  auto: true\n", 2, "unknown key merge.auto"),
+            ("merge: x\n", 1, "merge must be a mapping"),
+        ] {
+            let e = merge_rules(doc, text).unwrap_err();
+            assert_eq!((e.line, e.msg.as_str()), (line, msg), "{text}");
+        }
     }
 }
