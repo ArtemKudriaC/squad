@@ -212,9 +212,31 @@ detached worktree `<run>/base/` with the `files:` copied in (a path outside the 
 `evidence.json` holds `repo`, `task_id`, `generated`, `worktree`, `tested_sha` (`base`, `head`), `done_condition`
 (STATE.md's section), `steps` (each `label`, `command`, `exit`, `status` `ok`, `failed` or `timed out`, `log` relative
 to the run, `secs`, `timeout_s`, `timed_out`), `check` (`command`, `files`, `against` the base, `tree_exit`,
-`head_exit`), `changed`, `diff_stat` and `porcelain` against the base: the fields `squad verdict` reads, no new one.
-A rerun first removes the run's old `evidence.json` and `EVIDENCE.md`. `EVIDENCE.md` gets one line per step and one for the check; `squad verdict` then adds its table. It prints the
-`evidence.json` path and exits 0 with red steps too (the verdict judges them); a bad argument exits 2.
+`head_exit`, `lock_changed`), `changed`, `diff_stat`, `porcelain` against the base and `gates` (`failed`, `flagged`,
+each `gate`, `file`, `detail`; see [Control files](#control-files)): the fields `squad verdict` reads.
+A rerun first removes the run's old `evidence.json` and `EVIDENCE.md`. `EVIDENCE.md` gets one line per step, one for the
+check and one per control-file finding under `## Control files`; `squad verdict` then adds its table.
+It prints the `evidence.json` path and exits 0 with red steps too (the verdict judges them); a bad argument exits 2.
+
+### Control files
+
+A run never edits the files that judge it, and squad catches it without a model, as the default pipeline's
+`bin/diff-gates` does. Before any step runs, `squad evidence` compares every path the tree changed against the base
+(tracked changes and untracked files) with the repo file's `protected:` and `immutable:` globs
+([config](config.md#per-repo-checks-the-built-in-workers-repo-file)) and with the run's check:
+
+| finding | when | in `gates` | verdict |
+|---|---|---|---|
+| `protected` | a changed, added or deleted path matches a `protected:` glob (CI, deploy, the verify config) | `failed`, naming the path and the glob | `gate:protected` UNMET |
+| `immutable` | a path that exists at the base matches an `immutable:` glob and was modified or deleted; adding one is fine | `failed`, naming the path and the glob | `gate:immutable` UNMET |
+| `tests` | a test path (the verdict's test-path rule) or a `## check` file lost assertion lines on balance, changed an existing one (a line with a word starting `assert`, or `expect`, `verify`, `should`, gone and not re-added word for word), or was deleted | `flagged` | `gate:tests` not-verified (`owner-taste:gate-tests`): reported to the owner |
+
+Several paths under one finding share one entry: their paths joined with `, `, their details with `; `. The `## check`
+locks once it proves itself (green on the tree, red on the base with an exit other than 0, 124, 126, 127): `<run>/check.lock` keeps the
+command and each `files:` entry's git blob id. On every later run a different command, or a locked file whose content
+changed or that left the list, is named in `check.lock_changed` (a lock that is not a JSON object: `check.lock unreadable`), and the verdict's `check` criterion is UNMET whatever
+the exits say. A file added to `files:` after the lock is not locked. Evidence without `gates` or `lock_changed` judges
+as before.
 
 ## Verdict
 
@@ -233,7 +255,7 @@ argument exits 2. `--also` names another repo the task changed: the verdict then
 | criterion | MET | not-verified (its class) | UNMET |
 |---|---|---|---|
 | `verify` | every step exited 0 | a red step the latest review answer rules `- <label>: not a defect` or `pre-existing` on a line of its own; a step that never ran is its own `verify:<label>`, classed only by its `manual_class` | a red step not so ruled; no steps at all with no class |
-| `check` | green on the tree, red on HEAD (an exit other than none, 0, 124, 126, 127); no check and the diff is tests only; no check and an empty diff on record | no check and `no-check: <class> <why>` in the done_condition or STATE.md; a bug fix (`bug_fix`) with `fail_to_pass_skip` (`owner-taste:bug-no-unit-test`), or whose HEAD failed to build or set up (`owner-taste:bug-base-build-error`, `-setup-error`) | anything else; a bug fix must have a check, red on HEAD for a real reason |
+| `check` | green on the tree, red on HEAD (an exit other than none, 0, 124, 126, 127); no check and the diff is tests only; no check and an empty diff on record | no check and `no-check: <class> <why>` in the done_condition or STATE.md; a bug fix (`bug_fix`) with `fail_to_pass_skip` (`owner-taste:bug-no-unit-test`), or whose HEAD failed to build or set up (`owner-taste:bug-base-build-error`, `-setup-error`) | `check.lock_changed` names anything (the check changed after it was locked); anything else; a bug fix must have a check, red on HEAD for a real reason |
 | `adversarial-review` | no diff; the latest answer's last `open:` says `none` (on the line or as a lone bullet) | | no answer with a diff; no `open:` line; any item under it (bullet, number or bare line, to a blank line or a code fence) |
 | `runtime` (evidence has `runtime` and the diff changes more than tests, docs, repo meta or CI config) | a `[runtime]` step green; `none` gives the repo's no-runtime reason | no `[runtime]` step (`owner-taste:no-runtime`) | (a red one fails `verify`) |
 | `ui` (evidence `ui.files`) | shots and UI test present, the critic did not say FAIL, BLOCKED or TASTE | `needs_owner` led by a class; critic TASTE or a FAIL naming no `[defect]` (`owner-taste:design-critic`); BLOCKED (`owner-taste:design-critic-blocked`) | `missing` items; a critic FAIL with a `[defect]` line |

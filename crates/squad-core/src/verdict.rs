@@ -156,7 +156,7 @@ fn path_dirs(p: &str) -> impl Iterator<Item = &str> {
         .flat_map(|d| d.split('/'))
 }
 
-fn test_path(p: &str) -> bool {
+pub fn test_path(p: &str) -> bool {
     let f = path_file(p);
     path_dirs(p).any(|d| {
         matches!(d, "test" | "tests" | "__tests__" | "spec" | "e2e") || d.ends_with("Tests")
@@ -297,7 +297,7 @@ fn num(v: &Value) -> Option<f64> {
     }
 }
 
-fn proves_nothing_on_head(exit: &Value) -> bool {
+pub fn proves_nothing_on_head(exit: &Value) -> bool {
     *exit == Value::Null || num(exit).is_some_and(|n| [0.0, 124.0, 126.0, 127.0].contains(&n))
 }
 
@@ -425,7 +425,19 @@ impl Tally<'_> {
         let red_to_green = format!("green on the tree, red on {against} (exit {head})");
         let not_red =
             format!("tree exit {tree} (must be 0), HEAD exit {head} (must be a real red)");
-        if field(ev, "bug_fix").truthy() {
+        let moved: Vec<String> = chk
+            .map_or(&[][..], |c| list(c, "lock_changed"))
+            .iter()
+            .map(py_str)
+            .collect();
+        if !moved.is_empty() {
+            let why = format!(
+                "the check changed after it was locked ({}, see the run's check.lock): restore the locked \
+                command and files, a run never loosens the check that judges it",
+                moved.join(", ")
+            );
+            self.unmet("check", why);
+        } else if field(ev, "bug_fix").truthy() {
             let kind = c("head_failure_kind").as_str().unwrap_or("");
             let detail = |default: &str| or(c("head_failure_detail"), default);
             let confirm = "rather than failing an assertion; confirm this proves the bug on base?";
