@@ -5,6 +5,12 @@ is its Rust rewrite. ai-core is no longer needed to run squad: a repo with only 
 the built-in pipeline (`pipeline: builtin`, see [config.md](../config.md)). This file is the one place in the docs
 that names ai-core, so a reader who does not use it can skip it.
 
+## Current state (2026-12-10)
+
+ai-core stays on its own worker, `bin/drain`, and keeps its own merge rules, `bin/ship-run` with `merge-policy.json`.
+It is not moving to `squad work`: the built-in worker opens its own pull request and never hands shipping back to a
+harness ship command. `squad ship` and the `merge:` block in [config.md](../config.md) are for other projects.
+
 ## The default pipeline is ai-core's
 
 A `squad.yaml` with no `pipeline` key runs the default pipeline: the commands in the `spec.pipeline` block of

@@ -14,6 +14,7 @@ The reference docs hold the details that arc42 links to:
 - [config.md](config.md): `squad.yaml`, `machine.yaml`, `chief-rules.yaml`, the pipeline block and the built-in
   pipeline.
 - [engine.md](engine.md): the engine, its ports and the command surface.
+- [harness.md](harness.md): the contract a worker program keeps, and `squad harness check`.
 - [blueprint.md](blueprint.md): the run flow plan (not built).
 - [observability.md](observability.md): the event log, cost and budget plan (not built).
 - [schemas/](schemas/): the versioned files and requests a pipeline exchanges with squad.

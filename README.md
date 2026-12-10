@@ -16,7 +16,10 @@ This runs one card end to end on your own repo with the built-in pipeline. It ta
 You need:
 
 - macOS or Linux, `git`, and Rust 1.89 or later (`rustup`);
-- the `claude` CLI (Claude Code), logged in: the built-in worker runs `claude -p` with the card as the prompt;
+- the `claude` CLI (Claude Code), logged in: the built-in worker (`squad work`) builds a prompt from the card and runs
+  `claude -p` with it;
+- `bwrap` (bubblewrap) on Linux, or `sandbox-exec` (part of macOS): the worker runs the agent in a jail that cannot read
+  your credential folders. To run without it, set `spec.worker.jail: off` in the `squad.yaml` below;
 - `gh` (GitHub) or `glab` (GitLab), logged in: squad opens the pull request with it;
 - a git checkout of your repo with an `origin` remote you can push to.
 
@@ -70,7 +73,8 @@ tail -f .claude/squad/myapp/logs/hello.worker.log
 
 The worker makes a git worktree on a new branch `squad/<task_id>`, runs the agent, runs `spec.test.command`, writes
 `runs/<task_id>/verdict.json`, pushes the branch and opens a pull request. The card then waits for you
-(`waits_owner`, with the pull request URL in `squad status`). After you merge it, close the card:
+(`waits_owner`, with the pull request URL in `squad status`). Merge it yourself, then close the card. The built-in
+worker opens its own pull request and squad does not see the merge, so this stays your step:
 
 ```sh
 squad end myapp hello complete
@@ -79,6 +83,19 @@ squad end myapp hello complete
 If the test fails, the card ends `unmet` and the verdict holds the last lines of the test output. The full flow,
 every end state and its reason: [docs/config.md](docs/config.md#pipeline-builtin-a-repo-with-no-other-tooling).
 
+## Other commands
+
+- `squad run-info <project> <key> --json` prints a card's latest run (status, verdict, pull request URL, screenshots)
+  as one JSON object.
+- `squad evidence <project> <task_id>` runs a repo's verify steps and writes `evidence.json`, then `squad verdict
+  <project> <task_id>` judges it. It fails a run that edits protected or immutable files or the locked check.
+  [docs/config.md](docs/config.md#per-repo-checks-the-built-in-workers-repo-file) shows the repo file.
+- `squad ship <project> <task_id>` opens a pull request for a run of your own harness, waits for CI and merges it only
+  when the repo's `merge:` rules allow it; otherwise it holds the request for you
+  ([ADR-0010](docs/adr/0010-squad-ship-merges-by-the-repos-rules.md)).
+- `squad harness check <project>` proves a worker program keeps the contract in [docs/harness.md](docs/harness.md).
+- `squad end <project> <key> complete` also closes a card that is still waiting in the queue.
+
 ## Docs
 
 Start at [docs/README.md](docs/README.md): the product [one-pager](docs/product/one-pager.md), the architecture in
@@ -86,6 +103,7 @@ Start at [docs/README.md](docs/README.md): the product [one-pager](docs/product/
 
 - [docs/config.md](docs/config.md): `squad.yaml`, `machine.yaml`, the pipeline block and the built-in pipeline.
 - [docs/engine.md](docs/engine.md): the engine, its ports and the command surface.
+- [docs/harness.md](docs/harness.md): the contract a worker program keeps.
 - [docs/blueprint.md](docs/blueprint.md): the run flow plan.
 - [docs/observability.md](docs/observability.md): the event log, cost and budget plan.
 - [docs/schemas/](docs/schemas/): the versioned files and requests a pipeline exchanges with squad.
