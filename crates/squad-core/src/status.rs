@@ -1,6 +1,6 @@
 use crate::fence;
 use crate::journal::{chars, first_line, get_or_null, jsonl, obj, or_empty};
-use crate::json::{py_str, Value};
+use crate::json::{dumps, py_str, Value};
 use crate::queue::{after, k_project, text, whole, Forge, DEAD_ENDS, PROJECT_CAP};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
 use std::collections::BTreeMap;
@@ -127,7 +127,45 @@ pub fn project_cap<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> i64 {
     whole(model.get("workers"), PROJECT_CAP)
 }
 
+const NOW_MAX: usize = 200;
+
 impl<S: Store, C: Clock> Engine<S, C> {
+    /// The lead's one-line "now" in `<p>/now.json`: whitespace (newlines too) collapses to single spaces,
+    /// the text is cut at 200 characters, an empty text clears the line. Returns the stored line or null.
+    pub fn set_now(&self, p: &str, text: &str) -> io::Result<Value> {
+        if !slug(p, 61) || !self.store.is_dir(p) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no project {p}"),
+            ));
+        }
+        let path = format!("{p}/now.json");
+        let _lock = self.store.lock(&path)?;
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.is_empty() {
+            self.store.take(&path)?;
+            return Ok(Value::Null);
+        }
+        let now = Value::Obj(vec![
+            (
+                "text".into(),
+                Value::str(&line.chars().take(NOW_MAX).collect::<String>()),
+            ),
+            ("at".into(), Value::str(&iso(self.clock.now()))),
+        ]);
+        self.store.write(&path, dumps(&now, Some(1)).as_bytes())?;
+        Ok(now)
+    }
+
+    /// The stored "now" line, or None when there is none.
+    pub fn now_line(&self, p: &str) -> Option<Value> {
+        let n = fence::read(&self.store, &format!("{p}/now.json"));
+        n.get("text")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())?;
+        Some(n)
+    }
+
     pub fn status(&self, p: &str, forge: &dyn Forge, lead: Value) -> io::Result<Value> {
         let forge = &self.in_runs(p, forge);
         let workers = self.workers(p)?;
@@ -225,6 +263,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let schedules = fence::read(&self.store, &format!("{p}/schedules.json"));
         state.set("project", Value::str(p));
         state.set("updated", Value::str(&iso(self.clock.now())));
+        let mut lead = lead;
+        if let (true, Some(now)) = (lead.truthy(), self.now_line(p)) {
+            lead.set("now", now);
+        }
         state.set("lead", lead.clone());
         state.set("workers", Value::Arr(rows));
         state.set("waiting_on_owner", Value::int(waiting(&workers)));

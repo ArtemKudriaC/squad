@@ -27,6 +27,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     ("stop", "<project>", "Stop a project's lead"),
     (
+        "now",
+        "<project> [<text>]",
+        "Set the lead's one-line status; empty text clears it",
+    ),
+    (
         "model",
         "<project> [<model>] [--effort <e>] [--runner <r>] [--workers <n>]",
         "A lead's model, effort and workers",

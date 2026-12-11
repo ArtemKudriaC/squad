@@ -18,11 +18,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const SQUAD_MD: &str = "# squad: {p}\n\nrepos: {repos}\nskill: .claude/skills/squad-lead/SKILL.md\n\nYou are the squad lead of {p}. squad-guard puts the skill named above into every turn; it is how you work.\n";
+const SQUAD_MD: &str = "# squad: {p}\n\nrepos: {repos}\nskill: .claude/skills/squad-lead/SKILL.md\n\nYou are the squad lead of {p}. squad-guard puts the skill named above into every turn; it is how you work. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.\n";
 const CHANNEL_MD: &str = "# squad: {p}\n\nchannel: free\n\n{instruction}\n";
-const START: &str = "You are squad-{p}. SQUAD.md, the skill it names and memory.md in .claude/squad/{p}/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait {p}`.";
+const START: &str = "You are squad-{p}. SQUAD.md, the skill it names and memory.md in .claude/squad/{p}/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
 const PARTNER: &str = "You are the partner of the channel #{p}. SQUAD.md in .claude/squad/{p}/ holds the channel's instruction and comes with every turn. Run `bin/squad inbox {p}`, answer each message in its thread with `bin/squad post {p} <thread> \"<reply>\"`, then wait with a Monitor on `bin/squad wait {p}`.";
-const REVIVE: &str = "You are squad-{p}, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/{p}/, run `bin/squad inbox {p}` and `bin/squad status {p}`, run each interrupted worker again once with `bin/squad run {p} <key>`, then wait with a Monitor on `bin/squad wait {p}`.";
+const REVIVE: &str = "You are squad-{p}, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/{p}/, run `bin/squad inbox {p}` and `bin/squad status {p}`, run each interrupted worker again once with `bin/squad run {p} <key>`, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const RUNNERS: [&str; 2] = ["task", "run-task"];
 const PICK: [&str; 3] = ["model", "effort", "runner"];
@@ -374,6 +374,7 @@ impl Lead {
             Ok(()) => {
                 let d = self.dir(p);
                 let _ = fs::rename(d.join("lead.id"), d.join("lead.stopping"));
+                let _ = fs::remove_file(d.join("now.json"));
                 vec![format!("stopped the lead {sid}")]
             }
             Err(e) => vec![format!(
@@ -488,7 +489,7 @@ fn transcript_id(sid: &str) -> Option<String> {
     found.pop().map(|(_, stem)| stem)
 }
 
-const WAKE: &str = "You are squad-{p}, woken from sleep: you slept with no work and an event arrived; this session holds your earlier conversation. Run `bin/squad inbox {p}` and `bin/squad status {p}`, act on what is new, then wait with a Monitor on `bin/squad wait {p}`.";
+const WAKE: &str = "You are squad-{p}, woken from sleep: you slept with no work and an event arrived; this session holds your earlier conversation. Run `bin/squad inbox {p}` and `bin/squad status {p}`, act on what is new, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
 const ANSWER: &str = "You are squad-{p}, answering thread {t} of #{p} for one turn. SQUAD.md and memory.md in .claude/squad/{p}/ come with it. Read the thread with `bin/squad thread {p} {t}`, answer in it with `bin/squad post {p} {t} \"<reply>\"`, read it once more and answer anything new, then end your turn.";
 const REARM_SEC: f64 = 25.0 * 60.0;
 const REPLACED: u8 = 6;
@@ -668,6 +669,7 @@ impl Lead {
             let _ = fs::remove_file(&flag);
             return rearm(p);
         }
+        let _ = fs::remove_file(self.dir(p).join("now.json"));
         format!("asleep: nothing to do; the lead {sid} stopped and the next task wakes it")
     }
 

@@ -344,6 +344,9 @@ pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) ->
                 Value::Null
             },
         );
+        if let Some(now) = e.now_line(&p) {
+            row.set("now", now);
+        }
         row.set("listening", Value::Bool(listening(state, &p)));
         row.set("persistent", Value::Bool(revive));
         let squad_md = e.text_of(&format!("{p}/SQUAD.md"));
