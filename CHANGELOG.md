@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Remote squad, server side (ADR-0011): `squad devices [add <name> <public key> | rm <name>]` pairs a device by writing a forced-command line to `~/.ssh/authorized_keys` and lists devices with their last call; `squad remote-serve --device <name>` runs one allow-listed call from a JSON request on stdin, as the owner or as an agent by the request's `agent` field. The client side is not built yet.
 - Contributing rule: a feature that runs by itself is switched by a key in `squad.yaml` or `machine.yaml`; a test refuses a new `SQUAD_*` environment switch.
 - Review loop (`spec.review.loop: true` and `maxRounds` in squad.yaml, off by default): the lead gets a waiting card's open merge request comments from collaborators as untrusted data in a fix round, at most `maxRounds` (default 2) rounds, then the owner is asked; `squad show <project> <card> --json` prints the last read (description, comments, image links, rounds).
 - `squad snapshot --json`: every project, lead, card, queue, ask and thread head in one call, for an app's first paint. Thread heads are in `projects[].status.threads` only, and a card field longer than 300 characters is left out and named in the card's `long`.

@@ -10,6 +10,7 @@ use squad_adapters::doctor::{self, Row};
 use squad_adapters::intake::Intake;
 use squad_adapters::lead::{self, Lead, Proposal};
 use squad_adapters::ops::SystemOps;
+use squad_adapters::remote;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
 use squad_adapters::{
@@ -40,7 +41,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
-    let a: Vec<String> = env::args().skip(1).collect();
+    dispatch(env::args().skip(1).collect())
+}
+
+fn dispatch(a: Vec<String>) -> ExitCode {
     match a.first().map(String::as_str) {
         Some("lease") => lease(&a),
         Some("record") => record(&a),
@@ -91,12 +95,24 @@ fn main() -> ExitCode {
         }
         Some("chief") if a.len() == 1 || a.len() == 2 && a[1] == "--once" => chief(a.len() == 2),
         Some("gc") => gc(&a),
+        Some("devices") => remote::devices(&a),
+        Some("remote-serve") => remote_serve(&a),
         Some("update") => update(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json | squad devices [--json] | squad devices add <name> <public key> | squad devices rm <name> | squad remote-serve --device <name>"
             );
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn remote_serve(a: &[String]) -> ExitCode {
+    match a {
+        [_, flag, device] if flag == "--device" => remote::serve(device, dispatch),
+        _ => {
+            eprintln!("usage: squad remote-serve --device <name>");
             ExitCode::from(2)
         }
     }

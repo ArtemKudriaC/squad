@@ -1,6 +1,6 @@
 # ADR-0011: A remote squad is reached over ssh, and each device is paired by its own key
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-11
 
 ## Context
@@ -23,7 +23,7 @@ Three facts shape the choice:
 - Squad supports Linux (bubblewrap jail, secrets from the environment, systemd schedules through `squad setup`), so
   the server needs no new platform work.
 
-## Decision (proposed)
+## Decision
 
 **1. One machine owns the state.** The server runs the watch, the workers and the chief, and holds every state file.
 The laptop holds none. Nothing is synchronised between machines.

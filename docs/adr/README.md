@@ -18,4 +18,4 @@ and send it in the pull request that makes the decision. An Accepted ADR is not 
 | [0008](0008-state-is-files-with-flock.md) | State is files under the state directory, written atomically under flock | Accepted |
 | [0009](0009-squad-d-daemon-over-unix-socket.md) | squad-d serves the Engine API over a local Unix socket | Proposed |
 | [0010](0010-squad-ship-merges-by-the-repos-rules.md) | `squad ship` merges a run when the repo's own merge rules allow it (amends 0004) | Accepted |
-| [0011](0011-remote-squad-over-ssh-with-paired-devices.md) | A remote squad is reached over ssh, and each device is paired by its own key | Proposed |
+| [0011](0011-remote-squad-over-ssh-with-paired-devices.md) | A remote squad is reached over ssh, and each device is paired by its own key | Accepted |

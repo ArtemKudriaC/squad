@@ -79,6 +79,10 @@ project's `run` lock and by temp file and rename. A card queued later has no ran
 never skips a blocker: a ranked card that waits (`after:`, hold, touches, week, slots, machine, load) keeps its
 place and the cards behind it may start. The command refuses an unknown project, a key or anchor that is not queued,
 and a card moved next to itself. See [app-contract](integrations/app-contract.md).
+`squad devices [--json] | add <name> <public key> | rm <name>` pairs a remote device: it writes one tagged, forced-command line to
+`~/.ssh/authorized_keys`; `squad remote-serve --device <name>` is that line's command. It reads one JSON request on stdin, checks it against
+the allow-list (`ALLOWED` in `squad-adapters/src/remote.rs`), sets the caller to an agent when the request says so or the process's own check does (`ops::judge_caller_as`, read by the
+one `SystemOps::agent` check) and runs the same dispatch in the same process. `main` only wires them ([app contract](integrations/app-contract.md#remote-calls)).
 `squad card new | edit | archive | rm | show | list <project> ...` writes and reads cards for an app
 ([app contract](integrations/app-contract.md)). The logic is `Engine::card_*` in `squad-core/src/cards.rs`; `main`
 only parses flags (`squad-cli/src/card.rs`). An archived card moves to `cards/archive/`, which no card listing reads

@@ -24,7 +24,8 @@ a line says "not verified".
 12. [Update squad](#update-squad)
 13. [Switches](#switches)
 14. [Files an app may watch](#files-an-app-may-watch)
-15. [Not in v1](#not-in-v1)
+15. [Remote calls](#remote-calls): `devices`, `remote-serve`
+16. [Not in v1](#not-in-v1)
 
 ## Conventions
 
@@ -41,7 +42,7 @@ a line says "not verified".
 - **Who is "the owner".** Squad decides by looking at the process: a call is the owner's unless an environment
   variable `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set, or an ancestor process is
   `claude`. Then the actor is an agent (`desktop`, `lead-<p>`, `worker-<key>`). These commands refuse an agent with
-  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear` and `card rm`; `card edit` and
+  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear`, `devices add`, `devices rm` and `card rm`; `card edit` and
   `card archive` too while the card's worker record can still move; `chief wake` except as the watch's own heartbeat; and
   `update` except `update --check` with the default source. The app must start `squad` without those variables, and
   not from inside a Claude Code process.
@@ -993,6 +994,111 @@ Paths are relative to `.claude/squad/`. `<p>` is a project or channel, `<key>` a
 
 Not watchable in a useful way: `*.lock` (`<p>/run.lock`, `chief/talk.lock`, `chief/wake.run.lock`), `lead.stopping`, `lead.asleep`, `listen.pid`, `watch.pid`, `requests/`,
 `.archive/` (an archived project's files).
+
+## Remote calls
+
+An app on one machine can drive a squad on another over `ssh` ([ADR-0011](../adr/0011-remote-squad-over-ssh-with-paired-devices.md)).
+This version has the server side: `squad devices` and `squad remote-serve`. The client side (`spec.remote` in
+machine.yaml, the forward, `squad pair`, `--local`) is not built yet: until it is, a client sends
+the request below to the forced command itself.
+
+### `squad devices [--json]`, `squad devices add <name> <public key>`, `squad devices rm <name>`
+
+Run on the server by its owner. `squad devices` lists the paired devices, one per line, `<name>`, a tab and `last call
+<time>` (`never` before the first call). `--json`: `{"devices": [{"name": str, "lastCall": str|null}]}`, in file order;
+`lastCall` is a UTC ISO time. The times are one small file per device in `~/.config/squad/devices/<name>`, next to the
+other per-machine files; the list of devices itself is the tagged lines of `~/.ssh/authorized_keys`, so a device whose
+line was deleted by hand is gone at once.
+
+`add` takes a name of 1 to 32 characters of `a-z`, `0-9` and `-`, and a key that is exactly `ssh-ed25519` and one
+base64 field (20 to 120 characters of `A-Z a-z 0-9 + /`); the key may arrive as one argument or as separate words, and
+any comment after the key is dropped. A quote, comma, backslash, space inside a field or any control character (a line
+break included) is refused: exit 1, one line on stderr naming the reason, the file untouched. It writes one line to
+`$HOME/.ssh/authorized_keys` (creating `~/.ssh` with mode 0700 and the file with mode 0600):
+
+```
+restrict,command="<absolute path of this squad> remote-serve --device <name>" ssh-ed25519 <key> squad-device:<name>
+```
+
+An existing name has its line replaced in place. The file is rewritten through a temporary file and a rename in the same
+folder, under a lock (`authorized_keys.lock`), with mode 0600; only lines that start with `restrict,command="` and end in `squad-device:<name>` (squad's own) change, every other line
+stays byte for byte, a foreign line carrying the tag included. A symlinked `authorized_keys` is written through to its
+target. The binary's path may hold only `A-Z a-z 0-9 / . _ + -`, else `add` exits 1 naming it. `rm` removes the line and the device's last-call file; an unknown name
+exits 1. A wrong shape exits 2. `add` and `rm` are the owner's: an agent caller exits 1 with `squad: devices add: only
+the owner pairs a device; an agent may not` (`rm`: `removes a device`), and neither can arrive through `remote-serve`.
+
+### `squad remote-serve --device <name>`
+
+The only command a paired key can run: it is the forced command in `authorized_keys`. It never reads
+`SSH_ORIGINAL_COMMAND` and starts no shell. Stdin is one JSON line, then the call's own stdin:
+
+```
+{"v": 1, "argv": ["card", "new", "p", "--title", "t", "--body-file", "-"], "agent": false}
+the card text...
+```
+
+`v` is 1, `argv` a non-empty list of text, `agent` true or false, and no other field. The call runs in this process as
+`squad <argv>`; its stdout, stderr and exit code are the command's own, and the rest of stdin is the command's stdin. It
+refuses with exit 1, one line on stderr (`squad: remote-serve: <reason>`) and nothing run: a device not in the list (a
+removed device fails on its next call; a call already running finishes), a terminal or empty stdin, a missing,
+malformed, too long (1 MiB) or unknown-`v` header, an `agent` that is not a boolean, an empty `argv`, a command off the
+table below, and a local path argument. On a call that runs, the device's last-call time is updated.
+
+**Who is the caller.** The call is an agent when the header's `agent` is `true` or when this process's own check says so
+(the Claude Code variables or a `claude` ancestor, as for any local call). `agent: true` applies every agent refusal
+listed under Conventions (`chief ask`, `card rm`, `chief goals <text>`, and so on). `agent: false` does not clear the
+local check: a local agent that pipes a request into `remote-serve` stays an agent, while a call that `sshd` starts has
+no such variable or ancestor, so it is the owner's. The client sets `agent` from its own caller check. This is best
+effort: a process on the client that can use the device key can send `false`.
+
+**The allow-list.** One table in the code (`ALLOWED` in `crates/squad-adapters/src/remote.rs`); a command is allowed
+when its words start the `argv`, and everything not listed is refused. A path argument is a flag whose value is a file on
+the caller's machine: remotely its value must be `-` (the text on stdin) where the table says so, and anything else is
+refused, so the server never reads a file the client named.
+
+| command | local path arguments |
+|---|---|
+| `status` | none |
+| `snapshot` | none |
+| `needs-you` | none |
+| `show` | none |
+| `sources` | none |
+| `config` | none |
+| `commands` | none |
+| `inbox` | none |
+| `queue` | none |
+| `answer` | none |
+| `ask` | none |
+| `tell` | none |
+| `now` | none |
+| `decide` | none |
+| `undo` | none |
+| `card` | `--body-file` (sent as `-`, the text on stdin) |
+| `post` | `--attach` (refused remotely) |
+| `read` | none |
+| `unread` | none |
+| `react` | none |
+| `resolve` | none |
+| `settle` | none |
+| `snooze` | none |
+| `schedule` | none |
+| `channel` | none |
+| `rename` | none |
+| `archive` | none |
+| `unarchive` | none |
+| `start` | none |
+| `stop` | none |
+| `model` | none |
+| `chief ask` | none |
+| `chief send` | none |
+| `chief goals` | none |
+| `chief memory` | none |
+| `chief status` | none |
+
+Refused remotely, by default deny and by name: `update`, `setup`, `doctor`, `apply`, `plan`, `validate`, `diff`, `gc`,
+`work`, `watch`, `tick`, `run`, `lease`, `record`, `ship`, `end`, `evidence`, `verdict`, `intake`, `propose`, `chief` alone,
+`chief --once`, `chief wake`, `devices`, `pair`, `remote-serve`, `--local`. The table is not in `squad commands --json`:
+its entries have no field for it.
 
 ## Not in v1
 
