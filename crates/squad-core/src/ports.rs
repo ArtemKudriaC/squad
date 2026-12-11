@@ -247,7 +247,7 @@ impl Review {
     }
 }
 
-/// Image links in a Markdown or HTML text: `![alt](url)` and `<img src="url">`.
+/// `https://` image links in a Markdown or HTML text: `![alt](url)` and `<img src="url">`.
 pub fn image_links(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -282,7 +282,8 @@ pub fn image_links(text: &str) -> Vec<String> {
         }
         from = tag_end;
     }
-    out.retain(|u| !u.is_empty());
+    // only an https link is fetched: no file:, http:, relative or data: address
+    out.retain(|u| u.starts_with("https://") && u.len() > "https://".len());
     out
 }
 
