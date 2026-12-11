@@ -1,4 +1,5 @@
 mod api;
+mod catalog;
 
 use squad_adapters::board;
 use squad_adapters::desk::SystemDesk;
@@ -548,10 +549,18 @@ fn commands() -> ExitCode {
         .map(PathBuf::from)
         .or_else(|| home().map(|h| h.join(".claude")))
         .unwrap_or_default();
-    println!(
-        "{}",
-        dumps(&lead::commands(&root.join(".claude"), &user), None)
-    );
+    let Value::Arr(mut list) = lead::commands(&root.join(".claude"), &user) else {
+        unreachable!("lead::commands returns a list")
+    };
+    list.extend(catalog::CLI.iter().map(|(name, hint, said)| {
+        Value::Obj(vec![
+            ("name".into(), Value::str(name)),
+            ("description".into(), Value::str(said)),
+            ("argument_hint".into(), Value::str(hint)),
+            ("source".into(), Value::str("squad")),
+        ])
+    }));
+    println!("{}", dumps(&Value::Arr(list), None));
     ExitCode::SUCCESS
 }
 

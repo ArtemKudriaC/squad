@@ -1,0 +1,68 @@
+//! squad's own commands an app may call, listed by `squad commands --json` with `source: "squad"`.
+//! docs/integrations/app-contract.md gives each one's arguments and output.
+
+/// (name, argument hint, description)
+pub const CLI: &[(&str, &str, &str)] = &[
+    (
+        "status",
+        "[<project>] [--json]",
+        "Projects, leads and workers",
+    ),
+    ("queue", "[--json]", "The queue of every project"),
+    ("needs-you", "[--json]", "The owner's open asks"),
+    (
+        "answer",
+        "<feed-id> <text> [--via cli|cockpit|chief]",
+        "Answer an ask",
+    ),
+    (
+        "decide",
+        "<id> approve|reject|rework|defer [words]",
+        "Decide a waiting card",
+    ),
+    (
+        "start",
+        "<project> [--repos <a,b>]",
+        "Start a project's lead",
+    ),
+    ("stop", "<project>", "Stop a project's lead"),
+    (
+        "model",
+        "<project> [<model>] [--effort <e>] [--runner <r>] [--workers <n>]",
+        "A lead's model, effort and workers",
+    ),
+    ("rename", "<project> <name>", "Rename a project"),
+    ("archive", "<project>", "Archive a project"),
+    ("unarchive", "<project>", "Restore an archived project"),
+    ("tell", "<project> <text>", "Send a line to a lead"),
+    (
+        "post",
+        "<project> <thread> <text> [--attach <file>]",
+        "Post to a thread",
+    ),
+    (
+        "read",
+        "<project> <thread> <message>",
+        "Mark a thread read up to a message",
+    ),
+    (
+        "channel",
+        "<project> <instruction>",
+        "Tell a channel's lead what to do",
+    ),
+    (
+        "show",
+        "<project> --json",
+        "A project's config as squad reads it",
+    ),
+    (
+        "ship",
+        "<project> <run>",
+        "Merge a run when the repo's rules allow it",
+    ),
+    (
+        "commands",
+        "--json",
+        "Slash commands and squad's own commands",
+    ),
+];
