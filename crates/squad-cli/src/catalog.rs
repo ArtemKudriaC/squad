@@ -86,6 +86,36 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "Write, change, archive, delete and read a project's cards",
     ),
     (
+        "chief ask",
+        "<text> [--json]",
+        "Ask the chief about squad; it may draft messages to leads",
+    ),
+    (
+        "chief send",
+        "<draft-id> [--json]",
+        "Send a chief draft to its lead",
+    ),
+    (
+        "chief goals",
+        "[<text> | --clear] [--json]",
+        "Show or set the chief's goals (owner only to set)",
+    ),
+    (
+        "chief memory",
+        "[--forget <n> | --clear] [--json]",
+        "Show the chief's memory (owner only to edit)",
+    ),
+    (
+        "chief wake",
+        "[--json]",
+        "Run the chief's heartbeat once",
+    ),
+    (
+        "chief status",
+        "[--json]",
+        "The chief's switches from machine.yaml",
+    ),
+    (
         "commands",
         "--json",
         "Slash commands and squad's own commands",

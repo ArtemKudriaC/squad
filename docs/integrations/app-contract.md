@@ -203,3 +203,99 @@ reads, apart from the caches `squad status` itself refreshes. One JSON object:
 
 After the first paint, the app follows file changes under `.claude/squad/` (paths per command in this file) and
 re-runs `squad snapshot --json` when it needs a full refresh.
+
+## Talk to the chief
+
+The chief answers questions from squad's state and proposes messages to leads. It never messages a lead on its own:
+an app shows each draft and sends it only when the owner says so.
+
+### `squad chief ask <text> [--json]`
+
+`<text>` is the question; several words are joined by one space. The command builds a read-only digest of squad,
+runs one agent and stores the turn. The agent gets the digest in its prompt and no tools: `claude -p --permission-mode plan --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --setting-sources "" --no-session-persistence`, from an empty temporary folder (flags taken from `claude --help`; a real run was not made, only a stub). It can take a minute and is stopped after `spec.chief.timeoutSeconds` (default 300).
+
+`--json` prints one object:
+
+```json
+{"answer": "app is idle; nothing waits on you.",
+ "drafts": [{"id": "d1", "project": "app", "text": "Ship the export next."}],
+ "turn": "t3"}
+```
+
+`answer` is a string, `drafts` a list (empty when none) of `{"id": str, "project": str, "text": str}` in the order the
+agent proposed them, and `turn` the id of this question and answer. A reply that is not the agent's JSON becomes
+`answer` with no drafts; a non-string `answer` becomes `(the agent's reply had no text answer)`. At most 5 drafts are kept, each cut at 2000 characters, the answer at 8000. A draft is left out unless its project has a `SQUAD.md` that names repos (a project `squad tell` can reach). The plain form drops terminal control characters; `--json` keeps the text as is. Without `--json` it prints the
+answer, then each draft with the line to send it.
+
+Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, or a project named `chief` exists (message on stderr); 2 no question.
+It writes no lead's inbox or thread.
+
+### `squad chief send <draft-id> [--json]`
+
+Sends the draft to its lead through `squad tell <project> <text>` and marks it sent. Only the owner may run it: from an agent (Claude Code's environment variables, or a `claude` ancestor) it exits 1 and writes nothing. `--json` prints the draft as
+stored:
+
+```json
+{"id": "d1", "project": "app", "text": "Ship the export next.", "created_at": "2026-12-11T12:00:00Z",
+ "status": "sent", "sent_at": "2026-12-11T12:05:00Z"}
+```
+
+Exit codes: 0 sent; 1 an unknown id, a draft not in `draft` status, an agent caller, or `tell` failed (the draft goes back to
+`draft`, `sent_at` cleared; message on stderr); 2 no id. If `tell` is killed, the lead may have the line: the draft becomes
+`status: "unknown"` with an `error` and is never sent again. A crash of squad between marking and telling leaves the
+draft `sent` with no delivery (at most once). A lead that is not listening yet still counts as sent: the line waits in its inbox.
+
+### `squad chief status [--json]`
+
+Prints the chief's switches from machine.yaml (docs/config.md, `spec.chief`) as the engine reads them. There is no other
+command that prints machine.yaml values, so an app reads the switches here (`squad config <project>` is the project's
+squad.yaml, not the machine's). Output (always JSON):
+
+```json
+{"enabled": true, "wakeMinutes": 0, "memory": true, "timeoutSeconds": 300}
+```
+
+When `enabled` is false, `ask`, `send`, `wake`, `goals` and `memory` exit 1 with `squad: chief: the chief is off in
+machine.yaml` and write nothing; `status` still works. A bad machine.yaml exits 1 with the file and line.
+
+### `squad chief goals [<text> | --clear] [--json]`
+
+No text prints the goals; text replaces them (at most 4000 characters), `--clear` removes them. Setting is for the
+owner: from an agent it exits 1 and writes nothing. `--json`: `{"goals": str}` (empty when none). Exit codes: 0 ok;
+1 refused (agent caller, too long); 2 bad arguments.
+
+### `squad chief memory [--forget <n> | --clear] [--json]`
+
+Prints the chief's notes. `--forget <n>` drops line `n` (1-based), `--clear` drops all; both are owner only (agent: exit 1,
+nothing written; unknown line: exit 1). `--json`: `{"memory": ["- 2026-12-11 text", ...]}`, oldest first, at most 60.
+
+### `squad chief wake [--json]`
+
+One heartbeat: the chief reviews squad against its goals and memory and answers only if something needs the owner. It
+can take a minute. `--json`:
+
+```json
+{"version": 1, "turn": "t4", "kind": "wake", "answer": "app has waited 2 days.",
+ "drafts": [{"id": "d3", "project": "app", "text": "Is the export blocked?"}],
+ "remembered": ["- note text"], "quiet": false}
+```
+
+A quiet wake (empty answer, no usable draft) has `"turn": null`, `"answer": ""`, `"drafts": []`, `"quiet": true`
+and stores no turn. `remembered` lists the note texts added. `ask --json` also returns `"kind": "ask"` and
+`"remembered"`. Exit codes: 0 ok; 1 the agent failed or another wake runs. Heartbeats start on their own only when
+machine.yaml `spec.chief.wakeMinutes` is 15 or more (default 0, off); an app can call `wake` itself instead.
+
+### Files an app may watch
+
+Under `.claude/squad/chief/`, read only:
+
+- `conversation.jsonl`: one JSON object per turn, appended: `{"id": "t<n>", "ts": str, "question": str,
+  "answer": str, "drafts": ["d<n>", ...], "kind": "ask"|"wake"}` (`kind` is missing on older lines).
+- `goals.md`: the owner's goals, plain text, replaced whole.
+- `memory.md`: one `- <date> <text>` line per note, at most 60, rewritten whole.
+- `woke_at`: the time of the last heartbeat start, one ISO line.
+- `turn.count`: the last turn number.
+- `drafts/<id>.json`: one JSON object per draft, replaced whole by rename: `{"id", "project", "text", "created_at",
+  "status": "draft"|"sent"|"unknown"}`, plus `sent_at` while sent and `error` when unknown.
+
+A sent draft also shows as the new line in the lead's inbox (see `squad tell`).

@@ -102,7 +102,7 @@ flowchart TB
     subgraph machine["One machine"]
         cli["<b>squad CLI</b><br/>[Rust binary]<br/>run, end, status, needs-you, answer,<br/>validate, plan, apply, setup, doctor"]
         watch["<b>squad watch / tick</b><br/>[Rust binary, one pass or --loop]<br/>reap, start queued cards, wake the lead"]
-        chief["<b>squad chief</b><br/>[Rust binary, long-running]<br/>applies the owner's rules to open items"]
+        chief["<b>squad chief</b><br/>[Rust binary, long-running]<br/>applies the owner's rules to open items;<br/>ask and send: a conversation with drafts"]
         worker["<b>Worker</b><br/>[Process]<br/>squad work, or the pipeline's worker"]
         agent["<b>Coding agent</b><br/>[Process]<br/>claude -p in the worktree"]
         state[("<b>State directory</b><br/>[Files]<br/>.claude/squad/&lt;project&gt;/: cards, workers,<br/>leases, queue, inbox, events; runs/ under the root")]
@@ -115,7 +115,7 @@ flowchart TB
     owner --> cli
     cli -- "read / write under locks" --> state
     watch -- "read / write under locks" --> state
-    chief -- "feed, chief.jsonl" --> state
+    chief -- "feed, chief.jsonl, chief/" --> state
     watch -- "starts" --> worker
     worker -- "starts" --> agent
     worker -- "record, lease, verdict" --> state
