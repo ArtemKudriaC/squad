@@ -10,11 +10,15 @@ fn put(root: &Path, rel: &str, text: &str) {
 }
 
 fn status(root: &Path) {
+    status_at(root, "2026-12-03T12:00:00Z");
+}
+
+fn status_at(root: &Path, now: &str) {
     let o = Command::new(env!("CARGO_BIN_EXE_squad"))
         .args(["status", "p", "--json"])
         .env("SQUAD_ROOT", root)
         .env("HOME", root)
-        .env("SQUAD_NOW", "2026-12-03T12:00:00Z")
+        .env("SQUAD_NOW", now)
         .env("LAUNCH_AGENTS_DIR", root.join("agents"))
         .output()
         .unwrap();
@@ -57,4 +61,35 @@ fn a_second_status_does_not_rewrite_the_unchanged_sync_file() {
         (second.ino(), second.mtime_nsec()),
         "an unchanged file is rewritten"
     );
+}
+
+#[test]
+fn an_unchanged_worker_takes_no_lock_on_the_sync_file() {
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("squad-status-nolock-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    put(&root, "SQUAD.md", "# squad: p\n\nrepos: r\n");
+    for k in ["a", "b"] {
+        put(
+            &root,
+            &format!("cards/{k}.md"),
+            &format!("---\ntitle: {k}\nrepo: r\n---\nbody\n"),
+        );
+        put(
+            &root,
+            &format!("workers/{k}.json"),
+            &format!("{{\"key\": \"{k}\", \"status\": \"done\"}}"),
+        );
+    }
+    let lock = root.join(".claude/squad/p/journal-sync.json.lock");
+    status(&root);
+    assert!(
+        lock.exists(),
+        "the first status records the workers under the lock"
+    );
+    fs::remove_file(&lock).unwrap();
+    status(&root);
+    let taken = lock.exists();
+    let _ = fs::remove_dir_all(&root);
+    assert!(!taken, "an unchanged status took the lock");
 }

@@ -190,6 +190,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let seen = fence::read(&self.store, &format!("{p}/watch.json"));
         let batches = self.batches(p)?;
         let mut rows = Vec::new();
+        let mut synced: Option<Value> = None;
         let orphans = self.orphans(p, forge)?;
         for (w, recorded) in workers
             .iter()
@@ -240,7 +241,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             r.set("lease_until", self.lease_until(p, key, w));
             rows.push(r);
             if recorded {
-                self.sync(p, w, &st, forge)?;
+                self.sync(p, w, &st, forge, &mut synced)?;
             }
         }
         let state_file = format!("{p}/state.json");
@@ -566,7 +567,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(out)
     }
 
-    fn sync(&self, p: &str, w: &Value, st: &Value, forge: &dyn Forge) -> io::Result<()> {
+    fn sync(
+        &self,
+        p: &str,
+        w: &Value,
+        st: &Value,
+        forge: &dyn Forge,
+        synced: &mut Option<Value>,
+    ) -> io::Result<()> {
         let k = text(w, "key");
         if !self.carded(p, k) {
             return Ok(());
@@ -576,7 +584,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
             ("step".into(), get_or_null(st, "name")),
             ("mr".into(), get_or_null(w, "mr_url")),
         ]);
-        self.locked(&format!("{p}/journal-sync.json"), |seen| {
+        let file = format!("{p}/journal-sync.json");
+        let known = synced.get_or_insert_with(|| fence::read(&self.store, &file));
+        if now.py_eq(&or_empty(known.get(k).filter(|v| v.truthy()))) {
+            return Ok(());
+        }
+        *synced = None;
+        self.locked(&file, |seen| {
             let was = or_empty(seen.get(k).filter(|v| v.truthy()));
             if now.py_eq(&was) {
                 return Ok(());
