@@ -41,8 +41,13 @@ a line says "not verified".
 - **Who is "the owner".** Squad decides by looking at the process: a call is the owner's unless an environment
   variable `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set, or an ancestor process is
   `claude`. Then the actor is an agent (`desktop`, `lead-<p>`, `worker-<key>`). These commands refuse an agent with
-  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief send`, `chief goals <text>` and `chief memory --forget|--clear`. The app
-  must start `squad` without those variables, and not from inside a Claude Code process.
+  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear` and `card rm`; `card edit` and
+  `card archive` too once the card has a worker record; `chief wake` except as the watch's own heartbeat; and
+  `update` except `update --check` with the default source. The app must start `squad` without those variables, and
+  not from inside a Claude Code process.
+  This check is best effort: it reads process ancestry and Claude Code's environment variables, so a process that
+  detaches itself and clears those variables passes as the owner. It guards against mistakes, not against a hostile
+  local process, and there is no token system.
 - **Retries.** `tell` and `decide` accept `--request-id <key>` (1 to 128 of `A-Z a-z 0-9 . _ -`, starting with a
   letter or digit). The same id with the same arguments returns the first answer and does nothing twice; the same id
   with other arguments exits 1 (`request id <key> was used for other arguments`). The record is
@@ -344,7 +349,10 @@ squad card show <project> <key> [--json]
 squad card list <project> [--archived | --all] [--json]
 ```
 
-`--<field>` is any field above (`--not-verified` or `--not_verified`). Values are one line.
+`--<field>` is any field above (`--not-verified` or `--not_verified`). Values are one line with no control character
+(a tab or an escape is refused). The plain (not `--json`) output of `list` and `show` strips terminal control characters.
+`rm` is the owner's: an agent caller exits 1. `edit` and `archive` exit 1 for an agent once the card has a worker record,
+in any status; without a record they stay open, since leads write cards.
 
 - `new` refuses a project that squad has not initialized (no `SQUAD.md`, `squad.yaml`, `cards/` or `workers/`), an
   invalid or taken key (a live card, an archived card, a worker record or an events log of that key), an unknown
@@ -742,19 +750,23 @@ an app shows each draft and sends it only when the owner says so.
 ### `squad chief ask <text> [--json]`
 
 `<text>` is the question; several words are joined by one space. The command builds a read-only digest of squad,
-runs one agent and stores the turn. The agent gets the digest in its prompt and no tools: `claude -p --permission-mode plan --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --setting-sources "" --no-session-persistence`, from an empty temporary folder (flags taken from `claude --help`; a real run was not made, only a stub). It can take a minute and is stopped after `spec.chief.timeoutSeconds` (default 300).
+runs one agent and stores the turn. The agent gets the digest in its prompt and no tools: `claude -p --permission-mode plan --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --setting-sources "" --no-session-persistence`, from a new empty temporary folder with an unguessable name and mode 0700 (flags taken from `claude --help`, `--bare` is
+not used because it reads no OAuth login; a real run was not made, only a stub). Only the owner may run it: from an agent
+it exits 1, writes nothing and runs no agent. A question is at most 4000 characters (longer: exit 1). It can take a minute and is stopped after `spec.chief.timeoutSeconds` (default 300).
 
 `--json` prints one object:
 
 ```json
 {"answer": "app is idle; nothing waits on you.",
  "drafts": [{"id": "d1", "project": "app", "text": "Ship the export next."}],
+ "dropped": [{"project": "nowhere", "reason": "no project of that name has a SQUAD.md that names repos, so squad tell cannot reach it"}],
  "turn": "t3"}
 ```
 
 `answer` is a string, `drafts` a list (empty when none) of `{"id": str, "project": str, "text": str}` in the order the
 agent proposed them, and `turn` the id of this question and answer. A reply that is not the agent's JSON becomes
-`answer` with no drafts; a non-string `answer` becomes `(the agent's reply had no text answer)`. At most 5 drafts are kept, each cut at 2000 characters, the answer at 8000. A draft is left out unless its project has a `SQUAD.md` that names repos (a project `squad tell` can reach). The plain form drops terminal control characters; `--json` keeps the text as is. Without `--json` it prints the
+`answer` with no drafts; a non-string `answer` becomes `(the agent's reply had no text answer)`. At most 5 drafts are kept, each cut at 2000 characters, the answer at 8000. A draft is left out unless its project has a `SQUAD.md` that names repos (a project `squad tell` can reach); a draft left out is listed in `dropped` (an empty list when none) and the plain form prints
+`dropped draft for <project>: <reason>` for each. The plain form drops terminal control characters; `--json` keeps the text as is. Without `--json` it prints the
 answer, then each draft with the line to send it.
 
 Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, or a project named `chief` exists (message on stderr); 2 no question.
@@ -797,7 +809,8 @@ owner: from an agent it exits 1 and writes nothing. `--json`: `{"goals": str}` (
 ### `squad chief memory [--forget <n> | --clear] [--json]`
 
 Prints the chief's notes. `--forget <n>` drops line `n` (1-based), `--clear` drops all; both are owner only (agent: exit 1,
-nothing written; unknown line: exit 1). `--json`: `{"memory": ["- 2026-12-11 text", ...]}`, oldest first, at most 60.
+nothing written; unknown line: exit 1). `--json`: `{"memory": ["- 2026-12-11 t3 text", ...]}`, oldest first, at most 60. Only an owner's `ask` writes memory
+(each line carries the turn id; older lines have none); a `wake` turn's `remember` lines are dropped.
 
 ### `squad chief wake [--json]`
 
@@ -810,9 +823,14 @@ can take a minute. `--json`:
  "remembered": ["- note text"], "quiet": false}
 ```
 
+`wake --json` also has `"goals": true|false`, and `"dropped"` as `ask` does. With no goals set, `wake` still runs and
+prints `squad: chief: no goals set (squad chief goals "<text>"); the heartbeat has nothing to compare against` on stderr.
+An agent caller may run `wake` only as the watch's own heartbeat (the stamp in `woke_at` is marked and less than a
+minute old; it is spent by the run); the owner can always run it.
+
 A quiet wake (empty answer, no usable draft) has `"turn": null`, `"answer": ""`, `"drafts": []`, `"quiet": true`
 and stores no turn. `remembered` lists the note texts added. `ask --json` also returns `"kind": "ask"` and
-`"remembered"`. Exit codes: 0 ok; 1 the agent failed or another wake runs. Heartbeats start on their own only when
+`"remembered"`. Exit codes: 0 ok; 1 the agent failed, another wake runs, or an agent called it outside the heartbeat. Heartbeats start on their own only when
 machine.yaml `spec.chief.wakeMinutes` is 15 or more (default 0, off); an app can call `wake` itself instead.
 
 ### Files an app may watch
@@ -823,7 +841,8 @@ Under `.claude/squad/chief/`, read only:
   "answer": str, "drafts": ["d<n>", ...], "kind": "ask"|"wake"}` (`kind` is missing on older lines).
 - `goals.md`: the owner's goals, plain text, replaced whole.
 - `memory.md`: one `- <date> <text>` line per note, at most 60, rewritten whole.
-- `woke_at`: the time of the last heartbeat start, one ISO line.
+- `woke_at`: the time of the last heartbeat start, one ISO line (a second line `heartbeat` marks a start by the watch
+  that no run has spent yet). The folder `chief/`, `chief/drafts/` and every file in them are private (0700, 0600).
 - `turn.count`: the last turn number.
 - `drafts/<id>.json`: one JSON object per draft, replaced whole by rename: `{"id", "project", "text", "created_at",
   "status": "draft"|"sent"|"unknown"}`, plus `sent_at` while sent and `error` when unknown.
@@ -899,7 +918,11 @@ round; re-run the command on a change. `<project>/workers/<card>.json` carries `
 
 `squad update [--check] [--json] [--source <git url>]` compares the installed commit (cargo's record in
 `$CARGO_HOME/.crates2.json`) with the newest commit of the source and, unless `--check`, rebuilds with
-`cargo install --git <source> --locked --force squad-cli` when they differ. cargo's output goes to stderr. `--json`
+`cargo install --git=<source> --locked --force squad-cli` when they differ. The source is passed after `--` to
+`git ls-remote` and as `--git=<source>` to cargo, and it must be an `https://` or `ssh://` address or `git@host:path`
+with no white space or control character, never one that starts with `-`; `ext::`, `file:` and local paths are refused
+(exit 1). stderr of a default address that failed is shown only when every address failed. An agent caller may run only
+`squad update --check` with the default source: an install, `--source` and `SQUAD_UPDATE_SOURCE` exit 1 for it. cargo's output goes to stderr. `--json`
 prints one object:
 
 ```json
