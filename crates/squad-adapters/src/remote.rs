@@ -1,6 +1,6 @@
 use crate::chief_ask::caller_is_agent;
 use crate::ops::judge_caller_as;
-use crate::{home, machine_file, wall_now};
+use crate::{home, machine_file, wall_now, STATE_DIR};
 use squad_core::config::parse_machine;
 use squad_core::iso;
 use squad_core::json::{dumps, parse, Value};
@@ -437,7 +437,12 @@ fn enter_project(argv: &[String]) -> Result<(), String> {
             p.name,
             p.path
         )
-    })
+    })?;
+    let here = std::env::current_dir().unwrap_or(dir);
+    if let Some(root) = here.ancestors().find(|d| d.join(STATE_DIR).is_dir()) {
+        std::env::set_var("SQUAD_ROOT", root);
+    }
+    Ok(())
 }
 
 pub fn serve(device: &str, run: impl FnOnce(Vec<String>) -> ExitCode) -> ExitCode {
