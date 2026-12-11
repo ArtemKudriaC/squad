@@ -47,6 +47,13 @@ fn jira_key(k: &str) -> bool {
         && n.bytes().all(|b| b.is_ascii_digit())
 }
 
+fn after_ok(a: &str) -> bool {
+    match a.split_once('/') {
+        Some((q, key)) => slug(q, 61) && slug(key, 81),
+        None => slug(a, 81),
+    }
+}
+
 fn check(k: &str, v: &str) -> R<()> {
     if v.contains(['\n', '\r']) {
         return Err(format!("{k}: one line only"));
@@ -61,9 +68,9 @@ fn check(k: &str, v: &str) -> R<()> {
         "jira" if !v.is_empty() && !jira_key(v) => bad("an issue key such as ABC-123"),
         "after"
             if v.split(|c: char| c.is_whitespace() || c == ',')
-                .any(|a| !a.is_empty() && !a.contains(':') && !slug(a, 81)) =>
+                .any(|a| !a.is_empty() && !after_ok(a)) =>
         {
-            bad("card keys separated by commas")
+            bad("card keys (<key> or <project>/<key>) separated by commas")
         }
         _ => Ok(()),
     }
@@ -141,7 +148,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     fn card_target(&self, p: &str, key: &str) -> R<()> {
-        if !slug(p, 61) || !self.store.is_dir(p) {
+        if !slug(p, 61) || !self.project_initialized(p) {
             return Err(format!("no project {p}"));
         }
         if !slug(key, 81) {
@@ -152,14 +159,84 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(())
     }
 
-    fn card_not_running(&self, p: &str, key: &str) -> R<()> {
+    fn worker_status(&self, p: &str, key: &str) -> Option<String> {
         let w = fence::read(&self.store, &format!("{p}/workers/{key}.json"));
-        match w.get("status").and_then(Value::as_str) {
+        w.get("status")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    }
+
+    /// An edit waits while a worker runs: it read the card at launch.
+    fn card_not_running(&self, p: &str, key: &str) -> R<()> {
+        match self.worker_status(p, key).as_deref() {
             Some(s @ ("running" | "stopping")) => Err(format!(
                 "{p}/{key} has a worker that is {s}; stop it first (squad end {p} {key} ...)"
             )),
             _ => Ok(()),
         }
+    }
+
+    /// A card leaves the queue only with no worker record or a final one (done, cancelled).
+    fn card_settled(&self, p: &str, key: &str) -> R<()> {
+        match self.worker_status(p, key).as_deref() {
+            Some(s) if !fence::FINAL.contains(&s) => Err(format!(
+                "{p}/{key} has a worker that is {s}, which can still move; end it first (squad end {p} {key} ...)"
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Live cards, in any project, whose `after:` names this card.
+    fn card_dependents(&self, p: &str, key: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for q in self.store.list("").unwrap_or_default() {
+            let Ok(names) = self.store.list(&format!("{q}/cards")) else {
+                continue;
+            };
+            for k in names.iter().filter_map(|n| n.strip_suffix(".md")) {
+                let Some(card) = self.card_text(&live(&q, k)).and_then(|t| Card::parse(&t)) else {
+                    continue;
+                };
+                let names_it = card
+                    .get("after")
+                    .unwrap_or("")
+                    .split(|c: char| c.is_whitespace() || c == ',')
+                    .any(|a| a == format!("{p}/{key}") || (q == p && a == key));
+                if names_it && !(q == p && k == key) {
+                    out.push(format!("{q}/{k}"));
+                }
+            }
+        }
+        out
+    }
+
+    /// A card with no worker record that another live card waits on would leave that card waiting forever.
+    fn card_unneeded(&self, p: &str, key: &str) -> R<()> {
+        let deps = self.card_dependents(p, key);
+        if self.worker_status(p, key).is_none() && !deps.is_empty() {
+            return Err(format!(
+                "{p}/{key} has not run and {} name it in after:",
+                deps.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
+    fn card_utf8(&self, path: &str) -> R<Option<String>> {
+        match self.store.read(path) {
+            Err(_) => Ok(None),
+            Ok(b) => String::from_utf8(b)
+                .map(Some)
+                .map_err(|_| format!("{path} is not UTF-8; squad will not rewrite it")),
+        }
+    }
+
+    fn card_trimmed(fields: &[(String, String)]) -> Vec<(String, String)> {
+        fields
+            .iter()
+            .map(|(k, v)| (k.clone(), v.trim().to_string()))
+            .collect()
     }
 
     /// A new card; `key` falls back to the title's.
@@ -182,15 +259,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 e
             }
         })?;
+        let fields = &Self::card_trimmed(fields);
         for (k, v) in fields {
             check(k, v)?;
         }
-        check("title", title)?;
-        let _lock = io(self.store.lock(&format!("{p}/cards")))?;
+        check("title", title.trim())?;
+        let _run = io(self.store.lock(&format!("{p}/run")))?;
         let taken = [
             live(p, &key),
             shelf(p, &key),
             format!("{p}/workers/{key}.json"),
+            format!("{p}/cards/{key}.events.jsonl"),
         ];
         if let Some(t) = taken.iter().find(|t| self.store.read(t).is_ok()) {
             return Err(format!("{key} is taken: {t} exists"));
@@ -217,15 +296,16 @@ impl<S: Store, C: Clock> Engine<S, C> {
         body: Option<&str>,
     ) -> R<Value> {
         self.card_target(p, key)?;
+        let fields = &Self::card_trimmed(fields);
         for (k, v) in fields {
             check(k, v)?;
         }
         if fields.is_empty() && body.is_none() {
             return Err("nothing to change: give a field or --body-file".into());
         }
-        let _lock = io(self.store.lock(&format!("{p}/cards")))?;
+        let _run = io(self.store.lock(&format!("{p}/run")))?;
         let path = live(p, key);
-        let Some(text) = self.card_text(&path) else {
+        let Some(text) = self.card_utf8(&path)? else {
             let why = if self.store.read(&shelf(p, key)).is_ok() {
                 " (it is archived)"
             } else {
@@ -253,25 +333,31 @@ impl<S: Store, C: Clock> Engine<S, C> {
     /// Moves a live card to the archive shelf; no queue or listing reads it there.
     pub fn card_archive(&self, p: &str, key: &str) -> R<Value> {
         self.card_target(p, key)?;
-        let _lock = io(self.store.lock(&format!("{p}/cards")))?;
+        let _run = io(self.store.lock(&format!("{p}/run")))?;
         let path = live(p, key);
-        let Some(text) = self.card_text(&path) else {
+        let Some(text) = self.card_utf8(&path)? else {
             return Err(format!("no {path}"));
         };
-        self.card_not_running(p, key)?;
+        self.card_settled(p, key)?;
+        self.card_unneeded(p, key)?;
         if self.store.read(&shelf(p, key)).is_ok() {
             return Err(format!("{} already exists", shelf(p, key)));
         }
         let shown = object(p, key, true, &text)?;
         io(self.store.write(&shelf(p, key), text.as_bytes()))?;
-        io(self.store.take(&path))?;
+        if !matches!(self.store.take(&path), Ok(Some(_))) {
+            let _ = self.store.take(&shelf(p, key));
+            return Err(format!(
+                "could not move {path}; the card stays where it was"
+            ));
+        }
         Ok(shown)
     }
 
     /// Deletes a card, live first, else archived.
     pub fn card_rm(&self, p: &str, key: &str) -> R<Value> {
         self.card_target(p, key)?;
-        let _lock = io(self.store.lock(&format!("{p}/cards")))?;
+        let _run = io(self.store.lock(&format!("{p}/run")))?;
         let archived = self.store.read(&live(p, key)).is_err();
         let path = if archived {
             shelf(p, key)
@@ -281,8 +367,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if self.store.read(&path).is_err() {
             return Err(format!("no card {p}/{key}"));
         }
-        self.card_not_running(p, key)?;
+        self.card_settled(p, key)?;
+        if !archived {
+            self.card_unneeded(p, key)?;
+        }
         io(self.store.take(&path))?;
+        io(self.store.take(&format!("{p}/cards/{key}.events.jsonl")))?;
         Ok(Value::Obj(vec![
             ("project".into(), Value::str(p)),
             ("key".into(), Value::str(key)),

@@ -126,21 +126,26 @@ squad card list <project> [--archived | --all] [--json]
 
 `--<field>` is any field above (`--not-verified` or `--not_verified`). Values are one line.
 
-- `new` refuses a missing project, an invalid or taken key (a live card, an archived card or a worker record of that
-  key), an unknown effort, a non-numeric priority, a bad issue key and a blank title. Without `--key` the key comes
-  from the title (lower-case words joined by `-`, at most 60 characters). The body is `--body-file` (`-` is stdin);
-  with no flag it is stdin when stdin is not a terminal.
-- `edit` changes only the fields given; an empty value drops the field. Every other line of the front matter (comments,
-  unknown fields, repeated lines) and the body stay byte for byte. `--body-file` replaces the body. It refuses a card
-  whose worker record says `running` or `stopping`, an archived card and a call that changes nothing.
-- `archive` moves a live card to the archive folder; the queue drops it on its next tick. It refuses a running card.
-- `rm` deletes a live card, else an archived one, and refuses a running one. The card's event log
-  (`cards/<key>.events.jsonl`) and worker record stay.
+- `new` refuses a project that squad has not initialized (no `SQUAD.md`, `squad.yaml`, `cards/` or `workers/`), an
+  invalid or taken key (a live card, an archived card, a worker record or an events log of that key), an unknown
+  effort, a non-numeric priority, a bad issue key, a blank title and multi-line values. `after:` takes card keys, each
+  `<key>` or `<project>/<key>`, separated by commas. Values are trimmed; a blank value is left out (on `edit`, it
+  drops the field). Without `--key` the key comes from the title (lower-case words joined by `-`, at most 60
+  characters). The body is `--body-file <f>`; stdin is read only for `--body-file -`, never otherwise.
+- `edit` changes only the fields given. Every other line of the front matter (comments, unknown fields, repeated
+  lines) and the body stay byte for byte. `--body-file` replaces the body. It refuses a card whose worker record says
+  `running` or `stopping`, an archived card, a card that is not UTF-8 and a call that changes nothing.
+- `archive` moves a live card to the archive folder; the queue drops it on its next tick. `rm` deletes a live card,
+  else an archived one, and its `cards/<key>.events.jsonl`. Both refuse a card whose worker record exists and is not
+  final (`done` and `cancelled` are final; `queued`, `running`, `waits_owner`, `needs_owner`, `failed`, `stalled`,
+  `interrupted`, `unmet`, `verified`, `stopped` can still move). Both refuse a live card that has no worker record
+  while another live card, in any project, names it in `after:` (the error names the dependents). `archive` also
+  refuses a card that is not UTF-8. A worker record stays after `rm`.
 - `show` finds the live card first, then the archived one. `list` gives live cards; `--archived` only archived ones,
   `--all` both (live first), each group by key.
 
-Writes take the lock `<project>/cards.lock` and are atomic. A worker that starts between the check and the write is not
-stopped by the check.
+Every write takes the project's `run` lock (`<project>/run.lock`, the one `tick` takes) and checks the worker record
+under it. Files are written atomically.
 
 ### Output (`--json`)
 
@@ -157,6 +162,10 @@ card's identity with `"removed": true`. Without `--json` a command prints the ca
 `fields` holds every front matter line as strings in file order (a repeated key shows its last value); `path` is
 relative to the state folder; `body` is the text after the front matter. `rm` prints
 `{"project", "key", "path", "archived", "removed": true}`.
+
+Intake is separate: when a Jira ticket becomes work for a lead, intake writes `jira: <issue key>` into the message
+it leaves for the lead (the project's `inbox` folder), not into a card file; the lead's card can then carry it with
+`--jira`.
 
 ### Files an app may watch
 
