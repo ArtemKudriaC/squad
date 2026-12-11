@@ -1,4 +1,5 @@
 mod api;
+mod card;
 mod catalog;
 
 use squad_adapters::board;
@@ -53,6 +54,7 @@ fn main() -> ExitCode {
         Some("context") => context(&a),
         Some("propose") => propose(&a),
         Some("commands") => commands(),
+        Some("card") => card::run(&a),
         Some("status") => status(&a),
         Some("config") => config(&a),
         Some("show") => show_config(&a),

@@ -4,7 +4,7 @@ pub struct Card {
     pub body: String,
 }
 
-pub const KEYS: [&str; 11] = [
+pub const KEYS: [&str; 13] = [
     "title",
     "repo",
     "after",
@@ -16,7 +16,11 @@ pub const KEYS: [&str; 11] = [
     "not_verified",
     "priority",
     "base",
+    "effort",
+    "jira",
 ];
+
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 impl Card {
     pub fn parse(text: &str) -> Option<Card> {

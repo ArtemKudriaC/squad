@@ -103,3 +103,62 @@ Reads the channel's settings. Exit 1 with one stderr line when `<name>` is not a
 Files an app may watch: `.claude/squad/<channel>/SQUAD.md` (settings, plain text, a `responder:` line under
 `channel: free`), the channel's thread journals under `.claude/squad/<channel>/threads/` (`<thread>.events.jsonl`, one
 JSON event per line, appended), and `.claude/squad/<lead project>/inbox/` (one file per delivered message).
+
+## Cards
+
+A card is `<project>/cards/<key>.md`: a front matter block (`key: value` lines between two `---` lines), then a
+Markdown body. An archived card is `<project>/cards/archive/<key>.md`; no queue or card listing reads that folder.
+
+Card fields squad knows: `title`, `repo`, `after`, `touches`, `tests`, `behaviour`, `untouched`, `evidence`,
+`not_verified`, `priority`, `base`, `effort` (`low`, `medium`, `high`, `xhigh`, `max`) and `jira` (an issue key such as
+`ABC-123`). Other fields are kept as they are. `effort` is stored and returned; the worker run does not read it yet.
+
+### Commands
+
+```
+squad card new <project> --title <t> [--key <slug>] [--<field> <value>]... [--body-file <f>|-] [--json]
+squad card edit <project> <key> [--<field> <value>]... [--body-file <f>|-] [--json]
+squad card archive <project> <key> [--json]
+squad card rm <project> <key> [--json]
+squad card show <project> <key> [--json]
+squad card list <project> [--archived | --all] [--json]
+```
+
+`--<field>` is any field above (`--not-verified` or `--not_verified`). Values are one line.
+
+- `new` refuses a missing project, an invalid or taken key (a live card, an archived card or a worker record of that
+  key), an unknown effort, a non-numeric priority, a bad issue key and a blank title. Without `--key` the key comes
+  from the title (lower-case words joined by `-`, at most 60 characters). The body is `--body-file` (`-` is stdin);
+  with no flag it is stdin when stdin is not a terminal.
+- `edit` changes only the fields given; an empty value drops the field. Every other line of the front matter (comments,
+  unknown fields, repeated lines) and the body stay byte for byte. `--body-file` replaces the body. It refuses a card
+  whose worker record says `running` or `stopping`, an archived card and a call that changes nothing.
+- `archive` moves a live card to the archive folder; the queue drops it on its next tick. It refuses a running card.
+- `rm` deletes a live card, else an archived one, and refuses a running one. The card's event log
+  (`cards/<key>.events.jsonl`) and worker record stay.
+- `show` finds the live card first, then the archived one. `list` gives live cards; `--archived` only archived ones,
+  `--all` both (live first), each group by key.
+
+Writes take the lock `<project>/cards.lock` and are atomic. A worker that starts between the check and the write is not
+stopped by the check.
+
+### Output (`--json`)
+
+`new`, `edit`, `archive` and `show` print one card; `list` prints `{"project", "cards": [card, ...]}`; `rm` prints the
+card's identity with `"removed": true`. Without `--json` a command prints the card's path (`list`: one
+`<key>[ (archived)]: <title>` line per card).
+
+```json
+{"project": "p", "key": "fix-login", "path": "p/cards/fix-login.md", "archived": false,
+ "fields": {"title": "Fix login", "repo": "app", "effort": "high", "jira": "APP-12"},
+ "body": "Do the thing.\n"}
+```
+
+`fields` holds every front matter line as strings in file order (a repeated key shows its last value); `path` is
+relative to the state folder; `body` is the text after the front matter. `rm` prints
+`{"project", "key", "path", "archived", "removed": true}`.
+
+### Files an app may watch
+
+`<project>/cards/*.md` (live cards) and `<project>/cards/archive/*.md` (archived cards). Both are Markdown with the
+front matter above; re-run `squad card list <project> --all --json` on a change.

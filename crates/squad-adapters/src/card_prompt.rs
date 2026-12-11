@@ -1,4 +1,4 @@
-use squad_core::card::Card;
+use squad_core::card::{Card, EFFORTS};
 use squad_core::{Clock, Engine, Store};
 
 pub const REQUIRED: [&str; 10] = [
@@ -31,7 +31,6 @@ pub const KNOWN: [&str; 15] = [
     "body",
 ];
 const CATEGORIES: [&str; 6] = ["bugfix", "feature", "refactor", "test", "docs", "ops"];
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const MODEL_ALIASES: [&str; 3] = ["haiku", "sonnet", "opus"];
 
 pub const BUILTIN_TEMPLATES: [(&str, &str); 4] = [

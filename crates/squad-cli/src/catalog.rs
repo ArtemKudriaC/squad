@@ -76,6 +76,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "Install the newest squad",
     ),
     (
+        "card",
+        "new|edit|archive|rm|list|show <project> [<key>] [--<field> <v>]... [--body-file <f>] [--archived|--all] [--json]",
+        "Write, change, archive, delete and read a project's cards",
+    ),
+    (
         "commands",
         "--json",
         "Slash commands and squad's own commands",

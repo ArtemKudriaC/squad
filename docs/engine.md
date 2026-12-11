@@ -77,6 +77,12 @@ project's `run` lock and by temp file and rename. A card queued later has no ran
 never skips a blocker: a ranked card that waits (`after:`, hold, touches, week, slots, machine, load) keeps its
 place and the cards behind it may start. The command refuses an unknown project, a key or anchor that is not queued,
 and a card moved next to itself. See [app-contract](integrations/app-contract.md).
+`squad card new | edit | archive | rm | show | list <project> ...` writes and reads cards for an app
+([app contract](integrations/app-contract.md)). The logic is `Engine::card_*` in `squad-core/src/cards.rs`; `main`
+only parses flags (`squad-cli/src/card.rs`). An archived card moves to `cards/archive/`, which no card listing reads
+(they take `*.md` of `cards/` itself). `edit`, `archive` and `rm` refuse a card whose worker is `running` or
+`stopping`: the worker read the card at launch, so an edit would tell the owner something the run never saw. `effort`
+and `jira` are card fields; `effort` is stored only. Intake writes `jira: <issue key>` into a Jira ticket's inbox card.
 
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
