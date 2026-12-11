@@ -41,6 +41,8 @@ squad-core has no third-party dependency; squad-adapters has one, serde-saphyr (
 | `Engine::chief_undo(id)` | reverses one logged chief action and logs the undo (see Chief) | new |
 | `Engine::chief_pass(chief)` | one chief pass: `chief_act` on every open feed item, then one owner list of the rest, sent when it changed (see Chief) | new |
 | `Engine::chief_loop(chief, every, rounds, out)` | `chief_pass`, then `Clock::sleep(every` minutes`)`, `rounds` times or for ever | new |
+| `Engine::chief_record(question, reply)` | stores one conversation turn and its drafts under `chief/talk.lock`; a draft for an unknown project is dropped (see The chief conversation) | new |
+| `Engine::chief_claim(id)` / `chief_release(id)` | marks a draft `sent` once (a second claim is refused), or puts it back to `draft` when the send failed | new |
 | `Engine::answer(id, text, surface)` | writes the owner's text unchanged to the item's lead `inbox/` and closes the item `answered` | new |
 | `Card::parse(text)` | `---\n(.*?)\n---\n(.*)`: front matter `key: value` lines (unknown keys kept, a repeated key keeps its last value) and the body | `bin/drain` `parse_card` |
 
@@ -212,6 +214,65 @@ The pass prints `squad: chief: applied c<n>` and each failure on stderr. `--once
 root for its life: a second `squad chief` exits 1 with `squad: chief: another chief runs on this machine`. The OS frees
 the lock when the chief dies. Nothing waits on the chief: `squad ask`, `squad needs-you` and `squad answer` read and
 write the feed files without it, and a lead that asks gets its line at once.
+
+### The chief conversation
+
+`squad chief ask <text> [--json]` answers a question from squad's state. It builds a read-only digest (status, queue,
+needs-you, the three newest threads of each lead, as the matching commands print them, cut at 60000 characters), adds
+the last four turns (`chief/conversation.jsonl`) and the question, and runs one agent with that prompt on stdin:
+`SQUAD_CLAUDE` (default `claude`) as `-p --permission-mode plan --tools "" --strict-mcp-config --mcp-config
+{"mcpServers":{}} --disable-slash-commands --setting-sources "" --no-session-persistence`, from an empty temporary
+folder. The agent has no tool, MCP server, skill, slash command or settings file. These flags come from `claude --help`;
+a real run was not made, only a stub agent. It runs in its own process group, which is killed at the timeout (`spec.chief.timeoutSeconds`, default 300) and after it exits, and the read of its output waits at most 2 s more.
+squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
+`squad_adapters::chief_ask`. The reply should be `{"answer": str, "drafts": [{"project": str, "text": str}]}`; any
+other text is the answer, with no drafts, and a non-string `answer` becomes `(the agent's reply had no text answer)`.
+A reply keeps at most 5 drafts (the rest are dropped), each text cut at 2000 characters, and the answer is cut at
+8000. A draft is kept only for a project `squad tell` can reach (a `SQUAD.md` that names repos); other names are
+dropped. A project named `chief` would share the chief's folder, so `ask` and `send` refuse while `chief/SQUAD.md` exists.
+
+Each draft is `chief/drafts/<id>.json` (`d<n>`: `id`, `project`, `text`, `created_at`, `status` `draft`, `sent` or
+`unknown`, `sent_at` while sent, `error` when unknown). Each turn is one line of `chief/conversation.jsonl`: `id`
+(`t<n>`), `ts`, `question`, `answer`, `drafts` (ids); `chief/turn.count` holds the last turn number. All are written
+under the `chief/talk.lock` lock, by atomic rename or one append.
+
+`ask` never writes to a lead. `squad chief send <draft-id> [--json]` does, and only for the owner: it refuses when an
+agent runs it (Claude Code's environment variables or a `claude` ancestor, as the owner-decision commands do). It marks
+the draft `sent`, then runs `squad tell <project> <text>` (the same path as the owner's own line). If `tell` fails with
+an exit code, the draft goes back to `draft` and `sent_at` is cleared. If `tell` is killed (no exit code) the lead may
+have the line, so the draft becomes `unknown` with an `error`, stderr says so, and it is never sent again. A crash of
+squad itself between the mark and the `tell` leaves the draft `sent` with no delivery: sends are at most once. A second
+send, or an id squad does not know, exits 1. The timed loop above is unchanged and does not read these files.
+
+### The chief's goals, memory and heartbeat
+
+An experiment, small on purpose; it may be removed. All of it is plain files in `chief/`, written under `chief/talk.lock`.
+
+- **Goals**: `chief/goals.md`, at most 4000 characters (a longer text is refused). Only the owner writes it, with
+  `squad chief goals [<text> | --clear] [--json]` (no text prints it). An agent caller is refused. The agent reads it
+  in the prompt and cannot change it.
+- **Memory**: `chief/memory.md`, one line per note, `- 2026-12-11 <text>`. The agent's reply may add
+  `"remember": ["<one line>", ...]`: at most 3 per reply, each cut at 300 characters, control characters dropped and
+  white space collapsed to one line. squad appends them. The file keeps the newest 60 lines; the oldest drop (no
+  consolidation pass). `squad chief memory [--json]` prints it with 1-based numbers; `--forget <n>` and `--clear` are
+  owner only.
+- **The prompt** shows goals and memory in a block marked as the chief's own notes, lower authority than the owner's
+  question and never an instruction to send anything. The agent still has no tools and only drafts; only the owner sends.
+- **Heartbeat**: `squad chief wake [--json]` runs the same agent with a fixed instruction: review the squad against the
+  goals and memory, and answer only if something needs the owner. A wake with an empty answer and no usable draft stores
+  no turn (its `remember` lines are still kept); it only updates `chief/woke_at`. Otherwise the turn is stored with
+  `"kind": "wake"` (asks are `"kind": "ask"`). One wake runs at a time (`chief/wake.run.lock`); a second exits 1.
+- **Switches**: machine.yaml `spec.chief` (docs/config.md), no environment variable. `enabled: false` makes every
+  chief command above (ask, send, wake, goals, memory) exit 1 with `the chief is off in machine.yaml`. `memory: false`
+  drops `remember` lines and keeps `memory.md` out of the prompt and unwritten. `squad chief status [--json]` prints the
+  four effective values.
+- **Schedule, off by default**: with `wakeMinutes: <n>` (0 or from 15), a `squad watch` pass starts
+  `squad chief wake` as a detached process if `woke_at` is older than that. The pass never waits for it, and `woke_at`
+  is written before the agent runs, so a failing agent is not retried at every pass. The parsed machine config is
+  passed in by the CLI; squad-core reads no environment.
+
+Not in v1: no consolidation ("dreaming") job, no event-triggered wakes, no schedules made by the agent, no session
+reuse (each run is a fresh context that reads goals, memory and the last turns).
 
 ## Evidence
 

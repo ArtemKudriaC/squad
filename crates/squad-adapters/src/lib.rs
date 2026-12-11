@@ -16,6 +16,7 @@ pub mod agent;
 pub mod board;
 pub mod builtin;
 pub mod card_prompt;
+pub mod chief_ask;
 pub mod desk;
 pub mod doctor;
 pub mod evidence;

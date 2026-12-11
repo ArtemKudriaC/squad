@@ -15,6 +15,8 @@ All notable changes to this project are listed here. The format follows
 - `squad update [--check] [--json] [--source <git url>]` installs the newest squad from its git repository.
 - A channel has a default responder (`squad channel <name> --responder <project>`): an owner message that mentions nobody goes to that project's lead. `@<project>` in a post routes it to that lead.
 - `squad card new | edit | archive | rm | show | list` write and read cards with `--json`; cards gain `effort` and `jira` fields, and intake keeps a Jira issue key in `jira:`.
+- `squad chief ask <text>` answers from squad's state and may draft messages to leads; `squad chief send <draft-id>` sends one through `squad tell`. `ask` alone never messages a lead.
+- The chief keeps goals (`squad chief goals`, owner only) and a short memory (`squad chief memory`), and `squad chief wake` is its heartbeat; a watch pass starts it when machine.yaml `spec.chief.wakeMinutes` is 15 or more. `spec.chief` also has `enabled`, `memory` and `timeoutSeconds`; `squad chief status` prints them. Off by default.
 - `squad commands --json` also lists squad's own commands an app may call, with `source: "squad"`.
 - The `squad` binary: cards, workers, leases, the queue and its tick, the watch, status, config as code
   (`validate`, `plan`, `diff`, `apply`), `setup` and `doctor`.

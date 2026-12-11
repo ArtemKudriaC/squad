@@ -3,6 +3,7 @@ mod card;
 mod catalog;
 
 use squad_adapters::board;
+use squad_adapters::chief_ask;
 use squad_adapters::desk::SystemDesk;
 use squad_adapters::doctor::{self, Row};
 use squad_adapters::intake::Intake;
@@ -79,13 +80,21 @@ fn main() -> ExitCode {
             needs_you(a.len() == 2)
         }
         Some("undo") if a.len() == 2 => undo(&a[1]),
+        Some("chief")
+            if matches!(
+                a.get(1).map(String::as_str),
+                Some("ask" | "send" | "goals" | "memory" | "wake" | "status")
+            ) =>
+        {
+            chief_talk(&a)
+        }
         Some("chief") if a.len() == 1 || a.len() == 2 && a[1] == "--once" => chief(a.len() == 2),
         Some("gc") => gc(&a),
         Some("update") => update(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
             );
             ExitCode::from(2)
         }
@@ -1025,6 +1034,175 @@ fn undo(id: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+const CHIEF_USAGE: &str = "usage: squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json]";
+
+fn chief_talk(a: &[String]) -> ExitCode {
+    let sub = a[1].as_str();
+    let flag = |f: &str| a.iter().any(|x| x == f);
+    let (json, clear) = (flag("--json"), flag("--clear"));
+    let forget = a.iter().position(|x| x == "--forget");
+    let words = a[2..]
+        .iter()
+        .enumerate()
+        .filter(|(i, x)| {
+            !["--json", "--clear", "--forget"].contains(&x.as_str())
+                && forget.is_none_or(|f| *i + 2 != f + 1)
+        })
+        .map(|(_, x)| x.clone())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let wrong = match sub {
+        "ask" => words.trim().is_empty(),
+        "send" => words.trim().is_empty() || words.contains(' '),
+        "wake" | "status" => !words.is_empty(),
+        "goals" => clear && !words.is_empty(),
+        _ => !words.is_empty() || clear && forget.is_some(),
+    };
+    if wrong || forget.is_some_and(|f| a.get(f + 1).is_none_or(|n| n.parse::<usize>().is_err())) {
+        eprintln!("{CHIEF_USAGE}");
+        return ExitCode::from(2);
+    }
+    let cfg = match machine() {
+        Ok(m) => m.chief_talk,
+        Err(code) => return code,
+    };
+    if sub == "status" {
+        let mut o = Value::Obj(Vec::new());
+        o.set("enabled", Value::Bool(cfg.enabled));
+        o.set("wakeMinutes", Value::int(cfg.wake_minutes.into()));
+        o.set("memory", Value::Bool(cfg.memory));
+        o.set("timeoutSeconds", Value::int(cfg.timeout_seconds.into()));
+        println!("{}", dumps(&o, None));
+        return ExitCode::SUCCESS;
+    }
+    if !cfg.enabled {
+        return fail(Exit(
+            "squad: chief: the chief is off in machine.yaml".into(),
+        ));
+    }
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let state = root.join(STATE_DIR);
+    let fail = |e: String| fail(Exit(e));
+    let owner_only = |what: &str| {
+        chief_ask::caller_is_agent(&root, &state)
+            .then(|| format!("squad: chief: only the owner {what}; an agent may not"))
+    };
+    match sub {
+        "ask" | "wake" => {
+            let _wake = if sub == "wake" {
+                match chief_ask::wake_lock(&state) {
+                    Ok(Some(l)) => Some(l),
+                    Ok(None) => return fail("squad: chief: a wake is already running".into()),
+                    Err(e) => return fail(format!("squad: chief: {e}")),
+                }
+            } else {
+                None
+            };
+            let (kind, question) = if sub == "wake" {
+                ("wake", squad_core::chief_talk::WAKE_QUESTION.to_string())
+            } else {
+                ("ask", words)
+            };
+            chief_show(
+                chief_ask::turn(&engine, &root, kind, &question, &cfg),
+                json,
+                chief_text,
+            )
+        }
+        "goals" => {
+            if !words.is_empty() || clear {
+                if let Some(why) = owner_only("sets the goals") {
+                    return fail(why);
+                }
+                if let Err(e) = engine.chief_goals_set(&words) {
+                    return fail(e.to_string());
+                }
+            }
+            let goals = engine.chief_goals();
+            if json {
+                let mut o = Value::Obj(Vec::new());
+                o.set("goals", Value::str(&goals));
+                println!("{}", dumps(&o, None));
+            } else {
+                println!("{}", squad_core::chief_talk::plain(&goals));
+            }
+            ExitCode::SUCCESS
+        }
+        "memory" => {
+            if clear || forget.is_some() {
+                if let Some(why) = owner_only("edits the memory") {
+                    return fail(why);
+                }
+                let done = match forget {
+                    Some(f) => engine
+                        .chief_forget(a[f + 1].parse().unwrap_or(0))
+                        .map(|_| ()),
+                    None => engine.chief_memory_clear(),
+                };
+                if let Err(e) = done {
+                    return fail(e.to_string());
+                }
+            }
+            let lines = engine.chief_memory();
+            if json {
+                let mut o = Value::Obj(Vec::new());
+                o.set(
+                    "memory",
+                    Value::Arr(lines.iter().map(|l| Value::str(l)).collect()),
+                );
+                println!("{}", dumps(&o, None));
+            } else {
+                for (i, l) in lines.iter().enumerate() {
+                    println!("{} {}", i + 1, squad_core::chief_talk::plain(l));
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        _ => {
+            if let Some(why) = owner_only("sends a draft") {
+                return fail(why);
+            }
+            chief_show(chief_ask::send(&engine, &root, &words), json, |d| {
+                let f = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                format!("sent {} to {}", f("id"), f("project"))
+            })
+        }
+    }
+}
+
+fn chief_show(out: Result<Value, String>, json: bool, line: impl Fn(&Value) -> String) -> ExitCode {
+    match out {
+        Err(e) => fail(Exit(e)),
+        Ok(v) => {
+            println!("{}", if json { dumps(&v, None) } else { line(&v) });
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+fn chief_text(v: &Value) -> String {
+    let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    if v.get("quiet").is_some_and(Value::truthy) {
+        return "quiet: nothing needs the owner".into();
+    }
+    let mut out = vec![squad_core::chief_talk::plain(&said(v, "answer"))];
+    if let Some(Value::Arr(ds)) = v.get("drafts") {
+        for d in ds {
+            out.push(format!(
+                "\ndraft {} for {}: {}\n  squad chief send {}",
+                said(d, "id"),
+                said(d, "project"),
+                squad_core::chief_talk::plain(&said(d, "text")),
+                said(d, "id")
+            ));
+        }
+    }
+    out.join("\n")
+}
+
 fn chief(once: bool) -> ExitCode {
     let (engine, root) = match state_engine() {
         Ok(e) => e,
@@ -1625,6 +1803,9 @@ fn board_cmd(cmd: &str, mut a: Vec<String>) -> ExitCode {
                 squad_adapters::gaps::pass(&root, &p)
                     .iter()
                     .for_each(|l| println!("{l}"));
+                if chief_ask::heartbeat(&engine, &root, &machine.chief_talk) {
+                    println!("squad chief: heartbeat started");
+                }
                 let more = looping && engine.watch_more(&p).unwrap_or(false);
                 if !more || orphaned() {
                     break;

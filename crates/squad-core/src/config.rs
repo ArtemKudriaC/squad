@@ -262,7 +262,29 @@ pub struct Machine {
     pub path: String,
     pub chief_every: Option<(u32, usize)>,
     pub chief_notify: Vec<String>,
+    pub chief_talk: ChiefTalk,
     pub wake: Wake,
+}
+
+/// The chief's conversation, memory and heartbeat switches (`spec.chief` in machine.yaml).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChiefTalk {
+    pub enabled: bool,
+    /// 0: no heartbeat; else at least 15.
+    pub wake_minutes: u32,
+    pub memory: bool,
+    pub timeout_seconds: u32,
+}
+
+impl Default for ChiefTalk {
+    fn default() -> Self {
+        ChiefTalk {
+            enabled: true,
+            wake_minutes: 0,
+            memory: true,
+            timeout_seconds: 300,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1251,6 +1273,44 @@ fn machine(text: &str) -> Result<(Machine, Wake), ConfigError> {
                             };
                         }
                         "notify" => m.chief_notify = argv(v, no, "spec.chief.notify")?,
+                        "enabled" | "memory" => {
+                            let what = format!("spec.chief.{k}");
+                            let on = match bare(v, no, &what)?.as_str() {
+                                "true" => true,
+                                "false" => false,
+                                t => return fail(no, format!("{what} is {t}, not true or false")),
+                            };
+                            if k == "enabled" {
+                                m.chief_talk.enabled = on;
+                            } else {
+                                m.chief_talk.memory = on;
+                            }
+                        }
+                        "wakeMinutes" | "timeoutSeconds" => {
+                            let what = format!("spec.chief.{k}");
+                            let t = bare(v, no, &what)?;
+                            let n: u32 = t
+                                .parse()
+                                .ok()
+                                .filter(|_| t.bytes().all(|b| b.is_ascii_digit()))
+                                .unwrap_or(u32::MAX);
+                            let (ok, range) = if k == "wakeMinutes" {
+                                (
+                                    n == 0 || (15..=1440).contains(&n),
+                                    "0 or a whole number from 15 to 1440",
+                                )
+                            } else {
+                                ((1..=3600).contains(&n), "a whole number from 1 to 3600")
+                            };
+                            if !ok {
+                                return fail(no, format!("{what} is {t}, not {range}"));
+                            }
+                            if k == "wakeMinutes" {
+                                m.chief_talk.wake_minutes = n;
+                            } else {
+                                m.chief_talk.timeout_seconds = n;
+                            }
+                        }
                         _ => return fail(no, format!("unknown key spec.chief.{k}")),
                     }
                 }
@@ -1584,8 +1644,15 @@ pub fn render_machine(m: &Machine) -> String {
     if !m.path.is_empty() {
         o += &format!("  path: {}\n", quoted(&m.path));
     }
-    if m.chief_every.is_some() || !m.chief_notify.is_empty() {
+    let t = &m.chief_talk;
+    if m.chief_every.is_some() || !m.chief_notify.is_empty() || *t != ChiefTalk::default() {
         o += "  chief:\n";
+    }
+    if *t != ChiefTalk::default() {
+        o += &format!(
+            "    enabled: {}\n    wakeMinutes: {}\n    memory: {}\n    timeoutSeconds: {}\n",
+            t.enabled, t.wake_minutes, t.memory, t.timeout_seconds
+        );
     }
     if let Some((n, _)) = m.chief_every {
         o += &format!("    everyMinutes: {n}\n");

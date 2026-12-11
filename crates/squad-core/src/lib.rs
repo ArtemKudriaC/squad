@@ -4,6 +4,7 @@ pub mod board;
 pub mod card;
 pub mod cards;
 pub mod chief;
+pub mod chief_talk;
 pub mod cmds;
 pub mod config;
 pub mod engine;

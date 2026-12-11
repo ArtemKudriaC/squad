@@ -1,0 +1,645 @@
+use squad_core::json::{parse, Value};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const NOW: &str = "2026-12-11T12:00:00Z";
+
+fn world(name: &str) -> PathBuf {
+    let d = fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!("squad-chief-ask-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    let app = d.join(".claude/squad/app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(app.join("SQUAD.md"), "# squad: app\n\nrepos: app\n").unwrap();
+    fs::create_dir_all(d.join("stub")).unwrap();
+    // The stub agent prints stub/reply.txt and keeps the prompt it was given; any other call fails.
+    let stub = d.join("stub/claude");
+    fs::write(
+        &stub,
+        "#!/bin/sh\nd=$(dirname \"$0\")\n[ \"$1\" = -p ] || exit 1\ncat > \"$d/prompt.txt\"\necho x >> \"$d/calls.txt\"\nprintf '%s\\n' \"$@\" > \"$d/argv.txt\"\npwd > \"$d/cwd.txt\"\n[ -f \"$d/grandchild\" ] && sleep 20 &\n[ -f \"$d/hang\" ] && sleep 30\ncat \"$d/reply.txt\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    d
+}
+
+/// Writes machine.yaml with the given `spec.chief` lines and returns the variable that names it.
+fn machine(root: &Path, chief: &str) -> (&'static str, String) {
+    let f = root.join("machine.yaml");
+    let lines: String = chief.lines().map(|l| format!("    {l}\n")).collect();
+    fs::write(
+        &f,
+        format!(
+            "apiVersion: squad/v1\nkind: Machine\nmetadata:\n  name: m\nspec:\n  chief:\n{lines}"
+        ),
+    )
+    .unwrap();
+    ("SQUAD_MACHINE", f.display().to_string())
+}
+
+fn reply(root: &Path, text: &str) {
+    fs::write(root.join("stub/reply.txt"), text).unwrap();
+}
+
+fn squad(root: &Path, args: &[&str]) -> Output {
+    squad_env(root, args, &[])
+}
+
+fn squad_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(args)
+        .env("SQUAD_ROOT", root)
+        .env("HOME", root)
+        .env_remove("SQUAD_MACHINE")
+        .env("SQUAD_NOW", NOW)
+        .env("LAUNCH_AGENTS_DIR", root.join("agents"))
+        .env("SQUAD_CLAUDE", root.join("stub/claude"))
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+/// Runs squad detached from this process tree, so no `claude` ancestor makes the caller look like an agent.
+fn owner(root: &Path, args: &[&str]) -> (String, String, String) {
+    let t = root.join("t");
+    fs::create_dir_all(&t).unwrap();
+    let _ = fs::remove_file(t.join("rc"));
+    let started = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("(/usr/bin/env -i \"$@\" </dev/null >\"$T/out\" 2>\"$T/err\"; echo $? >\"$T/rc.t\"; mv \"$T/rc.t\" \"$T/rc\") &")
+        .arg("sh")
+        .args([
+            format!("SQUAD_ROOT={}", root.display()),
+            format!("HOME={}", root.display()),
+            "PATH=/usr/bin:/bin".to_string(),
+            format!("SQUAD_NOW={NOW}"),
+            format!("SQUAD_CLAUDE={}", root.join("stub/claude").display()),
+        ])
+        .arg(env!("CARGO_BIN_EXE_squad"))
+        .args(args)
+        .env_clear()
+        .env("T", &t)
+        .env("PATH", "/usr/bin:/bin")
+        .status()
+        .unwrap();
+    assert!(started.success());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !t.join("rc").is_file() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let read = |f: &str| fs::read_to_string(t.join(f)).unwrap_or_default();
+    (read("rc").trim().to_string(), read("out"), read("err"))
+}
+
+fn out(o: &Output) -> String {
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn field(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn files(dir: &Path) -> Vec<String> {
+    let mut all = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                let body = fs::read(&p).unwrap_or_default();
+                all.push(format!("{} {}", p.display(), body.len()));
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+const TWO_DRAFTS: &str = r#"{"answer": "app is idle", "drafts": [{"project": "app", "text": "ship the export"}, {"project": "nowhere", "text": "lost"}]}"#;
+
+#[test]
+fn ask_returns_the_answer_and_its_known_drafts_and_stores_them() {
+    let root = world("shape");
+    reply(&root, TWO_DRAFTS);
+    let o = squad(
+        &root,
+        &["chief", "ask", "what", "is", "app", "doing?", "--json"],
+    );
+    let v = parse(out(&o).trim()).unwrap();
+    assert_eq!(field(&v, "answer"), "app is idle");
+    assert_eq!(field(&v, "turn"), "t1");
+    let Some(Value::Arr(drafts)) = v.get("drafts") else {
+        panic!("{v:?}")
+    };
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(
+        (
+            field(&drafts[0], "id"),
+            field(&drafts[0], "project"),
+            field(&drafts[0], "text")
+        ),
+        ("d1".into(), "app".into(), "ship the export".into())
+    );
+    let state = root.join(".claude/squad/chief");
+    let d = parse(
+        fs::read_to_string(state.join("drafts/d1.json"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            field(&d, "status"),
+            field(&d, "created_at"),
+            field(&d, "project")
+        ),
+        ("draft".into(), NOW.into(), "app".into())
+    );
+    let turn = parse(
+        fs::read_to_string(state.join("conversation.jsonl"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(field(&turn, "question"), "what is app doing?");
+    assert_eq!(field(&turn, "answer"), "app is idle");
+}
+
+#[test]
+fn the_agent_gets_the_digest_on_stdin_and_no_tools_in_an_empty_folder() {
+    let root = world("prompt");
+    reply(&root, r#"{"answer": "first", "drafts": []}"#);
+    out(&squad(&root, &["chief", "ask", "how many workers?"]));
+    reply(&root, r#"{"answer": "second", "drafts": []}"#);
+    out(&squad(&root, &["chief", "ask", "and the queue?"]));
+    let prompt = fs::read_to_string(root.join("stub/prompt.txt")).unwrap();
+    for want in [
+        "status:",
+        "queue:",
+        "needs-you:",
+        "app: 0 of",
+        "and the queue?",
+        "owner: how many workers?",
+        "chief: first",
+    ] {
+        assert!(prompt.contains(want), "{want} missing from {prompt}");
+    }
+    let argv = fs::read_to_string(root.join("stub/argv.txt")).unwrap();
+    assert_eq!(
+        argv,
+        "-p\n--permission-mode\nplan\n--tools\n\n--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{}}\n--disable-slash-commands\n--setting-sources\n\n--no-session-persistence\n"
+    );
+    let cwd = fs::read_to_string(root.join("stub/cwd.txt")).unwrap();
+    assert!(!cwd.trim().starts_with(root.to_str().unwrap()), "{cwd}");
+    assert!(
+        !Path::new(cwd.trim()).exists(),
+        "the empty folder is removed"
+    );
+}
+
+#[test]
+fn a_reply_that_is_not_the_json_is_an_answer_with_no_drafts() {
+    let root = world("plain");
+    reply(&root, "Nothing is stuck.");
+    let v = parse(out(&squad(&root, &["chief", "ask", "stuck?", "--json"])).trim()).unwrap();
+    assert_eq!(field(&v, "answer"), "Nothing is stuck.");
+    assert_eq!(v.get("drafts"), Some(&Value::Arr(vec![])));
+    assert!(!root.join(".claude/squad/chief/drafts").exists());
+}
+
+#[test]
+fn ask_alone_writes_nothing_into_any_lead_inbox_or_thread() {
+    let root = world("quiet");
+    let before = files(&root.join(".claude/squad/app"));
+    reply(&root, TWO_DRAFTS);
+    out(&squad(&root, &["chief", "ask", "tell app to ship"]));
+    assert_eq!(files(&root.join(".claude/squad/app")), before);
+    assert!(!root.join(".claude/squad/app/inbox").exists());
+    assert!(!root.join(".claude/squad/app/threads").exists());
+}
+
+#[test]
+fn send_tells_the_lead_once_and_marks_the_draft_sent() {
+    let root = world("send");
+    reply(&root, TWO_DRAFTS);
+    out(&squad(&root, &["chief", "ask", "tell app to ship"]));
+    let (code, so, se) = owner(&root, &["chief", "send", "d1", "--json"]);
+    assert_eq!(code, "0", "{se}");
+    let v = parse(so.trim()).unwrap();
+    assert_eq!(
+        (
+            field(&v, "id"),
+            field(&v, "status"),
+            field(&v, "text"),
+            field(&v, "sent_at")
+        ),
+        (
+            "d1".into(),
+            "sent".into(),
+            "ship the export".into(),
+            NOW.into()
+        )
+    );
+    let inbox = files(&root.join(".claude/squad/app/inbox"));
+    assert_eq!(inbox.len(), 1, "{inbox:?}");
+    let stored = fs::read_to_string(root.join(".claude/squad/chief/drafts/d1.json")).unwrap();
+    assert!(stored.contains("\"status\": \"sent\""), "{stored}");
+    let (code, _, se) = owner(&root, &["chief", "send", "d1"]);
+    assert_eq!(code, "1");
+    assert!(se.contains("draft d1 is sent"), "{se}");
+    assert_eq!(files(&root.join(".claude/squad/app/inbox")), inbox);
+}
+
+#[test]
+fn send_refuses_an_unknown_id_and_a_path() {
+    let root = world("unknown");
+    for id in ["d9", "../x", "d1.json"] {
+        let (code, _, se) = owner(&root, &["chief", "send", id]);
+        assert_eq!(code, "1", "{id}: {se}");
+        assert!(se.contains("unknown draft"), "{id}: {se}");
+    }
+    assert_eq!(squad(&root, &["chief", "ask"]).status.code(), Some(2));
+}
+
+#[test]
+fn the_chief_folder_does_not_disturb_status_or_the_timed_loop() {
+    let root = world("coexist");
+    reply(&root, TWO_DRAFTS);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    out(&squad(&root, &["status", "--json"]));
+    out(&squad(&root, &["needs-you", "--json"]));
+}
+
+fn draft_file(root: &Path, project: &str) {
+    let d = root.join(".claude/squad/chief/drafts");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(
+        d.join("d1.json"),
+        format!("{{\"id\": \"d1\", \"project\": \"{project}\", \"text\": \"go\", \"created_at\": \"{NOW}\", \"status\": \"draft\"}}\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn send_from_an_agent_is_refused_and_writes_nothing() {
+    let root = world("agent");
+    reply(&root, TWO_DRAFTS);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let before = files(&root.join(".claude/squad"));
+    for var in [
+        "CLAUDECODE",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_ENTRYPOINT",
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_squad"))
+            .args(["chief", "send", "d1"])
+            .env("SQUAD_ROOT", &root)
+            .env("SQUAD_CLAUDE", root.join("stub/claude"))
+            .env(var, "1")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(1), "{var}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("only the owner sends"),
+            "{var}"
+        );
+    }
+    assert_eq!(files(&root.join(".claude/squad")), before);
+}
+
+#[test]
+fn a_failed_send_puts_the_draft_back_without_a_stale_sent_at() {
+    let root = world("failed");
+    draft_file(&root, "gone");
+    let (code, _, se) = owner(&root, &["chief", "send", "d1"]);
+    assert_eq!(code, "1", "{se}");
+    let stored = fs::read_to_string(root.join(".claude/squad/chief/drafts/d1.json")).unwrap();
+    assert!(
+        stored.contains("\"status\": \"draft\"") && !stored.contains("sent_at"),
+        "{stored}"
+    );
+}
+
+#[test]
+fn drafts_only_for_projects_tell_can_reach_and_a_chief_project_is_refused() {
+    let root = world("reach");
+    fs::create_dir_all(root.join(".claude/squad/inbox")).unwrap();
+    fs::write(root.join(".claude/squad/inbox/x"), "x").unwrap();
+    reply(
+        &root,
+        r#"{"answer": "a", "drafts": [{"project": "inbox", "text": "x"}, {"project": "chief", "text": "x"}]}"#,
+    );
+    let v = parse(out(&squad(&root, &["chief", "ask", "q", "--json"])).trim()).unwrap();
+    assert_eq!(v.get("drafts"), Some(&Value::Arr(vec![])));
+    fs::create_dir_all(root.join(".claude/squad/chief")).unwrap();
+    fs::write(
+        root.join(".claude/squad/chief/SQUAD.md"),
+        "# squad: chief\n\nrepos: x\n",
+    )
+    .unwrap();
+    let o = squad(&root, &["chief", "ask", "q"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("collides"));
+}
+
+#[test]
+fn a_grandchild_holding_the_pipe_does_not_stall_ask() {
+    let root = world("grandchild");
+    reply(&root, r#"{"answer": "ok", "drafts": []}"#);
+    fs::write(root.join("stub/grandchild"), "").unwrap();
+    let t = std::time::Instant::now();
+    let v = parse(out(&squad(&root, &["chief", "ask", "q", "--json"])).trim()).unwrap();
+    assert_eq!(field(&v, "answer"), "ok");
+    assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+}
+
+#[test]
+fn a_hung_agent_is_killed_at_the_timeout() {
+    let root = world("hang");
+    reply(&root, "x");
+    fs::write(root.join("stub/hang"), "").unwrap();
+    let t = std::time::Instant::now();
+    let (k, v) = machine(&root, "timeoutSeconds: 1");
+    let o = squad_env(&root, &["chief", "ask", "q"], &[(k, &v)]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("in time"));
+    assert!(t.elapsed().as_secs() < 15);
+}
+
+#[test]
+fn the_plain_form_prints_no_terminal_control_characters() {
+    let root = world("plain-text");
+    reply(
+        &root,
+        "{\"answer\": \"hi \\u001b[2Jthere\", \"drafts\": [{\"project\": \"app\", \"text\": \"go \\u0007now\"}]}",
+    );
+    let text = out(&squad(&root, &["chief", "ask", "q"]));
+    assert!(
+        !text.contains('\u{1b}') && !text.contains('\u{7}'),
+        "{text:?}"
+    );
+    assert!(text.contains("hi [2Jthere") && text.contains("go now"));
+    let v = parse(out(&squad(&root, &["chief", "ask", "q", "--json"])).trim()).unwrap();
+    assert!(
+        field(&v, "answer").contains('\u{1b}'),
+        "json keeps the bytes"
+    );
+}
+
+#[test]
+fn a_null_answer_is_said_plainly() {
+    let root = world("null");
+    reply(&root, r#"{"answer": null, "drafts": []}"#);
+    let text = out(&squad(&root, &["chief", "ask", "q"]));
+    assert!(
+        text.contains("no text answer") && !text.contains("null"),
+        "{text}"
+    );
+}
+
+fn as_agent(root: &Path, args: &[&str]) -> Output {
+    squad_env(root, args, &[("CLAUDECODE", "1")])
+}
+
+fn state(root: &Path, rel: &str) -> String {
+    fs::read_to_string(root.join(".claude/squad").join(rel)).unwrap_or_default()
+}
+
+#[test]
+fn goals_and_memory_reach_the_prompt_and_remember_lines_are_appended() {
+    let root = world("notes");
+    let (code, _, se) = owner(&root, &["chief", "goals", "keep", "app", "green"]);
+    assert_eq!(code, "0", "{se}");
+    reply(
+        &root,
+        r#"{"answer": "ok", "remember": ["app was red\non Monday", "b", "c", "d"]}"#,
+    );
+    let v = parse(out(&squad(&root, &["chief", "ask", "q", "--json"])).trim()).unwrap();
+    assert_eq!(
+        (field(&v, "kind"), field(&v, "turn")),
+        ("ask".into(), "t1".into())
+    );
+    let Some(Value::Arr(r)) = v.get("remembered") else {
+        panic!("{v:?}")
+    };
+    assert_eq!(r.len(), 3);
+    assert_eq!(
+        state(&root, "chief/memory.md"),
+        "- 2026-12-11 app was red on Monday\n- 2026-12-11 b\n- 2026-12-11 c\n"
+    );
+    out(&squad(&root, &["chief", "ask", "again"]));
+    let prompt = fs::read_to_string(root.join("stub/prompt.txt")).unwrap();
+    assert!(
+        prompt.contains("keep app green") && prompt.contains("- 2026-12-11 b"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("the chief's own notes"), "{prompt}");
+    let m = parse(out(&squad(&root, &["chief", "memory", "--json"])).trim()).unwrap();
+    assert!(matches!(m.get("memory"), Some(Value::Arr(a)) if a.len() == 6));
+    let g = parse(out(&squad(&root, &["chief", "goals", "--json"])).trim()).unwrap();
+    assert_eq!(field(&g, "goals"), "keep app green");
+}
+
+#[test]
+fn an_agent_cannot_set_goals_or_edit_the_memory() {
+    let root = world("agent-notes");
+    reply(&root, r#"{"answer": "ok", "remember": ["keep"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let before = files(&root.join(".claude/squad/chief"));
+    for args in [
+        vec!["chief", "goals", "new", "goal"],
+        vec!["chief", "goals", "--clear"],
+        vec!["chief", "memory", "--forget", "1"],
+        vec!["chief", "memory", "--clear"],
+    ] {
+        let o = as_agent(&root, &args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains("only the owner"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(files(&root.join(".claude/squad/chief")), before);
+    // reading is open to anyone
+    out(&as_agent(&root, &["chief", "memory"]));
+    out(&as_agent(&root, &["chief", "goals"]));
+}
+
+#[test]
+fn the_owner_can_forget_a_line_and_clear_goals_and_memory() {
+    let root = world("forget");
+    reply(&root, r#"{"answer": "ok", "remember": ["a", "b"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let (c, _, se) = owner(&root, &["chief", "memory", "--forget", "1"]);
+    assert_eq!(c, "0", "{se}");
+    assert_eq!(state(&root, "chief/memory.md"), "- 2026-12-11 b\n");
+    assert_eq!(owner(&root, &["chief", "memory", "--forget", "9"]).0, "1");
+    assert_eq!(owner(&root, &["chief", "memory", "--clear"]).0, "0");
+    assert!(state(&root, "chief/memory.md").is_empty());
+    owner(&root, &["chief", "goals", "x"]);
+    owner(&root, &["chief", "goals", "--clear"]);
+    assert!(state(&root, "chief/goals.md").is_empty());
+    let long = "g".repeat(4001);
+    assert_eq!(owner(&root, &["chief", "goals", &long]).0, "1");
+}
+
+#[test]
+fn a_quiet_wake_stores_no_turn_and_a_wake_with_an_answer_stores_a_wake_turn() {
+    let root = world("wake");
+    reply(
+        &root,
+        r#"{"answer": "", "drafts": [], "remember": ["all calm"]}"#,
+    );
+    let v = parse(out(&squad(&root, &["chief", "wake", "--json"])).trim()).unwrap();
+    assert_eq!(v.get("quiet"), Some(&Value::Bool(true)));
+    assert_eq!(
+        (field(&v, "kind"), v.get("version")),
+        ("wake".into(), Some(&Value::int(1)))
+    );
+    assert!(state(&root, "chief/conversation.jsonl").is_empty());
+    assert_eq!(state(&root, "chief/woke_at").trim(), NOW);
+    let prompt = fs::read_to_string(root.join("stub/prompt.txt")).unwrap();
+    assert!(prompt.contains("Heartbeat."), "{prompt}");
+    reply(&root, TWO_DRAFTS);
+    let v = parse(out(&squad(&root, &["chief", "wake", "--json"])).trim()).unwrap();
+    assert_eq!(v.get("quiet"), Some(&Value::Bool(false)));
+    assert_eq!(field(&v, "answer"), "app is idle");
+    assert_eq!(field(&v, "turn"), "t1");
+    let row = parse(state(&root, "chief/conversation.jsonl").trim()).unwrap();
+    assert_eq!(field(&row, "kind"), "wake");
+}
+
+fn calls(root: &Path) -> usize {
+    fs::read_to_string(root.join("stub/calls.txt")).map_or(0, |s| s.lines().count())
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "waited for {what}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn the_watch_pass_starts_a_heartbeat_only_when_configured_and_due_and_not_twice() {
+    let root = world("beat");
+    reply(&root, r#"{"answer": "", "drafts": []}"#);
+    let watch = |env: &[(&str, &str)]| {
+        let o = squad_env(&root, &["watch", "app"], env);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    };
+    watch(&[]);
+    let (k, off) = machine(&root, "wakeMinutes: 0");
+    watch(&[(k, &off)]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(calls(&root), 0, "off by default and with wakeMinutes 0");
+    let (k, on) = machine(&root, "wakeMinutes: 15");
+    watch(&[(k, &on)]);
+    wait_for("the first heartbeat", || calls(&root) == 1);
+    watch(&[(k, &on)]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(calls(&root), 1, "not twice inside the interval");
+    watch(&[(k, &on), ("SQUAD_NOW", "2026-12-11T12:10:00Z")]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(calls(&root), 1, "10 minutes is inside 15");
+    watch(&[(k, &on), ("SQUAD_NOW", "2026-12-11T12:20:00Z")]);
+    wait_for("the second heartbeat", || calls(&root) >= 2);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(calls(&root), 2);
+}
+
+#[test]
+fn a_chief_that_is_off_refuses_every_chief_command_and_writes_nothing() {
+    let root = world("off");
+    let (k, v) = machine(&root, "enabled: false");
+    let before = files(&root.join(".claude/squad"));
+    for args in [
+        vec!["chief", "ask", "q"],
+        vec!["chief", "send", "d1"],
+        vec!["chief", "wake"],
+        vec!["chief", "goals", "x"],
+        vec!["chief", "goals"],
+        vec!["chief", "memory"],
+        vec!["chief", "memory", "--clear"],
+    ] {
+        let o = squad_env(&root, &args, &[(k, &v)]);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&o.stderr),
+            "squad: chief: the chief is off in machine.yaml\n",
+            "{args:?}"
+        );
+    }
+    assert_eq!(files(&root.join(".claude/squad")), before);
+    assert!(!root.join("stub/calls.txt").exists());
+    let st = parse(out(&squad_env(&root, &["chief", "status"], &[(k, &v)])).trim()).unwrap();
+    assert_eq!(st.get("enabled"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn with_memory_off_remember_lines_are_dropped_and_memory_stays_out_of_the_prompt() {
+    let root = world("nomem");
+    fs::create_dir_all(root.join(".claude/squad/chief")).unwrap();
+    fs::write(
+        root.join(".claude/squad/chief/memory.md"),
+        "- 2026-12-01 old secret note\n",
+    )
+    .unwrap();
+    reply(&root, r#"{"answer": "ok", "remember": ["new note"]}"#);
+    let (k, v) = machine(&root, "memory: false");
+    let r = parse(
+        out(&squad_env(
+            &root,
+            &["chief", "ask", "q", "--json"],
+            &[(k, &v)],
+        ))
+        .trim(),
+    )
+    .unwrap();
+    assert_eq!(r.get("remembered"), Some(&Value::Arr(vec![])));
+    let prompt = fs::read_to_string(root.join("stub/prompt.txt")).unwrap();
+    assert!(!prompt.contains("old secret note"), "{prompt}");
+    assert_eq!(
+        state(&root, "chief/memory.md"),
+        "- 2026-12-01 old secret note\n"
+    );
+    let st = parse(out(&squad_env(&root, &["chief", "status"], &[(k, &v)])).trim()).unwrap();
+    assert_eq!(st.get("memory"), Some(&Value::Bool(false)));
+}
+
+#[test]
+fn a_bad_chief_key_is_refused_with_file_and_line() {
+    let root = world("bad");
+    for (lines, want) in [
+        (
+            "wakeMinutes: 5",
+            "machine.yaml:7: spec.chief.wakeMinutes is 5, not 0 or a whole number from 15 to 1440",
+        ),
+        (
+            "timeoutSeconds: 0",
+            "machine.yaml:7: spec.chief.timeoutSeconds is 0, not a whole number from 1 to 3600",
+        ),
+        (
+            "enabled: yes",
+            "machine.yaml:7: spec.chief.enabled is yes, not true or false",
+        ),
+        ("wake: 15", "machine.yaml:7: unknown key spec.chief.wake"),
+    ] {
+        let (k, v) = machine(&root, lines);
+        let o = squad_env(&root, &["chief", "status"], &[(k, &v)]);
+        assert_eq!(o.status.code(), Some(1), "{lines}");
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(err.contains(want), "{lines}: {err}");
+    }
+    let (k, v) = machine(&root, "wakeMinutes: 15\ntimeoutSeconds: 60");
+    let st = parse(out(&squad_env(&root, &["chief", "status"], &[(k, &v)])).trim()).unwrap();
+    assert_eq!(st.get("wakeMinutes"), Some(&Value::int(15)));
+    assert_eq!(st.get("timeoutSeconds"), Some(&Value::int(60)));
+}

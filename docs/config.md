@@ -461,6 +461,10 @@ spec:
   chief:
     everyMinutes: 15                # 1 to 1440, minutes between chief passes; default 15
     notify: [bin/tell-owner]        # gets the owner list on stdin; default none: the list goes to stdout
+    enabled: true                   # false: squad chief ask, send, wake, goals and memory exit 1
+    wakeMinutes: 0                  # 0 = no heartbeat; else 15 to 1440: squad watch starts squad chief wake when the last is older
+    memory: true                    # false: the chief keeps and reads no memory.md
+    timeoutSeconds: 300             # 1 to 3600, the chief agent's time limit
   notify:
     command: [bin/tell-owner, "{text}"]   # one owner push; {text} is replaced; default none: no push
     maxPerHour: 6                   # 1 to 600, pushes per rolling hour; default 6
@@ -470,6 +474,14 @@ spec:
 
 `spec.chief` sets the chief (docs/engine.md, Chief): `everyMinutes` is the pause between two passes of `squad chief`,
 and `notify` is the owner's channel, a command that gets the owner list on stdin and must exit 0.
+
+The other four keys switch the chief's conversation (docs/engine.md, The chief conversation); there is no environment
+variable for them. `enabled: false` makes `squad chief ask`, `send`, `wake`, `goals` and `memory` exit 1 with `squad:
+chief: the chief is off in machine.yaml`. `wakeMinutes` is 0 (no heartbeat, the default) or from 15 to 1440: a `squad
+watch` pass then starts `squad chief wake` when the last heartbeat is older. `memory: false` drops the agent's
+`remember` lines and keeps `memory.md` out of the prompt. `timeoutSeconds` is the agent's time limit. A wrong value is
+refused with the file and line, like `everyMinutes`: `machine.yaml:<line>: spec.chief.wakeMinutes is 5, not 0 or a
+whole number from 15 to 1440`.
 
 `spec.notify` is the owner channel of `squad watch` (docs/engine.md, Event wake). `command` runs once
 per push with `{text}` replaced by one line of at most 200 characters; with no `{text}` in it, the line goes on stdin.
