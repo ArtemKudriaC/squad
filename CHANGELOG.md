@@ -30,5 +30,10 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `squad update` validates its source (https, ssh or `git@host:` only, never an option), and an agent may only run `--check` with the default source.
+- `squad chief ask` is the owner's; a `wake` from an agent runs only as the watch's own heartbeat; a wake writes no memory; the state digest reaches the chief as fenced untrusted data; dropped drafts are reported.
+- `squad card rm` is the owner's, and an agent cannot edit or archive a card that has a worker record; control characters are refused in card values.
+- `squad now <project>` with no text prints the line instead of clearing it; `--clear` clears it.
+- Review loop: GitLab comments count only from members with Developer access or more; only https image links are kept.
 - `squad status` no longer rewrites (and flushes to disk) an unchanged `journal-sync.json` once per worker; on a
   project with 420 workers it takes 0.34 s instead of 1.28 s.

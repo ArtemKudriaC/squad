@@ -405,7 +405,7 @@ impl Forge for CliForge {
                         continue;
                     }
                     let user = match who.get("id") {
-                        Some(Value::Num(u)) => format!("{u}"),
+                        Some(Value::Num(u)) => u.to_string(),
                         _ => continue,
                     };
                     let member = match access.iter().find(|(k, _)| *k == user) {
