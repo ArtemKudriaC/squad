@@ -16,3 +16,8 @@ All notable changes to this project are listed here. The format follows
 - `spec.pipeline`: a repo can plug in its own run, verdict and ship commands. The files they exchange have
   versioned schemas in `docs/schemas/`.
 - Dual license `MIT OR Apache-2.0`, contributor and security docs, and a CI check for personal paths.
+
+### Fixed
+
+- `squad status` no longer rewrites (and flushes to disk) an unchanged `journal-sync.json` once per worker; on a
+  project with 420 workers it takes 0.34 s instead of 1.28 s.
