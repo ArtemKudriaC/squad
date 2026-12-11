@@ -4,9 +4,13 @@ use crate::json::Value;
 use crate::queue::start_order;
 use crate::{Clock, Engine, Store};
 
+/// A card field longer than this many characters stays out of the snapshot.
+const LONG_FIELD: usize = 300;
+
 impl<S: Store, C: Clock> Engine<S, C> {
-    /// The project's live cards (`<p>/cards/<key>.md`), by key: `{key, path, fields}`. The body is left out to keep the
-    /// snapshot small; `squad card show` reads one card whole.
+    /// The project's live cards (`<p>/cards/<key>.md`), by key: `{key, path, fields}`. The body and every field longer
+    /// than `LONG_FIELD` characters are left out to keep the snapshot small (`long` names those fields);
+    /// `squad card show` reads one card whole.
     pub fn cards_list(&self, p: &str) -> Vec<Value> {
         let mut keys: Vec<String> = self
             .store
@@ -19,16 +23,28 @@ impl<S: Store, C: Clock> Engine<S, C> {
         keys.into_iter()
             .filter_map(|key| {
                 let card = self.card(p, &key)?;
-                let fields = card
+                let (long, fields): (Vec<_>, Vec<_>) = card
                     .meta
                     .iter()
-                    .map(|(k, v)| (k.clone(), Value::str(v)))
-                    .collect();
-                Some(Value::Obj(vec![
+                    .partition(|(_, v)| v.chars().count() > LONG_FIELD);
+                let mut row = Value::Obj(vec![
                     ("key".into(), Value::str(&key)),
                     ("path".into(), Value::str(&format!("{p}/cards/{key}.md"))),
-                    ("fields".into(), Value::Obj(fields)),
-                ]))
+                    (
+                        "fields".into(),
+                        Value::Obj(
+                            fields
+                                .iter()
+                                .map(|(k, v)| (k.clone(), Value::str(v)))
+                                .collect(),
+                        ),
+                    ),
+                ]);
+                if !long.is_empty() {
+                    let names = long.iter().map(|(k, _)| Value::str(k)).collect();
+                    row.set("long", Value::Arr(names));
+                }
+                Some(row)
             })
             .collect()
     }

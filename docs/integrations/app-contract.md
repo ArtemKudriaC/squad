@@ -281,15 +281,19 @@ reads, apart from the caches `squad status` itself refreshes. One JSON object:
   "projects": [{
     "project": "app",
     "status": {"...": "as squad status app --json"},
-    "cards": [{"key": "low", "path": "app/cards/low.md", "fields": {"title": "Low one", "effort": "low", "jira": "APP-7"}}],
-    "queue": [{"project": "app", "key": "high", "priority": 5, "queued_at": "...", "blocker": {"kind": "", "text": ""}, "position": 1}],
-    "threads": [{"thread": "t1", "title": "hello lead", "unread": 1, "...": "as the board's thread rows"}]
+    "cards": [{"key": "low", "path": "app/cards/low.md", "fields": {"title": "Low one", "effort": "low", "jira": "APP-7"}},
+              {"key": "big", "path": "app/cards/big.md", "fields": {"title": "Big one"}, "long": ["tests"]}],
+    "queue": [{"project": "app", "key": "high", "priority": 5, "queued_at": "...", "blocker": {"kind": "", "text": ""}, "position": 1}]
   }]
 }
 ```
 
 - `projects` holds every initialized project folder (a `SQUAD.md` or `squad.yaml`), by name.
-- `cards` are the live cards only, without their bodies; read one card whole with `squad card show`.
+- `cards` are the live cards only, without their bodies. A field longer than 300 characters is left out of `fields`
+  and its name is in the card's `long` list (`long` is there only when a field was left out). Read one card whole
+  with `squad card show`.
+- There is no `projects[].threads`: the thread heads are `projects[].status.threads`, the same list `squad status <p>
+  --json` prints.
 - `queue` is in the order the tick starts cards; `position` counts from 1. A key missing from `now` means no line.
 - Exit 0, or 1 when the state folder cannot be read.
 

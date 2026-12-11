@@ -1035,8 +1035,9 @@ in `tests/contract/lead-desk-*.json`.
 
 `squad snapshot --json` puts what an app paints on start into one read: `squad status --json` (machine, leads with
 their now line, model and effort, inbox), `asks` from `needs-you`, and per project its `status <p> --json`, its live
-cards' front matter, its queue in start order with a 1-based `position`, and its thread heads. It lists the launch
-agents once for all projects. On a state with 420 workers and 361 cards it takes about 1.2 s.
+cards' front matter (a field longer than 300 characters is left out and named in the card's `long`), and its queue
+in start order with a 1-based `position`. Thread heads are in each project's `status.threads` only. It lists the
+launch agents once for all projects.
 
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
 `queue --json`, `decide`,

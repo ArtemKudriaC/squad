@@ -446,7 +446,6 @@ pub fn snapshot<S: Store, C: Clock>(
             ("status".into(), status),
             ("cards".into(), Value::Arr(e.cards_list(&p))),
             ("queue".into(), Value::Arr(e.queue_in_order(&p))),
-            ("threads".into(), Value::Arr(e.thread_rows(&p)?)),
         ]));
     }
     all.set("projects", Value::Arr(projects));
