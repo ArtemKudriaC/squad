@@ -6,9 +6,11 @@ use squad_core::queue::MACHINE_CAP;
 use squad_core::result::ENDS;
 use squad_core::status::{channel_name, lead_repos, project_cap, waiting};
 use squad_core::{iso, Clock, Engine, Store};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -214,9 +216,13 @@ fn logged_out(sid: &str) -> bool {
     let Some((_, last)) = found.last() else {
         return false;
     };
-    let bytes = fs::read(last).unwrap_or_default();
-    let tail = &bytes[bytes.len().saturating_sub(TRANSCRIPT_TAIL)..];
-    let text = String::from_utf8_lossy(tail);
+    let mut tail = Vec::new();
+    if let Ok(mut f) = fs::File::open(last) {
+        let end = f.metadata().map_or(0, |m| m.len());
+        let from = end.saturating_sub(TRANSCRIPT_TAIL as u64);
+        let _ = f.seek(SeekFrom::Start(from)).and(f.read_to_end(&mut tail));
+    }
+    let text = String::from_utf8_lossy(&tail);
     let line = text.trim().lines().last().unwrap_or("");
     parse(line)
         .is_ok_and(|v| v.get("error").and_then(Value::as_str) == Some("authentication_failed"))
@@ -289,22 +295,39 @@ pub fn lead_of<S: Store, C: Clock>(
     lead
 }
 
+type Leads = RefCell<HashMap<String, Value>>;
+
+fn lead_once<S: Store, C: Clock>(
+    e: &Engine<S, C>,
+    p: &str,
+    listed: &Option<Vec<Value>>,
+    known: &Leads,
+) -> Value {
+    if let Some(lead) = known.borrow().get(p) {
+        return lead.clone();
+    }
+    let lead = lead_of(e, p, listed);
+    known.borrow_mut().insert(p.to_string(), lead.clone());
+    lead
+}
+
 pub fn lead_with_asleep<S: Store, C: Clock>(e: &Engine<S, C>, p: &str, root: &Path) -> Value {
     if e.lead_ref(p).0.is_empty() {
         return Value::Null;
     }
-    asleep_lead(e, p, &agents(root))
+    asleep_lead(e, p, &agents(root), &Leads::default())
 }
 
 fn asleep_lead<S: Store, C: Clock>(
     e: &Engine<S, C>,
     p: &str,
     listed: &Option<Vec<Value>>,
+    known: &Leads,
 ) -> Value {
     if e.lead_ref(p).0.is_empty() {
         return Value::Null;
     }
-    let mut lead = lead_of(e, p, listed);
+    let mut lead = lead_once(e, p, listed, known);
     lead.set("asleep", Value::Bool(e.exists(&format!("{p}/lead.asleep"))));
     lead
 }
@@ -317,13 +340,14 @@ pub fn machine_cap() -> i64 {
 }
 
 pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) -> io::Result<Value> {
-    leads_with(e, state, &agents(root))
+    leads_with(e, state, &agents(root), &Leads::default())
 }
 
 fn leads_with<S: Store, C: Clock>(
     e: &Engine<S, C>,
     state: &Path,
     listed: &Option<Vec<Value>>,
+    known: &Leads,
 ) -> io::Result<Value> {
     let revive = persistent();
     let mut out = Vec::new();
@@ -339,7 +363,7 @@ fn leads_with<S: Store, C: Clock>(
         if !e.exists(&format!("{p}/SQUAD.md")) {
             continue;
         }
-        let ld = lead_of(e, &p, listed);
+        let ld = lead_once(e, &p, listed, known);
         let mut row = Value::Obj(vec![("project".into(), Value::str(&p))]);
         for k in ["session", "kind", "alive", "since"] {
             row.set(k, get_or_null(&ld, k));
@@ -433,14 +457,15 @@ pub fn snapshot<S: Store, C: Clock>(
 ) -> io::Result<Value> {
     // One `agents` listing serves every lead: it starts a process, and a snapshot covers every project.
     let listed = agents(root);
-    let mut all = leads_with(e, state, &listed)?;
+    let known = Leads::default();
+    let mut all = leads_with(e, state, &listed, &known)?;
     all.set("asks", e.needs_you()?);
     let mut projects = Vec::new();
     for p in e.store.list("")? {
         if !squad_core::slug(&p, 61) || !e.project_initialized(&p) {
             continue;
         }
-        let status = e.status(&p, forge, asleep_lead(e, &p, &listed))?;
+        let status = e.status(&p, forge, asleep_lead(e, &p, &listed, &known))?;
         projects.push(Value::Obj(vec![
             ("project".into(), Value::str(&p)),
             ("status".into(), status),
