@@ -1641,6 +1641,9 @@ pub struct Front<'a, S, C> {
 impl<S: Store, C: Clock> Api for Front<'_, S, C> {
     fn queue(&self, req: QueueRequest) -> Result<Reply, ApiError> {
         let e = self.engine;
+        if let Some(m) = &req.mv {
+            return e.queue_move(m, req.json);
+        }
         let items = e.owner_queue(true, false, self.desk, self.ops);
         let text = match req.json {
             true => dumps(

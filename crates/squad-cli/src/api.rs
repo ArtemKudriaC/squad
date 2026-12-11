@@ -99,9 +99,26 @@ pub fn call(e: &dyn Api, argv: &[String]) -> ExitCode {
 
 fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> {
     Ok(match a.at(0).as_str() {
-        "queue" => e.queue(QueueRequest {
-            json: a.flag("--json"),
-        }),
+        "queue" => {
+            let json = a.flag("--json");
+            if a.at(1) != "move" {
+                return Ok(e.queue(QueueRequest { json, mv: None }));
+            }
+            let (top, before, after) = (a.flag("--top"), a.opt("--before")?, a.opt("--after")?);
+            let one =
+                usize::from(top) + usize::from(before.is_some()) + usize::from(after.is_some());
+            if a.0.len() != 4 || one != 1 {
+                return Ok(Err(ApiError::Usage(QUEUE_MOVE_USAGE.into())));
+            }
+            let mv = QueueMove {
+                project: a.at(2),
+                key: a.at(3),
+                top,
+                before,
+                after,
+            };
+            e.queue(QueueRequest { json, mv: Some(mv) })
+        }
         "decide" => {
             let request_id = a.opt("--request-id")?;
             e.decide(DecideRequest {

@@ -4,6 +4,19 @@ use crate::json::Value;
 pub const TRACKER_USAGE: &str =
     "usage: squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress]";
 
+pub const QUEUE_MOVE_USAGE: &str =
+    "usage: squad queue move <project> <key> --top | --before <key> | --after <key> [--json]";
+
+/// `squad queue move`: put `key` first, or next to `before` or `after`. Exactly one of the three is set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QueueMove {
+    pub project: String,
+    pub key: String,
+    pub top: bool,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reply {
     pub text: String,
@@ -51,7 +64,7 @@ macro_rules! api {
 }
 
 api! {
-    queue: QueueRequest { json: bool } -> QueueResponse;
+    queue: QueueRequest { json: bool, mv: Option<QueueMove> } -> QueueResponse;
     decide: DecideRequest { id: String, verb: String, words: Vec<String>, request_id: Option<String> } -> DecideResponse;
     propose: ProposeRequest { repo: String, slug: String, title: String, text: Option<String> } -> ProposeResponse;
     start: StartRequest { project: String, repos: Vec<String> } -> StartResponse;

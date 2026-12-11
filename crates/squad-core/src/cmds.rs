@@ -1464,30 +1464,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 queued_at: now_iso,
                 kind: "reopened".into(),
                 text: reason.into(),
+                rank: None,
             });
             true
         } else {
             false
         };
         if added || missing {
-            let entries: Vec<Value> = q
-                .iter()
-                .map(|e| {
-                    Value::Obj(vec![
-                        ("project".into(), Value::str(&e.project)),
-                        ("key".into(), Value::str(&e.key)),
-                        ("priority".into(), Value::int(e.priority)),
-                        ("queued_at".into(), Value::str(&e.queued_at)),
-                        (
-                            "blocker".into(),
-                            Value::Obj(vec![
-                                ("kind".into(), Value::str(&e.kind)),
-                                ("text".into(), Value::str(&e.text)),
-                            ]),
-                        ),
-                    ])
-                })
-                .collect();
+            let entries: Vec<Value> = q.iter().map(crate::queue::Entry::value).collect();
             self.save(&qf, &Value::Arr(entries))?;
         }
         self.rejoin(p, key, ops)?;

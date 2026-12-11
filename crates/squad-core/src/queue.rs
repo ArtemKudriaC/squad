@@ -1,3 +1,4 @@
+use crate::api::{ApiError, QueueMove, Reply};
 use crate::card::Card;
 use crate::config::Machine;
 use crate::engine::setting;
@@ -6,6 +7,7 @@ use crate::journal;
 use crate::json::{dumps, parse, py_float, Value};
 use crate::result::{DIED, LOST};
 use crate::{epoch, iso, slug, Clock, Engine, Store};
+use std::cmp::Ordering;
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::fmt;
@@ -150,11 +152,21 @@ pub struct Entry {
     pub queued_at: String,
     pub kind: String,
     pub text: String,
+    /// Set by `squad queue move`: the owner's place in the queue. Ranked entries start before unranked ones.
+    pub rank: Option<i64>,
+}
+
+/// Where `squad queue move` puts a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    Top,
+    Before(&'a str),
+    After(&'a str),
 }
 
 impl Entry {
-    fn value(&self) -> Value {
-        Value::Obj(vec![
+    pub(crate) fn value(&self) -> Value {
+        let mut v = Value::Obj(vec![
             ("project".into(), Value::str(&self.project)),
             ("key".into(), Value::str(&self.key)),
             ("priority".into(), Value::int(self.priority)),
@@ -166,7 +178,11 @@ impl Entry {
                     ("text".into(), Value::str(&self.text)),
                 ]),
             ),
-        ])
+        ]);
+        if let Some(r) = self.rank {
+            v.set("rank", Value::int(r));
+        }
+        v
     }
 
     fn from(v: &Value) -> Option<Entry> {
@@ -179,6 +195,7 @@ impl Entry {
             queued_at: s(v.get("queued_at"))?,
             kind: s(b.and_then(|b| b.get("kind"))).unwrap_or_default(),
             text: s(b.and_then(|b| b.get("text"))).unwrap_or_default(),
+            rank: v.get("rank").and_then(Value::as_f64).map(|r| r as i64),
         })
     }
 }
@@ -296,11 +313,16 @@ fn without(v: &Value, drop: &[&str]) -> Value {
     }
 }
 
+/// The owner's order (`rank`) first, then priority, then `queued_at`.
 pub(crate) fn start_order(q: &mut [Entry]) {
-    q.sort_by(|a, b| {
-        b.priority
+    q.sort_by(|a, b| match (a.rank, b.rank) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => b
+            .priority
             .cmp(&a.priority)
-            .then(a.queued_at.cmp(&b.queued_at))
+            .then(a.queued_at.cmp(&b.queued_at)),
     });
 }
 
@@ -372,9 +394,93 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     queued_at: at.into(),
                     kind: text(&rec, "hold").into(),
                     text: text(&rec, "reason").into(),
+                    rank: None,
                 })
             })
             .collect()
+    }
+
+    /// Puts `key` at `place` in the project's queue and numbers the whole queue, so the tick starts cards in
+    /// this order. The queue is read and written under the lock the tick holds. `Err` is a refusal.
+    pub fn move_in_queue(
+        &self,
+        p: &str,
+        key: &str,
+        place: Place,
+    ) -> io::Result<Result<Vec<Entry>, String>> {
+        if !slug(p, 61) || !self.project_initialized(p) {
+            return Ok(Err(format!("unknown project {p}")));
+        }
+        let _run = self.store.lock(&format!("{p}/run"))?;
+        let mut q = self.queue(p);
+        start_order(&mut q);
+        let at = |q: &[Entry], k: &str| q.iter().position(|e| e.key == k);
+        let Some(i) = at(&q, key) else {
+            return Ok(Err(format!("{key} is not in {p}'s queue")));
+        };
+        let anchor = match place {
+            Place::Top => None,
+            Place::Before(a) | Place::After(a) => Some(a),
+        };
+        if anchor == Some(key) {
+            return Ok(Err(format!("{key} cannot move next to itself")));
+        }
+        let entry = q.remove(i);
+        let to = match (place, anchor.map(|a| at(&q, a))) {
+            (Place::Top, _) => 0,
+            (_, Some(None)) => {
+                return Ok(Err(format!(
+                    "{} is not in {p}'s queue",
+                    anchor.unwrap_or("")
+                )))
+            }
+            (Place::After(_), Some(Some(j))) => j + 1,
+            (_, Some(Some(j))) => j,
+            (_, None) => 0,
+        };
+        q.insert(to, entry);
+        for (n, e) in q.iter_mut().enumerate() {
+            e.rank = Some(n as i64);
+        }
+        let all = dumps(&Value::Arr(q.iter().map(Entry::value).collect()), Some(1));
+        self.store
+            .write(&format!("{p}/queue.json"), all.as_bytes())?;
+        Ok(Ok(q))
+    }
+
+    /// `squad queue move`: the reply lists the project's queue in its new order, as `{version, project, items}`.
+    pub fn queue_move(&self, m: &QueueMove, json: bool) -> Result<Reply, ApiError> {
+        let place = match (&m.before, &m.after) {
+            (Some(a), _) => Place::Before(a),
+            (_, Some(a)) => Place::After(a),
+            _ => Place::Top,
+        };
+        let q = match self.move_in_queue(&m.project, &m.key, place) {
+            Ok(Ok(q)) => q,
+            Ok(Err(why)) => return Err(ApiError::Refused(format!("squad: queue move: {why}"))),
+            Err(e) => return Err(ApiError::Failed(e.to_string())),
+        };
+        let text = if json {
+            let items = q.iter().enumerate().map(|(n, e)| {
+                let mut v = e.value();
+                v.set("position", Value::int(n as i64 + 1));
+                v
+            });
+            let out = Value::Obj(vec![
+                ("version".into(), Value::int(1)),
+                ("project".into(), Value::str(&m.project)),
+                ("items".into(), Value::Arr(items.collect())),
+            ]);
+            dumps(&out, Some(2))
+        } else {
+            let at = q.iter().position(|e| e.key == m.key).map_or(0, |n| n + 1);
+            format!("moved {} to {at} of {}", m.key, q.len())
+        };
+        Ok(Reply {
+            text,
+            json: None,
+            exit: 0,
+        })
     }
 
     pub fn digest(&self, p: &str) -> Vec<Entry> {
@@ -432,6 +538,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 queued_at: now,
                 kind: "new".into(),
                 text: String::new(),
+                rank: None,
             }),
         }
         let steps = self.pass(p, q, host, Some(key), &merged)?;
@@ -733,6 +840,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 queued_at: iso(now),
                 kind: hold.into(),
                 text: reason.into(),
+                rank: None,
             });
             let all = dumps(&Value::Arr(q.iter().map(Entry::value).collect()), Some(1));
             self.store

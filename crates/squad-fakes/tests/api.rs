@@ -30,6 +30,12 @@ fn every_engine_method_answers_unimplemented_with_its_own_name() {
 #[test]
 fn a_method_is_called_with_its_typed_request() {
     let e = engine();
-    let r = Api::queue(&e, QueueRequest { json: true });
+    let r = Api::queue(
+        &e,
+        QueueRequest {
+            json: true,
+            mv: None,
+        },
+    );
     assert_eq!(r, Err(ApiError::Unimplemented("queue")));
 }
