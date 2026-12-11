@@ -12,6 +12,7 @@ pub struct Config {
     pub name: String,
     pub lead: String,
     pub test_command: Vec<String>,
+    pub test_fix_rounds: u32,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
@@ -259,6 +260,7 @@ impl Default for Config {
             name: String::new(),
             lead: String::new(),
             test_command: Vec::new(),
+            test_fix_rounds: 0,
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
@@ -1064,10 +1066,24 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
             }
             "test" => {
                 for (no, k, v) in fields(v, no, "spec.test")? {
-                    if k != "command" {
-                        return fail(no, format!("unknown key spec.test.{k}"));
+                    match k.as_str() {
+                        "command" => cfg.test_command = argv(v, no, "spec.test.command")?,
+                        "fixRounds" => {
+                            let t = bare(v, no, "spec.test.fixRounds")?;
+                            match t.parse::<u32>() {
+                                Ok(n) if n <= 2 && t.bytes().all(|b| b.is_ascii_digit()) => {
+                                    cfg.test_fix_rounds = n
+                                }
+                                _ => {
+                                    let why = format!(
+                                        "spec.test.fixRounds is {t}, not a whole number from 0 to 2"
+                                    );
+                                    return fail(no, why);
+                                }
+                            }
+                        }
+                        _ => return fail(no, format!("unknown key spec.test.{k}")),
                     }
-                    cfg.test_command = argv(v, no, "spec.test.command")?;
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,

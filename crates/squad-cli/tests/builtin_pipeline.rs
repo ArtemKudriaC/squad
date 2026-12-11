@@ -251,6 +251,97 @@ fn a_failing_test_command_ends_the_card_unmet_with_its_last_lines_in_the_verdict
     );
 }
 
+const NOISY: &str = r#"[sh, -c, "test -f fixed.txt || { i=0; while [ $i -lt 200 ]; do i=$((i+1)); echo \"noise $i\"; done; exit 1; }"]"#;
+
+fn fix_rounds_fixture(name: &str, test: &str, rounds: &str) -> Fx {
+    let fx = fixture_with_path_of(name, test, &["gh"]);
+    // the first call writes done.txt; a resumed call (the fix round) writes fixed.txt and logs its message
+    script(
+        &fx.bin,
+        "claude",
+        "echo \"CALL $*\" >> \"$FAKE_LOG/calls\"\ncase \"$*\" in *--resume*) echo ok > fixed.txt;; *) echo done > done.txt;; esac",
+    );
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    let yaml = yaml.replace("  worker:", &format!("    fixRounds: {rounds}\n  worker:"));
+    fs::write(&f, yaml).unwrap();
+    fx
+}
+
+#[test]
+fn a_fix_round_resumes_the_session_with_only_the_failing_tail_and_the_card_passes() {
+    let fx = fix_rounds_fixture("fix-one", NOISY, "2");
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(w.get("fix_rounds").and_then(Value::as_f64), Some(1.0));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Met), "{verdict:?}");
+    assert_eq!(verdict.get("fix_rounds").and_then(Value::as_f64), Some(1.0));
+    let calls = log(&fx, "calls");
+    assert_eq!(calls.matches("CALL ").count(), 2, "{calls}");
+    let resumed = calls.split("CALL ").nth(2).unwrap();
+    let session = s(&w, "agent_session");
+    assert!(
+        resumed.contains(&format!("--resume {session}")),
+        "{resumed}"
+    );
+    assert!(resumed.contains("The repo's tests failed"), "{resumed}");
+    assert!(resumed.contains("noise 200"), "{resumed}");
+    assert!(resumed.contains("noise 121\n"), "{resumed}");
+    assert!(!resumed.contains("noise 120\n"), "the whole log was sent");
+    assert!(
+        !calls
+            .split("CALL ")
+            .nth(1)
+            .unwrap()
+            .contains("tests failed"),
+        "the first call holds the card only"
+    );
+}
+
+#[test]
+fn a_test_still_red_after_the_fix_rounds_ends_unmet_with_the_rounds_used() {
+    let fx = fix_rounds_fixture("fix-two", FAILS, "2");
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(w.get("fix_rounds").and_then(Value::as_f64), Some(2.0));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Unmet));
+    assert_eq!(verdict.get("fix_rounds").and_then(Value::as_f64), Some(2.0));
+    assert_eq!(log(&fx, "calls").matches("CALL ").count(), 3);
+    assert_eq!(log(&fx, "gh"), "");
+}
+
+#[test]
+fn fix_rounds_zero_keeps_one_run_and_no_fix_rounds_field() {
+    let fx = fix_rounds_fixture("fix-zero", FAILS, "0");
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    assert!(w.get("fix_rounds").is_none(), "{w:?}");
+    assert!(run_json(&fx, &w, "verdict.json")
+        .get("fix_rounds")
+        .is_none());
+    assert_eq!(log(&fx, "calls").matches("CALL ").count(), 1);
+}
+
+#[test]
+fn validate_refuses_fix_rounds_above_two_with_its_line() {
+    let fx = fix_rounds_fixture("fix-three", PASSES, "2");
+    ok(&squad(&fx, &["validate", "fx"]));
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f)
+        .unwrap()
+        .replace("fixRounds: 2", "fixRounds: 3");
+    fs::write(&f, yaml).unwrap();
+    let o = squad(&fx, &["validate", "fx"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.ends_with("squad.yaml:10: spec.test.fixRounds is 3, not a whole number from 0 to 2\n"),
+        "{err}"
+    );
+}
+
 fn git_out(dir: &Path, args: &[&str]) -> String {
     let o = Command::new(real("git"))
         .args(args)

@@ -10,6 +10,7 @@ squad reads it to decide whether a run may ship. The check is `squad_core::schem
 | `overall` | text | `met`, `met-with-unverified` or `unmet` |
 | `criteria` | list | each item `{name, status, why}`: `name` not empty, `status` `MET`, `UNMET` or `not-verified`, `why` an optional text |
 | `not_verified` | list of texts | optional |
+| `fix_rounds` | number | optional; the built-in pipeline writes it when `spec.test.fixRounds` is above 0: the fix rounds that ran |
 
 Any other field is allowed and kept.
 

@@ -119,6 +119,12 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
         ("worker.resume".into(), argv(&cfg.worker_resume)),
         ("rust".into(), Value::Bool(cfg.rust)),
     ]);
+    if cfg.test_fix_rounds > 0 {
+        out.push((
+            "test.fixRounds".into(),
+            Value::int(cfg.test_fix_rounds.into()),
+        ));
+    }
     for (name, r) in &cfg.secrets {
         out.push((format!("secrets.{name}"), Value::str(r)));
     }

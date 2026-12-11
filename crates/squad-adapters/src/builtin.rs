@@ -15,6 +15,7 @@ use std::process::{Command, ExitCode, Stdio};
 const NO_FORGE: &str =
     "ship stopped: neither gh nor glab is on PATH; install one, then run the card again";
 const TAIL_LINES: usize = 20;
+const FIX_LINES: usize = 80;
 
 type End = (&'static str, Vec<(&'static str, Value)>);
 
@@ -324,14 +325,56 @@ impl Worker<'_> {
         }
 
         git(wt, &["add", "-A"])?;
+        let test_log = run.join("test.log");
+        let (mut status, mut why) = run_test(test_command, wt, &test_log);
+        let (mut rounds, mut spent) = (0u32, usage.clone());
+        while status == "UNMET" && rounds < cfg.test_fix_rounds {
+            let fix = AgentSpec {
+                prompt: fix_message(&test, &fs::read_to_string(&test_log).unwrap_or_default()),
+                ..spec.clone()
+            };
+            let mut more = Usage::default();
+            let again = runner.run(&fix, &ws, Some(&exit.session), &mut |e| {
+                if let AgentEvent::Cost(u) = e {
+                    more = u
+                }
+            });
+            spent = Usage {
+                tokens_in: spent.tokens_in + more.tokens_in,
+                tokens_out: spent.tokens_out + more.tokens_out,
+                cache_read: spent.cache_read + more.cache_read,
+                cache_write: spent.cache_write + more.cache_write,
+            };
+            if !again.is_ok_and(|x| x.exit == 0) {
+                break;
+            }
+            rounds += 1;
+            git(wt, &["add", "-A"])?;
+            (status, why) = run_test(test_command, wt, &test_log);
+        }
+        let mut fields = Vec::new();
+        if cfg.test_fix_rounds > 0 {
+            fields.push(("fix_rounds", Value::int(rounds.into())));
+        }
+        if spent != usage {
+            let cost = agent::cost_record((wall_now() - t0) / 60.0, &spent);
+            fs::write(run.join("cost.json"), dumps(&cost, Some(1)))
+                .map_err(|e| format!("cost.json: {e}"))?;
+            fields.push(("cost", cost));
+        }
+        if !fields.is_empty() {
+            self.record(None, fields)?;
+        }
         let changed = git(wt, &["diff", "--cached", "--quiet"]).is_err();
         let change = match changed {
             true => criterion("change", "MET", "the worker changed files"),
             false => criterion("change", "UNMET", "the worker changed no file"),
         };
-        let (status, why) = run_test(test_command, wt, &run.join("test.log"));
         let criteria = vec![change, criterion("test", status, &why)];
-        let verdict = self.verdict(criteria, status == "not-verified");
+        let mut verdict = self.verdict(criteria, status == "not-verified");
+        if cfg.test_fix_rounds > 0 {
+            verdict.set("fix_rounds", Value::int(rounds.into()));
+        }
         if changed {
             git(wt, &["commit", "-q", "-m", title]).map_err(|e| {
                 format!(
@@ -457,8 +500,20 @@ fn ended(code: Option<i32>) -> String {
 }
 
 fn tail(text: &str) -> String {
+    last_lines(text, TAIL_LINES)
+}
+
+fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.trim_end().lines().collect();
-    lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
+    lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// What a fix round tells the resumed worker: that the tests failed, the command, the failing tail.
+fn fix_message(command: &str, log: &str) -> String {
+    format!(
+        "The repo's tests failed after your change. Command: `{command}`. The last {FIX_LINES} lines of its output:\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs the tests again.",
+        last_lines(log, FIX_LINES)
+    )
 }
 
 fn run_out(cmd: &mut Command) -> Result<String, String> {

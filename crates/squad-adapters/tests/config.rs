@@ -47,6 +47,7 @@ fn defaults_are_the_recorded_values() {
             name: String::new(),
             lead: String::new(),
             test_command: vec![],
+            test_fix_rounds: 0,
             secrets: vec![],
             limits: Limits::default(),
             pass_command: Vec::new(),
