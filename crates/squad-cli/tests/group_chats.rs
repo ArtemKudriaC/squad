@@ -192,3 +192,111 @@ fn a_channel_without_a_responder_keeps_refusing_the_owner() {
     assert_eq!(r.code, "0", "{}", r.err);
     assert_eq!(strs(&json(&r), "leads"), ["lead-app"]);
 }
+
+fn refused_unwritten(root: &Path, said: &str) -> String {
+    let r = squad(root, &["post", "team", "-", said], &[]);
+    assert_eq!(r.code, "1", "{said}: {}", r.out);
+    assert_eq!(r.err.lines().count(), 1, "{}", r.err);
+    assert!(!root.join(".claude/squad/team/threads").exists(), "{said}");
+    r.err
+}
+
+#[test]
+fn a_mention_ends_at_a_word_boundary() {
+    let root = world("boundary");
+    squad(
+        &root,
+        &["channel", "team", "--responder", "app", "Talk"],
+        &[],
+    );
+    for said in [
+        "@app_server up",
+        "@aPP up",
+        "@api/v2 up",
+        "@appx up",
+        "@app2 up",
+    ] {
+        assert!(
+            refused_unwritten(&root, said).contains("no member @"),
+            "{said}"
+        );
+    }
+    for said in [
+        "@api, up",
+        "@api. up",
+        "@api: up",
+        "(@api) up",
+        "@api? up",
+        "@api!",
+    ] {
+        let r = squad(&root, &["post", "team", "-", said], &[]);
+        assert_eq!(r.code, "0", "{said}: {}", r.err);
+        assert_eq!(strs(&json(&r), "leads"), ["lead-api"], "{said}");
+    }
+}
+
+#[test]
+fn a_project_name_in_code_is_not_a_mention() {
+    let root = world("code");
+    squad(
+        &root,
+        &["channel", "team", "--responder", "app", "Talk"],
+        &[],
+    );
+    for said in ["run `@api` here", "```\n@api\n```\nlook"] {
+        let r = squad(&root, &["post", "team", "-", said], &[]);
+        assert_eq!(r.code, "0", "{said}: {}", r.err);
+        assert_eq!(strs(&json(&r), "leads"), ["lead-app"], "{said}");
+    }
+    assert_eq!(inbox(&root, "api"), 0);
+}
+
+#[test]
+fn a_message_that_reaches_no_lead_goes_to_the_responder_or_is_refused() {
+    let root = world("noleads");
+    squad(
+        &root,
+        &["channel", "team", "--responder", "app", "Talk"],
+        &[],
+    );
+    squad(&root, &["channel", "team2", "Other"], &[]);
+    assert!(refused_unwritten(&root, "see @team2").contains("no member @team2"));
+    let r = squad(&root, &["post", "team", "-", "@reviewer and @ci look"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert_eq!(strs(&json(&r), "leads"), ["lead-app"]);
+    squad(&root, &["channel", "team", "--responder", "none"], &[]);
+    let r = squad(&root, &["post", "team", "-", "@reviewer look"], &[]);
+    assert_eq!(r.code, "1");
+    assert_eq!(
+        strs(&json(&squad(&root, &["channel", "team"], &[])), "members"),
+        ["owner", "reviewer", "ci"]
+    );
+}
+
+#[test]
+fn the_project_alias_works_only_in_a_channel() {
+    let root = world("alias");
+    let r = squad(&root, &["post", "app", "-", "ping @api"], &[]);
+    assert_eq!(r.code, "1");
+    assert!(r.err.contains("no member @api"), "{}", r.err);
+    assert_eq!(inbox(&root, "api"), 0);
+    let r = squad(&root, &["post", "app", "-", "ping @lead-api"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert_eq!(inbox(&root, "api"), 1);
+}
+
+#[test]
+fn the_responder_option_takes_an_equals_sign_and_an_option_is_no_instruction() {
+    let root = world("eq");
+    let r = squad(&root, &["channel", "team", "--responder=api", "Talk"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert_eq!(
+        state(&root, "team/SQUAD.md"),
+        "# squad: team\n\nchannel: free\nresponder: api\n\nTalk\n"
+    );
+    let r = squad(&root, &["channel", "team", "--responder=app"], &[]);
+    assert_eq!(s(&json(&r), "responder"), "app");
+    let r = squad(&root, &["channel", "other", "--bogus", "Talk"], &[]);
+    assert_eq!(r.code, "1");
+    assert!(!root.join(".claude/squad/other").exists());
+}
