@@ -941,6 +941,13 @@ an inbox file name end in random hex, so `crates/squad-cli/tests/board_threads.r
 refuses, before it writes anything, what the binary does not run yet: a slash command, `--schema`, `--data`, `--as`,
 the owner's reply that would rework a waiting decision, and the owner's message to a free channel's thread session.
 `react` refuses the owner's reaction to a free channel's lead for the same reason.
+A free channel (`squad channel <name> [--responder <project>] <instruction>`) may name a default responder: the
+`responder: <project>` line under `channel: free` in its `SQUAD.md`. `squad channel <name> --responder <project|none>`
+changes it, `squad channel <name>` prints its settings (`project`, `channel`, `name`, `responder`, `members`). In
+`post`, `@<project>` is `@lead-<project>`, and each mentioned lead gets the message through `deliver`, as a `tell`
+does. A message from the owner that mentions nobody goes to the lead that last asked the owner in that thread, else
+to the responder, else (no responder) is refused as before. An unknown `@name` is refused before any write. In a free
+channel the post result also has `leads`, the leads that got the message.
 The owner's message to a project with no lead waits in the coordinator's `inbox/`; only a batch wake starts a coordinator (Event wake).
 
 ## Namespaces

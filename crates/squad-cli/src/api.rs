@@ -259,10 +259,15 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
             action: a.at(2),
             args: a.rest(3),
         }),
-        "channel" => e.channel(ChannelRequest {
-            project: a.at(1),
-            instruction: a.words(2),
-        }),
+        "channel" => {
+            let responder = a.opt("--responder")?;
+            a.flag("--json");
+            e.channel(ChannelRequest {
+                project: a.at(1),
+                instruction: a.words(2),
+                responder,
+            })
+        }
         other => unreachable!("{other} is not a routed subcommand"),
     })
 }

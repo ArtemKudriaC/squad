@@ -132,6 +132,13 @@ impl Lead {
         ))
     }
 
+    fn channel_settings(&self, p: &str) -> Answer {
+        if !self.read(p, "SQUAD.md").contains("channel: free\n") {
+            return refused(format!("squad: #{p} is not a channel"));
+        }
+        json(self.engine.channel_settings(p))
+    }
+
     fn owned_channel(&self, p: &str, what: &str) -> Result<(), ApiError> {
         if self.ops.actor() != "owner" {
             return refused(format!(
@@ -1438,19 +1445,67 @@ impl Api for Lead {
         if !slug(p, 61) {
             return usage("channel");
         }
+        let instruction = req.instruction.trim();
+        let exists = self.has(p, "SQUAD.md");
+        if exists && instruction.is_empty() && req.responder.is_none() {
+            return self.channel_settings(p);
+        }
         if self.ops.actor() != "owner" {
             return refused("squad: a channel is the owner's to open: run bin/squad channel from their terminal or Cockpit");
         }
-        let instruction = req.instruction.trim();
-        if instruction.is_empty() {
-            return refused("usage: bin/squad channel <name> <the channel's instruction>");
+        let responder = match req.responder.as_deref() {
+            None => None,
+            Some("none" | "-") if exists => Some(None),
+            Some(r) if slug(r, 61) && r != p && self.has(r, "SQUAD.md") => {
+                if lead_repos(&self.read(r, "SQUAD.md")).is_empty() {
+                    return refused(format!(
+                        "squad: --responder #{r} is not a project with a lead"
+                    ));
+                }
+                Some(Some(r))
+            }
+            Some(r) => {
+                return refused(format!(
+                    "squad: --responder: no project {r} to answer for #{p}"
+                ))
+            }
+        };
+        if exists {
+            if !instruction.is_empty() {
+                return refused(format!("squad: #{p} exists"));
+            }
+            let md = self.read(p, "SQUAD.md");
+            let Some((head, rest)) = md.split_once("channel: free\n") else {
+                return refused(format!("squad: #{p} is not a channel"));
+            };
+            let rest = match rest.strip_prefix("responder:") {
+                Some(r) => r.split_once('\n').map_or("", |(_, tail)| tail),
+                None => rest,
+            };
+            let line = responder
+                .flatten()
+                .map_or(String::new(), |r| format!("responder: {r}\n"));
+            fs::write(
+                self.dir(p).join("SQUAD.md"),
+                format!("{head}channel: free\n{line}{rest}"),
+            )
+            .map_err(io)?;
+            self.commit(&[self.rel(p, "SQUAD.md")], &format!("squad: {p} SQUAD.md"));
+            return self.channel_settings(p);
         }
-        if self.has(p, "SQUAD.md") {
-            return refused(format!("squad: #{p} exists"));
+        if instruction.is_empty() {
+            return refused("usage: bin/squad channel <name> [--responder <project>] <the channel's instruction>");
         }
         let d = self.dir(p);
         fs::create_dir_all(&d).map_err(io)?;
-        let md = fill(CHANNEL_MD, p).replace("{instruction}", instruction);
+        let mut md = fill(CHANNEL_MD, p).replace("{instruction}", instruction);
+        if let Some(Some(r)) = responder {
+            md = md.replacen(
+                "channel: free\n",
+                &format!("channel: free\nresponder: {r}\n"),
+                1,
+            );
+        }
         let memory =
             format!("# memory: {p}\n\nDated lines (YYYY-MM-DD: decision or pitfall), under 200.\n");
         fs::write(d.join("memory.md"), memory).map_err(io)?;

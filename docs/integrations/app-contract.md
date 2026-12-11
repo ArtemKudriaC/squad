@@ -56,3 +56,43 @@ prints one object:
 
 `installed` is null when squad was not installed from git. `current` says the binary on disk is now the newest.
 Exit 0 on success, 1 when no source answers or the build fails, 2 on a bad flag.
+
+## Group chats: a channel's responder and `@<project>`
+
+A channel is a free channel: a project with `channel: free` in its `SQUAD.md` and no repos.
+
+### `squad channel <name> [--responder <project>] <instruction...>`
+
+Opens a channel. `--responder <project>` names the project whose lead answers an owner message that mentions nobody.
+The project must exist and have a lead (`repos:`). Without `--responder` the channel has none. Refuses (exit 1, one
+stderr line) when the channel exists, the instruction is empty, the project is unknown, or the caller is not the owner.
+Output (JSON, always): `{"project": str, "channel": "free", "squad_md": str}`, for example
+`{"project": "team", "channel": "free", "squad_md": ".claude/squad/team/SQUAD.md"}`.
+
+### `squad channel <name> --responder <project|none>`
+
+Changes the responder of an existing channel (`none` clears it). Owner only. Same refusals; prints the settings below.
+
+### `squad channel <name> [--json]`
+
+Reads the channel's settings. Exit 1 with one stderr line when `<name>` is not a channel. Output (JSON):
+`{"project": str, "channel": "free", "name": str|null, "responder": str|null, "members": [str]}`. `members` are
+`owner`, the responder's `lead-<project>`, then every actor and mentioned name in the channel's threads, in first-seen
+order, without duplicates. Example:
+`{"project": "team", "channel": "free", "name": null, "responder": "app", "members": ["owner", "lead-app", "lead-api"]}`.
+
+### `squad post <channel> <thread|-> <text>`: routing
+
+- `@<project>` in the text is `@lead-<project>`: the message goes to that project's lead (`@lead-<project>` also works).
+  Several mentions: each mentioned lead gets it. The mention wins over the responder.
+- An owner message with no mention goes to the lead that last asked the owner in that thread, else to the channel's
+  responder. A channel with no responder refuses it, as before.
+- An unknown `@name` is refused (exit 1, nothing written): a dropped mention would look like a delivered one.
+- A lead gets the message as a file in `.claude/squad/<lead project>/inbox/`, the path `squad tell` uses.
+- The result is the posted event plus `woke` (a list of strings, one per target) and, in a channel, `leads`: a list
+  of `lead-<project>` names that got the message. Example tail:
+  `"woke": ["lead-app: .claude/squad/app/inbox/..."], "leads": ["lead-app"]`. Outside a channel `leads` is absent.
+
+Files an app may watch: `.claude/squad/<channel>/SQUAD.md` (settings, plain text, a `responder:` line under
+`channel: free`), the channel's thread journals under `.claude/squad/<channel>/threads/` (`<thread>.events.jsonl`, one
+JSON event per line, appended), and `.claude/squad/<lead project>/inbox/` (one file per delivered message).

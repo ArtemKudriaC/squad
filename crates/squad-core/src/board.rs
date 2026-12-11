@@ -3,7 +3,7 @@ use crate::fence;
 use crate::journal::{int_of, or_empty, resolved};
 use crate::json::Value;
 use crate::queue::text;
-use crate::status::{lead_repos, queue_id, STEPS};
+use crate::status::{channel_name, channel_responder, lead_repos, queue_id, STEPS};
 use crate::{iso, slug, Clock, Engine, Store};
 use std::io;
 
@@ -169,7 +169,53 @@ impl<S: Store, C: Clock> Engine<S, C> {
             "worker" => slug(rest, 81) && self.exists(&format!("{p}/cards/{rest}.md")),
             _ => matches!(name, "reviewer" | "ci"),
         };
+        if !ok && slug(name, 81) && self.exists(&format!("{name}/SQUAD.md")) {
+            // `@<project>` is `@lead-<project>`: the message reaches that project's lead.
+            return Some(format!("lead-{name}"));
+        }
         ok.then(|| name.to_string())
+    }
+
+    /// The lead that answers a message in free channel `p` that mentions nobody, if the channel names one.
+    fn responder_lead(&self, p: &str) -> Option<String> {
+        let md = self.text_of(&format!("{p}/SQUAD.md"));
+        if !self.free_channel(p) {
+            return None;
+        }
+        channel_responder(&md)
+            .filter(|r| self.exists(&format!("{r}/SQUAD.md")))
+            .map(|r| format!("lead-{r}"))
+    }
+
+    /// A free channel's settings: its responder and the actors that took part.
+    pub fn channel_settings(&self, p: &str) -> Value {
+        let md = self.text_of(&format!("{p}/SQUAD.md"));
+        let responder = channel_responder(&md);
+        let mut members = vec!["owner".to_string()];
+        members.extend(responder.iter().map(|r| format!("lead-{r}")));
+        for (t, _) in self.threads(p).unwrap_or_default() {
+            for e in self.events(p, &t) {
+                members.push(text(&e, "actor").to_string());
+                members.extend(strs(e.get("mentions")));
+            }
+        }
+        members.retain(|m| !m.is_empty() && m != "squad");
+        let mut seen = Vec::new();
+        members.retain(|m| {
+            let new = !seen.contains(m);
+            seen.push(m.clone());
+            new
+        });
+        Value::Obj(vec![
+            ("project".into(), Value::str(p)),
+            ("channel".into(), Value::str("free")),
+            ("name".into(), channel_name(&md)),
+            (
+                "responder".into(),
+                responder.map_or(Value::Null, Value::Str),
+            ),
+            ("members".into(), list(&members)),
+        ])
     }
 
     fn mentions(&self, p: &str, said: &str) -> Result<Vec<String>, Exit> {
@@ -287,7 +333,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .filter(|e| strs(e.get("mentions")).iter().any(|m| m == "owner"))
                 .map(|e| text(&e, "actor").to_string())
                 .rfind(|a| a != "owner" && a != "squad");
-            to.push(asked.unwrap_or_else(|| self.partner(p)));
+            to.push(
+                asked
+                    .or_else(|| self.responder_lead(p))
+                    .unwrap_or_else(|| self.partner(p)),
+            );
         }
         let worker = format!("worker-{t}");
         if self.is_card(p, t) && attached && who != worker && !to.contains(&worker) {
@@ -537,8 +587,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ];
         let ev = self.event(p, &t, "message", &who, Value::Str(said), data)?;
         let mut woke = Vec::new();
+        let mut leads = Vec::new();
         for m in &to {
-            match self.wake(p, &t, &ev, m, who == "owner", ops) {
+            let res = self.wake(p, &t, &ev, m, who == "owner", ops);
+            if let Some(q) = m.strip_prefix("lead-") {
+                if res.is_ok() && !self.free_channel(q) {
+                    leads.push(m.clone());
+                }
+            }
+            match res {
                 Ok(Some(x)) if !x.is_empty() => woke.push(x),
                 Ok(_) => {}
                 Err(e) => woke.push(format!("{m}: not woken: {e}")),
@@ -546,6 +603,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         let mut out = with_project(p, ev);
         out.set("woke", list(&woke));
+        if self.free_channel(p) {
+            out.set("leads", list(&leads));
+        }
         Ok(out)
     }
 
