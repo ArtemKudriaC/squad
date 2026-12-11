@@ -57,8 +57,8 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     (
         "channel",
-        "<project> <instruction>",
-        "Tell a channel's lead what to do",
+        "<name> [--responder <project>] [<instruction>] [--json]",
+        "Open a channel, read or set its default responder",
     ),
     (
         "show",

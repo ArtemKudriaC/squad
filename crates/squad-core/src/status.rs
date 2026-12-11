@@ -71,6 +71,13 @@ pub fn lead_repos(squad_md: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The project whose lead answers a message that mentions nobody: the `responder:` line right under `channel: free`.
+pub fn channel_responder(squad_md: &str) -> Option<String> {
+    let (_, after) = squad_md.split_once("channel: free\n")?;
+    let name = after.lines().next()?.strip_prefix("responder:")?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 pub fn channel_name(squad_md: &str) -> Value {
     let after_heading = squad_md
         .strip_prefix("# ")

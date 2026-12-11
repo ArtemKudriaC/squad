@@ -93,7 +93,7 @@ api! {
     snooze: SnoozeRequest { project: String, thread: String, until: Option<String> } -> SnoozeResponse;
     schedule: ScheduleRequest { project: String, action: String, args: Vec<String> } -> ScheduleResponse;
     end: EndRequest { project: String, card: String, outcome: String, reason: String } -> EndResponse;
-    channel: ChannelRequest { project: String, instruction: String } -> ChannelResponse;
+    channel: ChannelRequest { project: String, instruction: String, responder: Option<String> } -> ChannelResponse;
     lease: LeaseRequest { project: String, key: String, payload: String } -> LeaseResponse;
     intake: IntakeRequest { project: String, json: bool, dry_run: bool } -> IntakeResponse;
     tracker: TrackerRequest { project: String, action: String, draft: String, text_file: Option<String>, status: Option<String> } -> TrackerResponse;
