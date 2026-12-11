@@ -310,8 +310,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .unwrap_or(Value::Arr(Vec::new())),
         );
         if self.project_initialized(p) {
-            self.store
-                .write(&state_file, crate::json::dumps(&state, Some(1)).as_bytes())?;
+            let text = crate::json::dumps(&state, Some(1));
+            let mut stored = fence::read(&self.store, &state_file);
+            stored.set("updated", get_or_null(&state, "updated"));
+            if crate::json::dumps(&stored, Some(1)) != text {
+                self.store.write(&state_file, text.as_bytes())?;
+            }
         }
         Ok(state)
     }

@@ -52,8 +52,9 @@ a line says "not verified".
   letter or digit). The same id with the same arguments returns the first answer and does nothing twice; the same id
   with other arguments exits 1 (`request id <key> was used for other arguments`). The record is
   `requests/<command>-<key>.json`.
-- **Reads that refresh files.** `squad status <project>` rewrites `<project>/state.json` (see the watch table). An app
-  must not re-run `status` because `state.json` changed.
+- **Reads that refresh files.** `squad status <project>` rewrites `<project>/state.json` (see the watch table), but only when
+  something besides its `updated` time changed, so `updated` can be older than the last call. An app must not re-run
+  `status` because `state.json` changed.
 - **The clock.** `SQUAD_NOW` fixes squad's clock; it is for tests, an app does not set it.
 
 ## Discover the commands
@@ -959,7 +960,7 @@ Paths are relative to `.claude/squad/`. `<p>` is a project or channel, `<key>` a
 
 | path | format | written by | re-run on change |
 |---|---|---|---|
-| `<p>/state.json` | JSON object, the last `squad status <p> --json` | every `squad status <p>`, `start`, the lead's reports | none: it is the same object; never call `status` because of this file |
+| `<p>/state.json` | JSON object, the last `squad status <p> --json` | a `squad status <p>` or `snapshot` that finds a change other than `updated`, `start`, the lead's reports | none: it is the same object; never call `status` because of this file |
 | `<p>/now.json` | JSON object `{"text", "at"}`; absent when no line | `squad now`; deleted by `stop` and sleep | `squad status <p> --json` (`lead.now`) |
 | `<p>/queue.json` | JSON array of `{project, key, priority, queued_at, blocker {kind, text}, rank?}`, in start order | the tick, `squad queue move`, the card commands | `squad snapshot --json` (`projects[].queue`); a card with `blocker.kind` `limit` is held by the usage limit |
 | `<p>/workers/<key>.json` | JSON object, the card's worker record (`key`, `status`, `queued_at`, `mr_url`, `task_id`, `risk`, `reason`, ...) | the tick, workers, `squad end`, `squad record` | `squad status <p> --json` (`workers[]`) |
