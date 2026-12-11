@@ -29,6 +29,7 @@ pub mod jail;
 mod jail_mac;
 pub mod lead;
 pub mod ops;
+pub mod remote;
 pub mod secrets;
 pub mod services;
 pub mod setup;

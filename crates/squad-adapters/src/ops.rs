@@ -13,6 +13,7 @@ use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 
 const AGENT_ENV: [&str; 3] = [
     "CLAUDE_CODE_SESSION_ID",
@@ -29,6 +30,12 @@ const ASK_DENY: [&str; 7] = [
     "Task",
 ];
 const GLOB: [char; 4] = ['*', '?', '[', '{'];
+
+static CALLER: OnceLock<bool> = OnceLock::new();
+
+pub fn judge_caller_as(agent: bool) {
+    let _ = CALLER.set(agent);
+}
 
 pub struct SystemOps {
     pub root: PathBuf,
@@ -370,6 +377,9 @@ impl Ops for SystemOps {
     }
 
     fn agent(&self) -> bool {
+        if let Some(agent) = CALLER.get() {
+            return *agent;
+        }
         if AGENT_ENV.iter().any(|k| !var(k).is_empty()) {
             return true;
         }
