@@ -627,24 +627,34 @@ fn update(a: &[String]) -> ExitCode {
             _ => return usage(),
         }
     }
-    let tries = source
-        .or_else(|| {
-            env::var("SQUAD_UPDATE_SOURCE")
-                .ok()
-                .filter(|s| !s.is_empty())
-        })
-        .map_or_else(up::defaults, |s| vec![s]);
+    let named = source.or_else(|| {
+        env::var("SQUAD_UPDATE_SOURCE")
+            .ok()
+            .filter(|s| !s.is_empty())
+    });
+    // an agent may look for a new version at the default address, never install or pick another source
+    if (named.is_some() || !check) && chief_ask::caller_is_agent(Path::new(""), Path::new("")) {
+        eprintln!(
+            "squad: update: an agent may only run squad update --check with the default source"
+        );
+        return ExitCode::from(1);
+    }
+    let tries = named.map_or_else(up::defaults, |s| vec![s]);
     let mut found = None;
+    let mut errors = Vec::new();
     for t in &tries {
         match up::latest(t) {
             Ok(sha) => {
                 found = Some((t.clone(), sha));
                 break;
             }
-            Err(e) => eprintln!("squad: update: {e}"),
+            Err(e) => errors.push(e),
         }
     }
     let Some((source, latest)) = found else {
+        for e in errors {
+            eprintln!("squad: update: {e}");
+        }
         return ExitCode::from(1);
     };
     let installed = up::installed();

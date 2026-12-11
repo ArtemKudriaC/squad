@@ -1,7 +1,7 @@
 //! `squad update`: install the newest squad from its git repository with cargo.
 //!
-//! The latest commit comes from `git ls-remote <source> HEAD`; the installed one from cargo's own record,
-//! `$CARGO_HOME/.crates2.json`. Equal commits mean nothing to do. Otherwise `cargo install --git <source> --locked
+//! The latest commit comes from `git ls-remote -- <source> HEAD`; the installed one from cargo's own record,
+//! `$CARGO_HOME/.crates2.json`. Equal commits mean nothing to do. Otherwise `cargo install --git=<source> --locked
 //! --force squad-cli` builds and replaces the binary. `CARGO_NET_GIT_FETCH_WITH_CLI=true` makes cargo fetch with the
 //! system git, so a private repository works with the same ssh key or credential helper `git clone` uses.
 
@@ -42,13 +42,42 @@ pub fn installed() -> Option<String> {
     (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
 }
 
-/// The newest commit on the source's default branch.
+/// Accepts only an `https://` or `ssh://` address or `git@host:path`: never an option, a local path, a transport
+/// helper such as `ext::`, or text with white space or control characters.
+pub fn check_source(s: &str) -> Result<(), String> {
+    let plain = !s.is_empty()
+        && !s.starts_with('-')
+        && !s.chars().any(|c| c.is_whitespace() || c.is_control());
+    let url = |rest: &str| !rest.is_empty() && !rest.starts_with('/');
+    let scp = s.strip_prefix("git@").is_some_and(|r| {
+        r.split_once(':').is_some_and(|(host, path)| {
+            !host.is_empty()
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+                && !path.is_empty()
+                && !path.starts_with('-')
+        })
+    });
+    let ok = plain
+        && (s.strip_prefix("https://").is_some_and(url)
+            || s.strip_prefix("ssh://").is_some_and(url)
+            || scp);
+    if ok {
+        Ok(())
+    } else {
+        Err("the source must be an https:// or ssh:// address or git@host:path".into())
+    }
+}
+
+/// The newest commit on the source's default branch. On failure the error carries git's own message.
 pub fn latest(source: &str) -> Result<String, String> {
+    check_source(source)?;
     let out = Command::new("git")
-        .args(["ls-remote", source, "HEAD"])
+        .args(["ls-remote", "--", source, "HEAD"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("cannot run git: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -56,12 +85,19 @@ pub fn latest(source: &str) -> Result<String, String> {
         Some(sha) if out.status.success() && sha.chars().all(|c| c.is_ascii_hexdigit()) => {
             Ok(sha.to_string())
         }
-        _ => Err(format!("git ls-remote {source} HEAD found no commit")),
+        _ => Err(format!(
+            "{}git ls-remote {source} HEAD found no commit",
+            String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .map(|l| format!("{l}\n"))
+                .collect::<String>()
+        )),
     }
 }
 
 /// Build and install squad-cli from `source`. cargo's output goes to stderr, so stdout stays one result.
 pub fn install(source: &str) -> Result<(), String> {
+    check_source(source)?;
     let err = std::io::stderr()
         .as_fd()
         .try_clone_to_owned()
@@ -69,8 +105,7 @@ pub fn install(source: &str) -> Result<(), String> {
     let status = Command::new("cargo")
         .args([
             "install",
-            "--git",
-            source,
+            &format!("--git={source}"),
             "--locked",
             "--force",
             "squad-cli",
