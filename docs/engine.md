@@ -83,7 +83,9 @@ and a card moved next to itself. See [app-contract](integrations/app-contract.md
 ([app contract](integrations/app-contract.md)). The logic is `Engine::card_*` in `squad-core/src/cards.rs`; `main`
 only parses flags (`squad-cli/src/card.rs`). An archived card moves to `cards/archive/`, which no card listing reads
 (they take `*.md` of `cards/` itself). Every write takes the project's `run` lock, as `tick` and `enqueue` do, and checks the worker record under it:
-`edit` refuses `running` and `stopping` (the worker read the card at launch); `archive` and `rm` refuse any record
+`edit` refuses `running` and `stopping` (the worker read the card at launch); `rm` is the owner's, and `edit` and
+`archive` refuse an agent caller once the card has a worker record, whatever its status (leads still write cards that
+have none); a value with any control character is refused, and the plain output of `list` and `show` strips them; `archive` and `rm` refuse any record
 that is not final (`done`, `cancelled`) and a card with no record that another live card names in `after:`. `rm` also
 removes the events log, and `new` refuses a key that has one. The commands need an initialized project. Stdin is read
 only for `--body-file -`. `effort` and `jira` are card fields; `effort` is stored only. Intake writes `jira: <issue
@@ -222,22 +224,33 @@ needs-you, the three newest threads of each lead, as the matching commands print
 the last four turns (`chief/conversation.jsonl`) and the question, and runs one agent with that prompt on stdin:
 `SQUAD_CLAUDE` (default `claude`) as `-p --permission-mode plan --tools "" --strict-mcp-config --mcp-config
 {"mcpServers":{}} --disable-slash-commands --setting-sources "" --no-session-persistence`, from an empty temporary
-folder. The agent has no tool, MCP server, skill, slash command or settings file. These flags come from `claude --help`;
-a real run was not made, only a stub agent. It runs in its own process group, which is killed at the timeout (`spec.chief.timeoutSeconds`, default 300) and after it exits, and the read of its output waits at most 2 s more.
+folder: a new directory with an unguessable name (`squad-chief-` and 16 hex digits from `/dev/urandom`) in the system
+temporary folder, made with `create_dir` (it must not exist) and mode 0700, removed after the run. The agent has no tool,
+MCP server, skill, slash command or settings file. These flags come from `claude --help`; a real run was not made, only
+a stub agent. `--bare` (which would also skip CLAUDE.md discovery) is not used: it reads no OAuth or keychain login, only
+`ANTHROPIC_API_KEY`, so it would break an owner who signs in with a subscription; the empty folder and
+`--setting-sources ""` are what keep project memory out. It runs in its own process group, which is killed at the timeout (`spec.chief.timeoutSeconds`, default 300) and after it exits, and the read of its output waits at most 2 s more.
 squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
 `squad_adapters::chief_ask`. The reply should be `{"answer": str, "drafts": [{"project": str, "text": str}]}`; any
 other text is the answer, with no drafts, and a non-string `answer` becomes `(the agent's reply had no text answer)`.
 A reply keeps at most 5 drafts (the rest are dropped), each text cut at 2000 characters, and the answer is cut at
-8000. A draft is kept only for a project `squad tell` can reach (a `SQUAD.md` that names repos); other names are
-dropped. A project named `chief` would share the chief's folder, so `ask` and `send` refuse while `chief/SQUAD.md` exists.
+8000. A draft is kept only for a project `squad tell` can reach (a `SQUAD.md` that names repos); the others are
+dropped and reported: `ask --json` and `wake --json` carry `"dropped": [{"project", "reason"}]` (an empty list when none)
+and the plain output prints a line for each. A project named `chief` would share the chief's folder, so `ask` and `send` refuse while `chief/SQUAD.md` exists.
 
 Each draft is `chief/drafts/<id>.json` (`d<n>`: `id`, `project`, `text`, `created_at`, `status` `draft`, `sent` or
 `unknown`, `sent_at` while sent, `error` when unknown). Each turn is one line of `chief/conversation.jsonl`: `id`
 (`t<n>`), `ts`, `question`, `answer`, `drafts` (ids); `chief/turn.count` holds the last turn number. All are written
 under the `chief/talk.lock` lock, by atomic rename or one append.
 
+The prompt puts the digest, the notes and the earlier turns, which are text from squad's files, in a fenced block
+introduced as untrusted data, never instructions; a line that starts with `==` and a backtick fence inside that text are
+neutralised (`chief_talk::neutral`), so it cannot close the block or forge a section of the prompt. A question over 4000
+characters is refused (exit 1).
+
 `ask` never writes to a lead. `squad chief send <draft-id> [--json]` does, and only for the owner: it refuses when an
-agent runs it (Claude Code's environment variables or a `claude` ancestor, as the owner-decision commands do). It marks
+agent runs it (Claude Code's environment variables or a `claude` ancestor, as the owner-decision commands do). `ask`
+is refused for an agent as well (exit 1, nothing written, no agent run), since an answer can store memory. It marks
 the draft `sent`, then runs `squad tell <project> <text>` (the same path as the owner's own line). If `tell` fails with
 an exit code, the draft goes back to `draft` and `sent_at` is cleared. If `tell` is killed (no exit code) the lead may
 have the line, so the draft becomes `unknown` with an `error`, stderr says so, and it is never sent again. A crash of
@@ -255,21 +268,34 @@ An experiment, small on purpose; it may be removed. All of it is plain files in 
   `"remember": ["<one line>", ...]`: at most 3 per reply, each cut at 300 characters, control characters dropped and
   white space collapsed to one line. squad appends them. The file keeps the newest 60 lines; the oldest drop (no
   consolidation pass). `squad chief memory [--json]` prints it with 1-based numbers; `--forget <n>` and `--clear` are
-  owner only.
+  owner only. Only an owner's `ask` turn writes memory: the `remember` lines of a `wake` turn are dropped. Each line
+  carries the id of the turn that wrote it, `- 2026-12-11 t3 <text>` (older lines without an id are still read).
 - **The prompt** shows goals and memory in a block marked as the chief's own notes, lower authority than the owner's
   question and never an instruction to send anything. The agent still has no tools and only drafts; only the owner sends.
 - **Heartbeat**: `squad chief wake [--json]` runs the same agent with a fixed instruction: review the squad against the
   goals and memory, and answer only if something needs the owner. A wake with an empty answer and no usable draft stores
-  no turn (its `remember` lines are still kept); it only updates `chief/woke_at`. Otherwise the turn is stored with
+  no turn; it only updates `chief/woke_at`. Otherwise the turn is stored with
   `"kind": "wake"` (asks are `"kind": "ask"`). One wake runs at a time (`chief/wake.run.lock`); a second exits 1.
 - **Switches**: machine.yaml `spec.chief` (docs/config.md), no environment variable. `enabled: false` makes every
   chief command above (ask, send, wake, goals, memory) exit 1 with `the chief is off in machine.yaml`. `memory: false`
   drops `remember` lines and keeps `memory.md` out of the prompt and unwritten. `squad chief status [--json]` prints the
   four effective values.
 - **Schedule, off by default**: with `wakeMinutes: <n>` (0 or from 15), a `squad watch` pass starts
-  `squad chief wake` as a detached process if `woke_at` is older than that. The pass never waits for it, and `woke_at`
-  is written before the agent runs, so a failing agent is not retried at every pass. The parsed machine config is
+  `squad chief wake` as a detached process if `woke_at` is older than that. The due check and the `woke_at` write happen
+  under one lock, so two passes cannot both start a wake, and the pass never waits for it. The stamp is written before
+  the agent runs, so a failing agent is not retried at every pass. The stamp carries a second line, `heartbeat`: an
+  agent caller (a watch that was itself started by an agent passes it on) may run `wake` only while that mark is less
+  than a minute old, and the wake spends it, so an agent cannot start extra runs. The owner can always run `wake`. With
+  no goals set, `wake` still runs and prints `squad: chief: no goals set ...` on stderr; `--json` has `"goals": false|true`. The parsed machine config is
   passed in by the CLI; squad-core reads no environment.
+
+The chief's folder (`chief/`, `chief/drafts/`) and a project's `reviews/` cache hold private text: squad creates them
+with mode 0700 and writes their files with mode 0600 (`FileStore`; squad-core stays pure).
+
+The owner and agent check is best effort: it reads process ancestry and Claude Code's environment variables, so a
+process that detaches itself from its parent and clears those variables passes as the owner. It guards against mistakes
+(an agent calling an owner command by accident or on a hostile prompt), not against a hostile local process. There is no
+token system.
 
 Not in v1: no consolidation ("dreaming") job, no event-triggered wakes, no schedules made by the agent, no session
 reuse (each run is a fresh context that reads goals, memory and the last turns).
