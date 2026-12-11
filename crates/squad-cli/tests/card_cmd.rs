@@ -12,19 +12,52 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
+/// Runs squad detached from this process tree (stdin from a file), so no `claude` ancestor makes the caller look
+/// like an agent.
 fn squad_in(root: &Path, args: &[&str], stdin: &str) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_squad"))
+    run(root, args, stdin, &[])
+}
+
+fn run(root: &Path, args: &[&str], stdin: &str, extra: &[&str]) -> Output {
+    use std::os::unix::process::ExitStatusExt;
+    let t = root.join("t");
+    fs::create_dir_all(&t).unwrap();
+    let _ = fs::remove_file(t.join("rc"));
+    fs::write(t.join("in"), stdin).unwrap();
+    let started = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("(/usr/bin/env -i \"$@\" <\"$T/in\" >\"$T/out\" 2>\"$T/err\"; echo $? >\"$T/rc.t\"; mv \"$T/rc.t\" \"$T/rc\") &")
+        .arg("sh")
+        .arg(format!("SQUAD_ROOT={}", root.display()))
+        .arg(format!("HOME={}", root.display()))
+        .arg("SQUAD_NOW=2026-12-03T12:00:00Z")
+        .args(extra)
+        .arg(env!("CARGO_BIN_EXE_squad"))
         .args(args)
-        .env("SQUAD_ROOT", root)
-        .env("HOME", root)
-        .env("SQUAD_NOW", "2026-12-03T12:00:00Z")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .env_clear()
+        .env("T", &t)
+        .env("PATH", "/usr/bin:/bin")
+        .status()
         .unwrap();
-    c.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
-    c.wait_with_output().unwrap()
+    assert!(started.success());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !t.join("rc").is_file() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let code: i32 = fs::read_to_string(t.join("rc"))
+        .unwrap_or_default()
+        .trim()
+        .parse()
+        .unwrap_or(255);
+    Output {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        stdout: fs::read(t.join("out")).unwrap_or_default(),
+        stderr: fs::read(t.join("err")).unwrap_or_default(),
+    }
+}
+
+fn as_agent(root: &Path, args: &[&str]) -> Output {
+    run(root, args, "", &["CLAUDECODE=1"])
 }
 
 fn squad(root: &Path, args: &[&str]) -> Output {
@@ -666,4 +699,74 @@ fn card_changes_wait_for_the_project_run_lock_that_tick_takes() {
     assert!(fs::read_to_string(state(&root, "cards/c.md"))
         .unwrap()
         .contains("priority: 1"));
+}
+
+#[test]
+fn an_agent_may_not_rm_and_may_not_edit_or_archive_a_card_with_a_worker_record() {
+    let root = tmp("agent");
+    card_file(&root, "c", "");
+    card_file(&root, "d", "");
+    // without a worker record a lead's agent still writes cards
+    ok(&as_agent(
+        &root,
+        &["card", "edit", "p", "c", "--priority", "2", "--json"],
+    ));
+    ok(&as_agent(&root, &["card", "archive", "p", "c", "--json"]));
+    // rm is the owner's, with or without a record
+    let e = err(&as_agent(&root, &["card", "rm", "p", "d"]));
+    assert!(e.contains("only the owner removes"), "{e}");
+    for status in ["running", "done", "failed"] {
+        worker(&root, "d", status);
+        let before = fs::read_to_string(state(&root, "cards/d.md")).unwrap();
+        for a in [
+            vec!["card", "edit", "p", "d", "--title", "x"],
+            vec!["card", "archive", "p", "d"],
+            vec!["card", "rm", "p", "d"],
+        ] {
+            let e = err(&as_agent(&root, &a));
+            assert!(e.contains("an agent may not"), "{status} {a:?}: {e}");
+        }
+        assert_eq!(
+            fs::read_to_string(state(&root, "cards/d.md")).unwrap(),
+            before
+        );
+    }
+    worker(&root, "d", "done");
+    ok(&squad(&root, &["card", "rm", "p", "d", "--json"]));
+    assert!(!state(&root, "cards/d.md").exists());
+}
+
+#[test]
+fn a_value_with_any_control_character_is_refused() {
+    let root = tmp("control");
+    for bad in ["a\u{1b}[2Jb", "a\u{7}b", "a\tb", "a\u{8}b"] {
+        let e = err(&squad(
+            &root,
+            &["card", "new", "p", "--title", "ok", "--repo", bad],
+        ));
+        assert!(e.contains("repo: no control characters"), "{bad:?}: {e}");
+    }
+    assert!(!state(&root, "cards").join("ok.md").exists());
+}
+
+#[test]
+fn the_plain_output_of_list_and_show_strips_terminal_control_characters() {
+    let root = tmp("plain");
+    fs::create_dir_all(state(&root, "cards")).unwrap();
+    fs::write(
+        state(&root, "cards/c.md"),
+        "---\ntitle: evil \u{1b}[2Jtitle\u{7}\nrepo: r\n---\nbody\n",
+    )
+    .unwrap();
+    let list = String::from_utf8_lossy(&squad(&root, &["card", "list", "p"]).stdout).into_owned();
+    assert!(
+        list.contains("evil [2Jtitle") && !list.contains('\u{1b}') && !list.contains('\u{7}'),
+        "{list:?}"
+    );
+    let show =
+        String::from_utf8_lossy(&squad(&root, &["card", "show", "p", "c"]).stdout).into_owned();
+    assert!(!show.contains('\u{1b}'), "{show:?}");
+    let json = String::from_utf8_lossy(&squad(&root, &["card", "show", "p", "c", "--json"]).stdout)
+        .into_owned();
+    assert!(json.contains("evil"), "json keeps its own escaping: {json}");
 }

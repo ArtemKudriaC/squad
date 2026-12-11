@@ -4,6 +4,7 @@
 use squad_core::card::KEYS;
 use squad_core::json::{dumps, Value};
 use std::io::Read;
+use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: squad card new <project> --title <t> [--key <slug>] [--<field> <v>]... [--body-file <f>|-] [--json]
@@ -105,6 +106,18 @@ pub fn run(a: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     let (p, key) = (o.pos[0].as_str(), o.pos.get(1).map_or("", String::as_str));
+    // leads write cards, so an agent keeps edit and archive until a worker has run the card; rm is the owner's
+    let agent = matches!(sub, "rm" | "edit" | "archive")
+        && squad_adapters::chief_ask::caller_is_agent(Path::new(""), Path::new(""));
+    if agent && (sub == "rm" || engine.card_has_worker(p, key)) {
+        let why = if sub == "rm" {
+            "only the owner removes a card"
+        } else {
+            "only the owner changes a card that has a worker"
+        };
+        eprintln!("squad: card {sub}: {why}; an agent may not");
+        return ExitCode::from(1);
+    }
     let text = match &o.body_file {
         Some(f) => body(f),
         None => Ok(String::new()),
@@ -127,7 +140,7 @@ pub fn run(a: &[String]) -> ExitCode {
     };
     match done {
         Ok(v) if o.json => println!("{}", dumps(&v, None)),
-        Ok(v) => println!("{}", plain(&v)),
+        Ok(v) => println!("{}", squad_core::chief_talk::plain(&plain(&v))),
         Err(e) => {
             eprintln!("squad: card {sub}: {e}");
             return ExitCode::from(1);

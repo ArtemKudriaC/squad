@@ -58,6 +58,9 @@ fn check(k: &str, v: &str) -> R<()> {
     if v.contains(['\n', '\r']) {
         return Err(format!("{k}: one line only"));
     }
+    if v.chars().any(char::is_control) {
+        return Err(format!("{k}: no control characters"));
+    }
     let bad = |why: &str| Err(format!("{k}: {why}"));
     match k {
         "title" if v.trim().is_empty() => bad("a card needs a title"),
@@ -165,6 +168,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(String::from)
+    }
+
+    /// Whether the card has a worker record, in any status.
+    pub fn card_has_worker(&self, p: &str, key: &str) -> bool {
+        self.worker_status(p, key).is_some()
     }
 
     /// An edit waits while a worker runs: it read the card at launch.
