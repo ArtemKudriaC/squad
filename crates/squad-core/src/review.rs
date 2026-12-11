@@ -11,6 +11,7 @@ use std::io;
 
 /// Seconds between two reads of one merge request's comments.
 pub const POLL_SECONDS: f64 = 300.0;
+pub const READS_PER_PASS: usize = 5;
 
 fn ids(v: &Value, k: &str) -> Vec<String> {
     match v.get(k) {
@@ -111,8 +112,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(same)
     }
 
-    /// One look at every waiting card's merge request, at most one read per card every `POLL_SECONDS` (a failed
-    /// read waits as long). A comment that is open and not yet handed to the lead starts a round; after
+    /// One look at the waiting cards' merge requests, at most one read per card every `POLL_SECONDS` (a failed
+    /// read waits as long) and at most `READS_PER_PASS` reads in one pass, the card read longest ago first; the rest
+    /// wait for the next pass. A comment that is open and not yet handed to the lead starts a round; after
     /// `max` rounds it asks the owner once instead. A card with a new merge request starts at 0 rounds
     /// with an empty cache. ponytail: no read is skipped for the forge budget or a rate limit; ceiling: one
     /// request per waiting card every five minutes.
@@ -124,11 +126,26 @@ impl<S: Store, C: Clock> Engine<S, C> {
     ) -> io::Result<Vec<String>> {
         let mut out = Vec::new();
         let now = self.clock.now();
-        for w in self.workers(p)? {
+        let mut waiting: Vec<(f64, Value)> = self
+            .workers(p)?
+            .into_iter()
+            .filter(|w| {
+                text(w, "status") == "waits_owner"
+                    && !text(w, "mr_url").is_empty()
+                    && slug(text(w, "key"), 81)
+            })
+            .map(|w| {
+                let seen = fence::read(&self.store, &Self::review_file(p, text(&w, "key")));
+                (
+                    seen.get("read_at").and_then(Value::as_f64).unwrap_or(0.0),
+                    w,
+                )
+            })
+            .collect();
+        waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut reads = 0;
+        for (_, w) in waiting {
             let (key, url, repo) = (text(&w, "key"), text(&w, "mr_url"), text(&w, "repo"));
-            if text(&w, "status") != "waits_owner" || url.is_empty() || !slug(key, 81) {
-                continue;
-            }
             let file = Self::review_file(p, key);
             let mut seen = fence::read(&self.store, &file);
             let mut rounds = int_of(w.get("review_rounds"));
@@ -142,9 +159,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 }
             }
             let last = seen.get("read_at").and_then(Value::as_f64).unwrap_or(0.0);
-            if now - last < POLL_SECONDS || forge.mr_state(repo, url).is_some_and(|s| s != "open") {
+            if now - last < POLL_SECONDS
+                || reads >= READS_PER_PASS
+                || forge.mr_state(repo, url).is_some_and(|s| s != "open")
+            {
                 continue;
             }
+            reads += 1;
             seen.set("mr", Value::str(url));
             seen.set("read_at", Value::Num(py_float(now)));
             self.store.write(&file, dumps(&seen, Some(1)).as_bytes())?;
