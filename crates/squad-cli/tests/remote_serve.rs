@@ -185,6 +185,47 @@ fn with_no_root_set_the_call_runs_in_the_project_folder_machine_yaml_names() {
 }
 
 #[test]
+fn the_project_in_machine_yaml_wins_over_a_state_folder_above_the_binary() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let h = world("above");
+    let decoy = h.join("x");
+    fs::create_dir_all(decoy.join(".claude/squad")).unwrap();
+    fs::create_dir_all(decoy.join("bin")).unwrap();
+    let bin = decoy.join("bin/squad");
+    fs::copy(env!("CARGO_BIN_EXE_squad"), &bin).unwrap();
+    fs::create_dir_all(h.join(".config/squad")).unwrap();
+    fs::write(
+        h.join(".config/squad/machine.yaml"),
+        format!(
+            "apiVersion: squad/v1\nkind: Machine\nspec:\n  projects:\n  - name: p\n    path: {}\n",
+            h.display()
+        ),
+    )
+    .unwrap();
+    let mut child = Command::new(&bin)
+        .args(["remote-serve", "--device", "laptop"])
+        .env_clear()
+        .env("HOME", &h)
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(&decoy)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ask = header(&["card", "list", "p", "--json"], true);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(ask.as_bytes())
+        .unwrap();
+    let o = child.wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", text(&o.stderr));
+}
+
+#[test]
 fn the_last_call_is_recorded_for_a_call_that_ran_and_not_for_a_refused_one() {
     let h = world("last");
     assert_eq!(last_call(&h), Value::Null);
