@@ -128,3 +128,26 @@ fn two_processes_writing_one_record_never_lose_an_update() {
     assert_eq!(rec.get("status"), Some(&Value::str("running")));
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_chiefs_files_and_a_review_cache_are_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("private");
+    let s = FileStore::new(dir.clone());
+    s.write("chief/drafts/d1.json", b"x").unwrap();
+    s.write("app/reviews/k.json", b"x").unwrap();
+    s.write("app/leases/k.json", b"x").unwrap();
+    let mode = |p: &str| fs::metadata(dir.join(p)).unwrap().permissions().mode() & 0o777;
+    for d in ["chief", "chief/drafts", "app/reviews"] {
+        assert_eq!(mode(d), 0o700, "{d}");
+    }
+    for f in ["chief/drafts/d1.json", "app/reviews/k.json"] {
+        assert_eq!(mode(f), 0o600, "{f}");
+    }
+    assert_ne!(
+        mode("app/leases/k.json"),
+        0o600,
+        "other state keeps its mode"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

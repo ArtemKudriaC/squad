@@ -104,8 +104,7 @@ pub fn ask_agent(prompt: &str, timeout_seconds: u32) -> Result<String, String> {
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "claude".into());
-    let cwd = std::env::temp_dir().join(format!("squad-chief-{}", std::process::id()));
-    std::fs::create_dir_all(&cwd).map_err(|e| format!("squad: chief: {e}"))?;
+    let cwd = private_folder().map_err(|e| format!("squad: chief: {e}"))?;
     let ran = run_group(
         &claude,
         &cwd,
@@ -114,6 +113,17 @@ pub fn ask_agent(prompt: &str, timeout_seconds: u32) -> Result<String, String> {
     );
     let _ = std::fs::remove_dir_all(&cwd);
     ran.map_err(|e| format!("squad: chief: {claude}: {e}"))
+}
+
+/// A new empty folder, mode 0700, under a name nobody can guess; it must not exist yet.
+fn private_folder() -> io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut bytes = [0u8; 8];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let dir = std::env::temp_dir().join(format!("squad-chief-{name}"));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
 }
 
 fn run_group(claude: &str, cwd: &Path, prompt: &str, timeout: Duration) -> Result<String, String> {
@@ -210,11 +220,17 @@ pub fn tell(root: &Path, project: &str, words: &str) -> Result<(), Told> {
 
 /// The one heartbeat run at a time: a second `squad chief wake` finds this held and stops.
 pub fn wake_lock(state: &Path) -> io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let dir = state.join("chief");
-    std::fs::create_dir_all(&dir)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     let f = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
+        .mode(0o600)
         .open(dir.join("wake.run.lock"))?;
     match f.try_lock() {
         Ok(()) => Ok(Some(f)),
@@ -230,7 +246,7 @@ pub fn heartbeat<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, cfg: &ChiefT
         return false;
     }
     let every = f64::from(cfg.wake_minutes);
-    if e.chief_check().is_err() || !e.chief_wake_due(every) || e.chief_woke_now().is_err() {
+    if e.chief_check().is_err() || !e.chief_wake_claim(every).unwrap_or(false) {
         return false;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -284,10 +300,6 @@ pub fn turn<S: Store, C: Clock>(
         &e.chief_turns(HISTORY),
         question,
     );
-    // a wake notes its start first, so a failing agent is not retried at every pass
-    if kind == "wake" {
-        let _ = e.chief_woke_now();
-    }
     let mut reply = parse_reply(&ask_agent(&text, cfg.timeout_seconds)?);
     if !cfg.memory {
         reply.remember.clear();

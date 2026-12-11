@@ -111,11 +111,52 @@ impl FileStore {
     fn sibling(&self, path: &str, suffix: &str) -> io::Result<(PathBuf, PathBuf)> {
         let f = self.root.join(path);
         let dir = f.parent().unwrap_or(Path::new(".")).to_path_buf();
-        fs::create_dir_all(&dir)?;
+        if private(path) {
+            self.private_dirs(path)?;
+        } else {
+            fs::create_dir_all(&dir)?;
+        }
         let name = f.file_name().unwrap_or_default().to_string_lossy();
         let other = dir.join(format!("{name}{suffix}"));
         Ok((f, other))
     }
+}
+
+/// The chief's files and a project's review cache hold private text: owner-only folders and files.
+fn private(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("chief") || parts.next() == Some("reviews")
+}
+
+fn private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+}
+
+impl FileStore {
+    /// The folders of a private path, each mode 0700.
+    fn private_dirs(&self, path: &str) -> io::Result<()> {
+        let f = self.root.join(path);
+        let dir = f.parent().unwrap_or(Path::new("."));
+        if path.starts_with("chief/") {
+            private_dir(&self.root.join("chief"))?;
+        }
+        private_dir(dir)
+    }
+}
+
+fn open_new(path: &Path, private: bool) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    if private {
+        o.mode(0o600);
+    }
+    o.open(path)
 }
 
 impl Store for FileStore {
@@ -134,7 +175,7 @@ impl Store for FileStore {
 
     fn write(&self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let (f, tmp) = self.sibling(path, &format!(".{}.tmp", std::process::id()))?;
-        let mut out = File::create(&tmp)?;
+        let mut out = open_new(&tmp, private(path))?;
         out.write_all(bytes)?;
         out.sync_all()?;
         fs::rename(&tmp, &f)
@@ -167,13 +208,14 @@ impl Store for FileStore {
     }
 
     fn append(&self, path: &str, add: &mut dyn FnMut(&[u8]) -> Vec<u8>) -> io::Result<()> {
-        let f = self.root.join(path);
-        fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
-        let mut fh = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .open(f)?;
+        let f = self.sibling(path, "")?.0;
+        let mut o = OpenOptions::new();
+        o.read(true).append(true).create(true);
+        if private(path) {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        let mut fh = o.open(f)?;
         fh.lock()?;
         let mut have = Vec::new();
         fh.read_to_end(&mut have)?;
