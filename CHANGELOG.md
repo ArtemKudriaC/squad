@@ -12,6 +12,7 @@ All notable changes to this project are listed here. The format follows
 - `squad queue move <project> <key> --top|--before <key>|--after <key>` reorders a project's queue, and the tick starts cards in that order.
 - `squad update [--check] [--json] [--source <git url>]` installs the newest squad from its git repository.
 - A channel has a default responder (`squad channel <name> --responder <project>`): an owner message that mentions nobody goes to that project's lead. `@<project>` in a post routes it to that lead.
+- `squad card new | edit | archive | rm | show | list` write and read cards with `--json`; cards gain `effort` and `jira` fields, and intake keeps a Jira issue key in `jira:`.
 - `squad commands --json` also lists squad's own commands an app may call, with `source: "squad"`.
 - The `squad` binary: cards, workers, leases, the queue and its tick, the watch, status, config as code
   (`validate`, `plan`, `diff`, `apply`), `setup` and `doctor`.

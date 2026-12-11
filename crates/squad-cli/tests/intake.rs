@@ -626,6 +626,7 @@ fn jira_into_lead_routes_by_default_into_the_leads_inbox() {
     let md = fs::read_to_string(&inbox[0]).unwrap();
     let head = "---\nrepo: app-api\nproject: app\nsource: ops\nsource_id: OPS-7\nsource_url: https://tracker.example/browse/OPS-7\n";
     assert!(md.starts_with(head), "{md}");
+    assert!(md.contains("\nkind: draft\njira: OPS-7\n---\n"), "{md}");
     assert!(md.contains("\n> Nightly job stuck\n"), "{md}");
 }
 
