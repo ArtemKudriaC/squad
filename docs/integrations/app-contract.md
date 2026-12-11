@@ -924,8 +924,9 @@ round; re-run the command on a change. `<project>/workers/<card>.json` carries `
 `squad update [--check] [--json] [--source <git url>]` compares the installed commit (cargo's record in
 `$CARGO_HOME/.crates2.json`) with the newest commit of the source and, unless `--check`, rebuilds with
 `cargo install --git=<source> --locked --force squad-cli` when they differ. The source is passed after `--` to
-`git ls-remote` and as `--git=<source>` to cargo, and it must be an `https://` or `ssh://` address or `git@host:path`
-with no white space or control character, never one that starts with `-`; `ext::`, `file:` and local paths are refused
+`git ls-remote` and as `--git=<source>` to cargo (a `git@host:path` source reaches cargo as `ssh://git@host/path`,
+the form cargo accepts), and it must be an `https://` or `ssh://` address or `git@host:path`
+with no white space or control character, no `#` or `?` in a `git@host:path`, never one that starts with `-`; `ext::`, `file:` and local paths are refused
 (exit 1). stderr of a default address that failed is shown only when every address failed. An agent caller may run only
 `squad update --check` with the default source: an install, `--source` and `SQUAD_UPDATE_SOURCE` exit 1 for it. cargo's output goes to stderr. `--json`
 prints one object:

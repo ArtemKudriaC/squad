@@ -245,7 +245,7 @@ fn the_default_falls_back_to_ssh_when_https_answers_nothing() {
     );
     assert!(
         l.contains(
-            "cargo install --git=git@github.com:ArtemKudriaC/squad.git --locked --force squad-cli"
+            "cargo install --git=ssh://git@github.com/ArtemKudriaC/squad.git --locked --force squad-cli"
         ),
         "{l}"
     );
@@ -275,6 +275,8 @@ fn a_source_that_looks_like_an_option_or_a_local_path_never_reaches_git() {
         "-oProxyCommand=x",
         "ext::sh -c touch% /x",
         "file:///tmp/x",
+        "git@example.org:me/squad.git#branch",
+        "git@example.org:me/squad.git?x=1",
         "/tmp/x.git",
         "../x",
         "https://exa mple.org/x",
@@ -309,6 +311,27 @@ fn a_source_that_looks_like_an_option_or_a_local_path_never_reaches_git() {
     let _ = fs::remove_dir_all(&root);
     assert!(!made, "the hostile option ran");
     assert!(l.is_empty(), "git or cargo ran for a refused source: {l}");
+}
+
+#[test]
+fn cargo_gets_a_git_at_host_source_as_an_ssh_url() {
+    let root = setup("scp", NEW, Some(OLD));
+    let o = squad(
+        &root,
+        &["update", "--source", "git@example.org:me/squad.git"],
+        None,
+    );
+    let l = log(&root);
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+    assert!(
+        l.contains("git ls-remote -- git@example.org:me/squad.git HEAD"),
+        "{l}"
+    );
+    assert!(
+        l.contains("cargo install --git=ssh://git@example.org/me/squad.git --locked"),
+        "{l}"
+    );
 }
 
 #[test]

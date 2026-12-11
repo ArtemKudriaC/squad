@@ -55,6 +55,7 @@ pub fn check_source(s: &str) -> Result<(), String> {
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
                 && !path.is_empty()
                 && !path.starts_with('-')
+                && !path.contains(['#', '?'])
         })
     });
     let ok = plain
@@ -92,6 +93,13 @@ pub fn latest(source: &str) -> Result<String, String> {
     }
 }
 
+fn cargo_url(source: &str) -> String {
+    match source.strip_prefix("git@").and_then(|r| r.split_once(':')) {
+        Some((host, path)) => format!("ssh://git@{host}/{}", path.trim_start_matches('/')),
+        None => source.to_string(),
+    }
+}
+
 /// Build and install squad-cli from `source`. cargo's output goes to stderr, so stdout stays one result.
 pub fn install(source: &str) -> Result<(), String> {
     check_source(source)?;
@@ -102,7 +110,7 @@ pub fn install(source: &str) -> Result<(), String> {
     let status = Command::new("cargo")
         .args([
             "install",
-            &format!("--git={source}"),
+            &format!("--git={}", cargo_url(source)),
             "--locked",
             "--force",
             "squad-cli",
