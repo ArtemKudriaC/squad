@@ -12,9 +12,9 @@ case "$1" in
   agents) cat "$(dirname "$0")/agents.json" 2>/dev/null || echo "[]" ;;
 esac
 "#;
-const START: &str = "You are squad-p. SQUAD.md, the skill it names and memory.md in .claude/squad/p/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait p`.";
-const REVIVE: &str = "You are squad-p, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/p/, run `bin/squad inbox p` and `bin/squad status p`, run each interrupted worker again once with `bin/squad run p <key>`, then wait with a Monitor on `bin/squad wait p`.";
-const SQUAD_MD: &str = "# squad: p\n\nrepos: app\nskill: .claude/skills/squad-lead/SKILL.md\n\nYou are the squad lead of p. squad-guard puts the skill named above into every turn; it is how you work.\n";
+const START: &str = "You are squad-p. SQUAD.md, the skill it names and memory.md in .claude/squad/p/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait p`. After each step run `bin/squad now p \"<what you do now, one line>\"`.";
+const REVIVE: &str = "You are squad-p, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/p/, run `bin/squad inbox p` and `bin/squad status p`, run each interrupted worker again once with `bin/squad run p <key>`, then wait with a Monitor on `bin/squad wait p`. After each step run `bin/squad now p \"<what you do now, one line>\"`.";
+const SQUAD_MD: &str = "# squad: p\n\nrepos: app\nskill: .claude/skills/squad-lead/SKILL.md\n\nYou are the squad lead of p. squad-guard puts the skill named above into every turn; it is how you work. After each step run `bin/squad now p \"<what you do now, one line>\"`.\n";
 const DETACHED_FROM_CALLERS: &str = "d=$(dirname \"$SQUAD_CLAUDE\"); ( sleep 0.3; \"$0\" \"$@\" >\"$d/run.out\" 2>\"$d/run.err\"; echo $? >\"$d/run.tmp\"; mv \"$d/run.tmp\" \"$d/run.code\" ) >/dev/null 2>&1 &";
 
 struct Run {
@@ -268,6 +268,7 @@ fn start_with_repos_creates_the_project_folder_and_its_squad_yaml_and_refuses_a_
     let want = SQUAD_MD
         .replace("squad: p", "squad: newp")
         .replace("lead of p", "lead of newp")
+        .replace("now p ", "now newp ")
         .replace("repos: app", "repos: app, lib");
     assert_eq!(
         fs::read_to_string(state(&root, "newp/SQUAD.md")).unwrap(),
@@ -307,6 +308,11 @@ fn stop_stops_the_lead_its_listener_and_its_workers() {
     put(&root, "p/lead.id", "abc12345\n");
     put(
         &root,
+        "p/now.json",
+        "{\"text\": \"x\", \"at\": \"2026-12-03T12:00:00Z\"}",
+    );
+    put(
+        &root,
         "p/workers/w1.json",
         "{\"key\": \"w1\", \"status\": \"queued\", \"dispatch\": 1, \"attempt\": 1}",
     );
@@ -320,6 +326,10 @@ fn stop_stops_the_lead_its_listener_and_its_workers() {
     assert_eq!(r.out, "stopped the lead abc12345\nstopped w1\n");
     assert_eq!(log(&root), vec!["stop abc12345 SQUAD_PROJECT=".to_string()]);
     assert!(!state(&root, "p/lead.id").exists());
+    assert!(
+        !state(&root, "p/now.json").exists(),
+        "a stopped lead keeps no now line"
+    );
     assert_eq!(
         fs::read_to_string(state(&root, "p/lead.stopping")).unwrap(),
         "abc12345\n"
