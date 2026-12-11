@@ -10,7 +10,7 @@ All notable changes to this project are listed here. The format follows
 
 - Contributing rule: a feature that runs by itself is switched by a key in `squad.yaml` or `machine.yaml`; a test refuses a new `SQUAD_*` environment switch.
 - Review loop (`spec.review.loop: true` and `maxRounds` in squad.yaml, off by default): the lead gets a waiting card's open merge request comments from collaborators as untrusted data in a fix round, at most `maxRounds` (default 2) rounds, then the owner is asked; `squad show <project> <card> --json` prints the last read (description, comments, image links, rounds).
-- `squad snapshot --json`: every project, lead, card, queue, ask and thread head in one call, for an app's first paint.
+- `squad snapshot --json`: every project, lead, card, queue, ask and thread head in one call, for an app's first paint. Thread heads are in `projects[].status.threads` only, and a card field longer than 300 characters is left out and named in the card's `long`.
 - `squad now <project> [<text>]`: a lead writes a one-line status of what it does now; `squad status --json` returns it as `now`.
 - `squad queue move <project> <key> --top|--before <key>|--after <key>` reorders a project's queue, and the tick starts cards in that order.
 - `squad update [--check] [--json] [--source <git url>]` installs the newest squad from its git repository.

@@ -149,7 +149,11 @@ fn snapshot_has_every_project_with_its_lead_cards_queue_asks_and_threads() {
         ],
         "the queue is in start order: priority first"
     );
-    let threads = arr(get(app, &["threads"]));
+    assert!(
+        app.get("threads").is_none(),
+        "thread heads are in status.threads only"
+    );
+    let threads = arr(get(app, &["status", "threads"]));
     assert!(
         threads
             .iter()
@@ -157,4 +161,35 @@ fn snapshot_has_every_project_with_its_lead_cards_queue_asks_and_threads() {
         "{threads:?}"
     );
     assert!(arr(get(&projects[1], &["cards"])).is_empty());
+    assert!(
+        cards[1].get("long").is_none(),
+        "no field is long, so none is named"
+    );
+}
+
+#[test]
+fn a_card_field_over_300_characters_is_named_in_long_and_left_out() {
+    let root: PathBuf =
+        std::env::temp_dir().join(format!("squad-snapshot-long-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    put(&root, "app/SQUAD.md", "# squad: app\n\nrepos: app\n");
+    let (edge, over) = ("e".repeat(300), "t".repeat(301));
+    put(
+        &root,
+        "app/cards/c.md",
+        &format!("---\ntitle: C\nrepo: app\nedge: {edge}\ntests: {over}\n---\nbody\n"),
+    );
+    let out = squad(&root, &["snapshot", "--json"]);
+    let _ = fs::remove_dir_all(&root);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let s = parse(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let project = &arr(get(&s, &["projects"]))[0];
+    let card = &arr(get(project, &["cards"]))[0];
+    assert_eq!(get(card, &["fields", "edge"]), &Value::str(&edge));
+    assert!(card.get("fields").and_then(|f| f.get("tests")).is_none());
+    assert_eq!(get(card, &["long"]), &Value::Arr(vec![Value::str("tests")]));
 }
