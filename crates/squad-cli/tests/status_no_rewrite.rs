@@ -93,3 +93,36 @@ fn an_unchanged_worker_takes_no_lock_on_the_sync_file() {
     let _ = fs::remove_dir_all(&root);
     assert!(!taken, "an unchanged status took the lock");
 }
+
+#[test]
+fn a_later_status_does_not_rewrite_state_json_when_only_updated_changed() {
+    let root: PathBuf = std::env::temp_dir().join(format!(
+        "squad-status-norewrite-state-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    put(&root, "SQUAD.md", "# squad: p\n\nrepos: r\n");
+    put(&root, "cards/a.md", "---\ntitle: a\nrepo: r\n---\nbody\n");
+    let state = root.join(".claude/squad/p/state.json");
+    status_at(&root, "2026-12-03T12:00:00Z");
+    let first = fs::metadata(&state).unwrap();
+    let bytes = fs::read(&state).unwrap();
+    status_at(&root, "2026-12-03T12:00:09Z");
+    let second = fs::metadata(&state).unwrap();
+    let again = fs::read(&state).unwrap();
+    put(&root, "cards/b.md", "---\ntitle: b\nrepo: r\n---\nbody\n");
+    status_at(&root, "2026-12-03T12:00:19Z");
+    let changed = fs::read_to_string(&state).unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert!(String::from_utf8_lossy(&bytes).contains("2026-12-03T12:00:00Z"));
+    assert_eq!(bytes, again);
+    assert_eq!(
+        (first.ino(), first.mtime_nsec()),
+        (second.ino(), second.mtime_nsec()),
+        "state.json is rewritten for a new updated time alone"
+    );
+    assert!(
+        changed.contains("2026-12-03T12:00:19Z") && changed.contains("\"b\""),
+        "a real change is still written: {changed}"
+    );
+}
