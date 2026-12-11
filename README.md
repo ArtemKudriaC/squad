@@ -30,6 +30,10 @@ cargo install --git https://github.com/ArtemKudriaC/squad squad-cli
 squad 2>&1 | head -1   # prints the usage line
 ```
 
+To move to the newest version later, run `squad update` on that machine. It asks git for the newest commit and
+rebuilds only when yours is older (`squad update --check` only reports). For a private copy it tries the https
+address, then the same GitHub repository over ssh; `--source <git url>` or `SQUAD_UPDATE_SOURCE` names another.
+
 **2. Describe the project.** In the root of your checkout (here the folder is `myapp`; use your folder's name):
 
 ```sh

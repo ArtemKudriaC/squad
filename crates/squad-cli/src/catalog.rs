@@ -71,6 +71,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "Merge a run when the repo's rules allow it",
     ),
     (
+        "update",
+        "[--check] [--json] [--source <git url>]",
+        "Install the newest squad",
+    ),
+    (
         "commands",
         "--json",
         "Slash commands and squad's own commands",

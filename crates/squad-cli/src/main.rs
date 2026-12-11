@@ -78,10 +78,11 @@ fn main() -> ExitCode {
         Some("undo") if a.len() == 2 => undo(&a[1]),
         Some("chief") if a.len() == 1 || a.len() == 2 && a[1] == "--once" => chief(a.len() == 2),
         Some("gc") => gc(&a),
+        Some("update") => update(&a),
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>]"
             );
             ExitCode::from(2)
         }
@@ -593,6 +594,79 @@ fn state_root() -> Option<PathBuf> {
             .find(|d| d.join(STATE_DIR).is_dir())
             .map(PathBuf::from)
     })
+}
+
+fn update(a: &[String]) -> ExitCode {
+    use squad_adapters::update as up;
+    let usage = || {
+        eprintln!("usage: squad update [--check] [--json] [--source <git url>]");
+        ExitCode::from(2)
+    };
+    let (mut check, mut json, mut source) = (false, false, None);
+    let mut it = a[1..].iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--check" => check = true,
+            "--json" => json = true,
+            "--source" => match it.next() {
+                Some(s) if !s.is_empty() => source = Some(s.clone()),
+                _ => return usage(),
+            },
+            _ => return usage(),
+        }
+    }
+    let tries = source
+        .or_else(|| {
+            env::var("SQUAD_UPDATE_SOURCE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        })
+        .map_or_else(up::defaults, |s| vec![s]);
+    let mut found = None;
+    for t in &tries {
+        match up::latest(t) {
+            Ok(sha) => {
+                found = Some((t.clone(), sha));
+                break;
+            }
+            Err(e) => eprintln!("squad: update: {e}"),
+        }
+    }
+    let Some((source, latest)) = found else {
+        return ExitCode::from(1);
+    };
+    let installed = up::installed();
+    let current = installed.as_deref() == Some(latest.as_str());
+    let updated = !check && !current;
+    if updated {
+        if let Err(e) = up::install(&source) {
+            eprintln!("squad: update: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    let short = |s: &str| s.chars().take(7).collect::<String>();
+    if json {
+        let opt = |s: Option<&str>| s.map_or(Value::Null, Value::str);
+        let v = Value::Obj(vec![
+            ("source".into(), Value::str(&source)),
+            ("installed".into(), opt(installed.as_deref())),
+            ("latest".into(), Value::str(&latest)),
+            ("current".into(), Value::Bool(current || updated)),
+            ("updated".into(), Value::Bool(updated)),
+        ]);
+        println!("{}", dumps(&v, None));
+    } else if updated {
+        println!("squad: updated to {}", short(&latest));
+    } else if current {
+        println!("squad: already at the latest, {}", short(&latest));
+    } else {
+        println!(
+            "squad: {} is available (installed: {}); run squad update",
+            short(&latest),
+            installed.as_deref().map_or("not from git".into(), short)
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn gc(a: &[String]) -> ExitCode {
