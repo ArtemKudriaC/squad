@@ -1,6 +1,7 @@
 use crate::chief_ask::caller_is_agent;
 use crate::ops::judge_caller_as;
-use crate::{home, wall_now};
+use crate::{home, machine_file, wall_now};
+use squad_core::config::parse_machine;
 use squad_core::iso;
 use squad_core::json::{dumps, parse, Value};
 use std::fmt::Display;
@@ -410,6 +411,35 @@ fn parse_request(line: &[u8]) -> Result<(Vec<String>, bool), String> {
     Ok((argv, *agent))
 }
 
+fn enter_project(argv: &[String]) -> Result<(), String> {
+    if std::env::var_os("SQUAD_ROOT").is_some_and(|r| !r.is_empty()) {
+        return Ok(());
+    }
+    let file = machine_file().0;
+    let Ok(text) = fs::read_to_string(&file) else {
+        return Ok(());
+    };
+    let m = parse_machine(&text).map_err(|e| e.in_file(file.display().to_string()).to_string())?;
+    let named = argv[1..]
+        .iter()
+        .find_map(|a| m.projects.iter().find(|p| &p.name == a));
+    let Some(p) = named.or(m.projects.first()) else {
+        return Ok(());
+    };
+    let dir = match p.path.strip_prefix("~/") {
+        Some(rest) => home().unwrap_or_default().join(rest),
+        None => file.parent().unwrap_or(Path::new("")).join(&p.path),
+    };
+    std::env::set_current_dir(&dir).map_err(|e| {
+        format!(
+            "{}: project {}: path {}: {e}",
+            file.display(),
+            p.name,
+            p.path
+        )
+    })
+}
+
 pub fn serve(device: &str, run: impl FnOnce(Vec<String>) -> ExitCode) -> ExitCode {
     let stop = |why: String| refuse(format!("squad: remote-serve: {why}"));
     match names() {
@@ -433,6 +463,9 @@ pub fn serve(device: &str, run: impl FnOnce(Vec<String>) -> ExitCode) -> ExitCod
         ));
     }
     let local_agent = caller_is_agent(Path::new(""), Path::new(""));
+    if let Err(e) = enter_project(&argv) {
+        return stop(e);
+    }
     note_call(device);
     judge_caller_as(agent || local_agent);
     run(argv)

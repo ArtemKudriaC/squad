@@ -720,7 +720,9 @@ On the server, once:
 2. Clone each repository the squad works on, and log in to Claude Code and to `gh` or `glab` as the user squad runs
    as. Set `CLAUDE_CONFIG_DIR` for the workers (Agent state, above). The Claude Code login expires; renew it from a
    machine with a browser.
-3. Run `squad setup` (then `squad apply`), so the watch and the chief run there by themselves.
+3. Run `squad setup` (then `squad apply`), so the watch and the chief run there by themselves. `squad setup` also writes
+   `spec.projects` to machine.yaml: a call that arrives over ssh starts in the home folder and finds the state through
+   the project path listed there.
 
 On the laptop:
 
