@@ -3,7 +3,7 @@
 
 use squad_core::card::KEYS;
 use squad_core::json::{dumps, Value};
-use std::io::{IsTerminal, Read};
+use std::io::Read;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: squad card new <project> --title <t> [--key <slug>] [--<field> <v>]... [--body-file <f>|-] [--json]
@@ -105,10 +105,9 @@ pub fn run(a: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     let (p, key) = (o.pos[0].as_str(), o.pos.get(1).map_or("", String::as_str));
-    let text = match (sub, &o.body_file) {
-        ("new", None) if !std::io::stdin().is_terminal() => body("-"),
-        (_, Some(f)) => body(f),
-        _ => Ok(String::new()),
+    let text = match &o.body_file {
+        Some(f) => body(f),
+        None => Ok(String::new()),
     };
     let text = match text {
         Ok(t) => t,
