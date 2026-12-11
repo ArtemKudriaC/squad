@@ -26,6 +26,12 @@ CI runs the same steps on macOS and Linux (`.github/workflows/ci.yml`). A pull r
 - **No personal data in the repo.** No home path (`/Users/<name>`, `/home/<name>`), no machine or person names.
   `cargo test -p squad-cli --test open_source` checks this. Maintainers also run it with
   `SQUAD_DENYLIST=<a file of words, one per line>`, which fails on any word in that file.
+- **The architecture changes only with the maintainer's approval.** The crates and what each may depend on, the
+  ports, the state files and their locks, the thin CLI and every accepted [ADR](docs/adr/README.md) are the
+  architecture ([arc42](docs/architecture/arc42.md)). A change that moves one of them, or loosens a test that guards
+  them (`purity.rs`, `boundary.rs`, `thin.rs`, the recorded fixtures), starts as an ADR with status `proposed` in its
+  own pull request and waits for the maintainer to accept it before any code follows. Building inside the existing
+  shape needs no approval.
 - **A feature is switched in YAML.** Anything that runs by itself, calls a model, talks to a forge or changes what an
   agent is told gets a key in `squad.yaml` (per project) or `machine.yaml` (per machine), with a default and a line in
   [docs/config.md](docs/config.md), so a setup can be light or full by editing a file. A command that only reads or
