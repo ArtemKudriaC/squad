@@ -1092,6 +1092,18 @@ fn chief_talk(a: &[String]) -> ExitCode {
     };
     match sub {
         "ask" | "wake" => {
+            let agent = chief_ask::caller_is_agent(&root, &state);
+            if sub == "ask" {
+                if agent {
+                    return fail("squad: chief: only the owner asks; an agent may not".into());
+                }
+                let max = squad_core::chief_talk::MAX_QUESTION_CHARS;
+                if words.chars().count() > max {
+                    return fail(format!(
+                        "squad: chief: the question is at most {max} characters"
+                    ));
+                }
+            }
             let _wake = if sub == "wake" {
                 match chief_ask::wake_lock(&state) {
                     Ok(Some(l)) => Some(l),
@@ -1102,15 +1114,22 @@ fn chief_talk(a: &[String]) -> ExitCode {
                 None
             };
             let (kind, question) = if sub == "wake" {
+                if let Err(e) = engine.chief_wake_begin(agent) {
+                    return fail(e.to_string());
+                }
                 ("wake", squad_core::chief_talk::WAKE_QUESTION.to_string())
             } else {
                 ("ask", words)
             };
-            chief_show(
-                chief_ask::turn(&engine, &root, kind, &question, &cfg),
-                json,
-                chief_text,
-            )
+            let goals = !engine.chief_goals().is_empty();
+            if sub == "wake" && !goals {
+                eprintln!("squad: chief: no goals set (squad chief goals \"<text>\"); the heartbeat has nothing to compare against");
+            }
+            let mut turn = chief_ask::turn(&engine, &root, kind, &question, &cfg);
+            if let (Ok(v), "wake") = (&mut turn, sub) {
+                v.set("goals", Value::Bool(goals));
+            }
+            chief_show(turn, json, chief_text)
         }
         "goals" => {
             if !words.is_empty() || clear {
@@ -1185,10 +1204,21 @@ fn chief_show(out: Result<Value, String>, json: bool, line: impl Fn(&Value) -> S
 
 fn chief_text(v: &Value) -> String {
     let said = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = Vec::new();
     if v.get("quiet").is_some_and(Value::truthy) {
-        return "quiet: nothing needs the owner".into();
+        out.push("quiet: nothing needs the owner".to_string());
+    } else {
+        out.push(squad_core::chief_talk::plain(&said(v, "answer")));
     }
-    let mut out = vec![squad_core::chief_talk::plain(&said(v, "answer"))];
+    if let Some(Value::Arr(ds)) = v.get("dropped") {
+        for d in ds {
+            out.push(format!(
+                "dropped draft for {}: {}",
+                squad_core::chief_talk::plain(&said(d, "project")),
+                said(d, "reason")
+            ));
+        }
+    }
     if let Some(Value::Arr(ds)) = v.get("drafts") {
         for d in ds {
             out.push(format!(
