@@ -2,7 +2,7 @@ use squad_core::config::{
     check_paths, parse_chief_rules, parse_machine, ChiefRule, ConfigError, Machine, Pipeline,
 };
 use squad_core::json::{dumps, parse, Value};
-use squad_core::ports::WorkerLiveness;
+use squad_core::ports::{Review, WorkerLiveness};
 use squad_core::queue::{Forge, Launch, Load, MrStates};
 use squad_core::{slug, Clock, Engine, Store};
 use std::fs::{self, File, OpenOptions};
@@ -766,6 +766,18 @@ impl Forge for AdapterForge {
     fn mr_state(&self, repo: &str, url: &str) -> Option<String> {
         match self.ask(Some(repo), "mr-state", vec![("url", Value::str(url))])? {
             (Some(0), answer) => answer.get("state")?.as_str().map(String::from),
+            _ => None,
+        }
+    }
+
+    fn mr_review(&self, repo: &str, url: &str) -> Option<Review> {
+        // ponytail: gh or glab from the repo folder answers only when no adapter command is set or it knows no
+        // `mr-review` (exit 2); any other adapter answer is no review.
+        match self.ask(Some(repo), "mr-review", vec![("url", Value::str(url))]) {
+            Some((Some(0), answer)) => Some(Review::from_value(&answer)),
+            Some((Some(UNKNOWN_OP), _)) | None if slug(repo, 61) => {
+                forge::review_of(&self.repo_dir(repo), url).ok()
+            }
             _ => None,
         }
     }

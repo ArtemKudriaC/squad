@@ -67,8 +67,8 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     (
         "show",
-        "<project> --json",
-        "A project's config as squad reads it",
+        "<project> [<card>] --json",
+        "A project's config, or a card's merge request review from the last read",
     ),
     (
         "ship",

@@ -546,6 +546,20 @@ Each blocker is also written to the worker record (`status: queued`, `hold`, `re
 does, so `bin/squad status` shows it. A start reserves the record (`running`, `reserved`, `dispatch`, `attempt`,
 `retry_of`, `prior_status`) by compare-and-set on its status, then calls `Launch::start`.
 
+### Review loop
+
+With `spec.review.loop: true` in the applied squad.yaml ([config](config.md#specreview-the-review-loop); off by default: a
+pass otherwise sends the forge only `mr-states`), each watch pass reads the merge request of a `waits_owner` worker (`Forge::mr_review`: an adapter
+`mr-review` op, and `gh` or `glab` from the repo folder when there is no adapter command or it answers exit 2), at most
+once per 300 s per card; the poll time is written before the read, so a failed read waits as long. Only collaborators'
+comments count (not bots, not the signed-in forge user, not thread replies; the app contract has the exact rules).
+The last read is kept in `<project>/reviews/<key>.json`. An open comment not yet handed over starts a round: the
+worker's `review_rounds` is raised under its lock, then the comments go to `inbox/` as an untrusted, fenced,
+one-line-per-comment block, and a `review_round` event is logged. With `review_rounds` at `spec.review.maxRounds` (default 2) a new open comment raises
+one ask instead (`needs-you.jsonl`). A new merge request on the card resets the counter and the cache; a lost cache
+with rounds spent hands nothing again. The read is not counted in the forge budget.
+`squad show <p> <key> --json` prints the file ([app contract](integrations/app-contract.md)).
+
 ### Board hygiene
 
 - **A merged replacement closes the cards it replaced.** When the watch sees card `<k>-N` merged in the forge, it

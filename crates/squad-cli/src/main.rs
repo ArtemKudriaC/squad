@@ -1299,14 +1299,30 @@ fn config(a: &[String]) -> ExitCode {
 }
 
 fn show_config(a: &[String]) -> ExitCode {
-    if a.len() != 3 || !slug(&a[1], 61) || a[2] != "--json" {
-        eprintln!("usage: squad show <project> --json");
+    let card = a.len() == 4 && slug(&a[2], 81);
+    if !(a.len() == 3 || card) || !slug(&a[1], 61) || a[a.len() - 1] != "--json" {
+        match a.len() {
+            4 => eprintln!("usage: squad show <project> <card> --json"),
+            _ => eprintln!("usage: squad show <project> --json"),
+        }
         return ExitCode::from(2);
     }
     let (engine, root) = match state_engine() {
         Ok(e) => e,
         Err(code) => return code,
     };
+    if card {
+        return match engine.review_of(&a[1], &a[2]) {
+            Ok(v) => {
+                println!("{}", dumps(&v, None));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let shown = engine.shown(&a[1]).and_then(|v| {
         let applied = engine.applied(&a[1])?.map(|(text, _)| text);
         config::with_sources(v, engine.yaml, applied.as_deref())

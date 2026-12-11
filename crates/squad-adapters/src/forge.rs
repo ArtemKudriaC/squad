@@ -4,7 +4,7 @@ use squad_core::card::Card;
 use squad_core::fence::{self, Want};
 use squad_core::forge::{branch_name, describe, ship_title, Shipment};
 use squad_core::json::{dumps, parse, Value};
-use squad_core::ports::{Forge, MergeRequest, MergeRequestSpec, MrState};
+use squad_core::ports::{Forge, MergeRequest, MergeRequestSpec, MrState, Review, ReviewComment};
 use squad_core::schema::overall_lets_it_ship;
 use squad_core::{iso, Engine, Store};
 use std::collections::HashSet;
@@ -12,6 +12,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 
 const MEGABYTE: u64 = 1024 * 1024;
 const MAX_BYTES: u64 = 5 * MEGABYTE;
@@ -44,6 +45,8 @@ pub enum Kind {
     Gitlab,
     Github,
 }
+
+const MAX_PAGES: usize = 10;
 
 pub struct CliForge {
     pub dir: PathBuf,
@@ -107,6 +110,108 @@ impl CliForge {
             Kind::Github => "gh",
         };
         run(&self.dir, &self.path, prog, args, None).map(line)
+    }
+
+    fn get(&self, host: &str, query: &str) -> Result<Value, String> {
+        parse(&self.cli(&["api", "--hostname", host, query])?)
+    }
+
+    /// Every page of a list, 100 a page; ponytail: at most `MAX_PAGES` pages (1000 items), the oldest first.
+    fn pages(&self, host: &str, query: &str) -> Result<Vec<Value>, String> {
+        let sep = if query.contains('?') { '&' } else { '?' };
+        let mut all = Vec::new();
+        for page in 1..=MAX_PAGES {
+            let Value::Arr(items) =
+                self.get(host, &format!("{query}{sep}per_page=100&page={page}"))?
+            else {
+                break;
+            };
+            let n = items.len();
+            all.extend(items);
+            if n < 100 {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// The signed-in forge user, read once per process for a tool and host.
+    fn me(&self, host: &str) -> Result<String, String> {
+        static ME: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+        let key = format!("{:?}|{:?}|{host}", self.kind, self.path);
+        if let Some((_, me)) = ME.lock().unwrap().iter().find(|(k, _)| *k == key) {
+            return Ok(me.clone());
+        }
+        let field = match self.kind {
+            Kind::Gitlab => "username",
+            Kind::Github => "login",
+        };
+        let me = self.get(host, "user")?;
+        let me = me
+            .get(field)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if me.is_empty() {
+            return Err(format!("{host}: the signed-in user is unknown"));
+        }
+        ME.lock().unwrap().push((key, me.clone()));
+        Ok(me)
+    }
+
+    /// The ids (`r<n>`) of GitHub review comments whose thread is resolved. ponytail: the first 100 threads.
+    fn resolved_threads(
+        &self,
+        host: &str,
+        path: &str,
+        number: &str,
+    ) -> Result<Vec<String>, String> {
+        let (owner, name) = path.split_once('/').unwrap_or((path, ""));
+        let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\
+            pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{databaseId}}}}}}}";
+        let q = format!("query={query}");
+        let (o, n, num) = (
+            format!("owner={owner}"),
+            format!("name={name}"),
+            format!("number={number}"),
+        );
+        let args = [
+            "api",
+            "--hostname",
+            host,
+            "graphql",
+            "-f",
+            &q,
+            "-f",
+            &o,
+            "-f",
+            &n,
+            "-F",
+            &num,
+        ];
+        let answer = parse(&self.cli(&args)?)?;
+        let nodes = answer
+            .get("data")
+            .and_then(|d| d.get("repository"))
+            .and_then(|d| d.get("pullRequest"))
+            .and_then(|d| d.get("reviewThreads"))
+            .and_then(|d| d.get("nodes"));
+        let Some(Value::Arr(nodes)) = nodes else {
+            return Err(format!("{host}: no review threads in the answer"));
+        };
+        Ok(nodes
+            .iter()
+            .filter(|t| matches!(t.get("isResolved"), Some(Value::Bool(true))))
+            .filter_map(|t| {
+                let Some(Value::Arr(first)) = t.get("comments")?.get("nodes") else {
+                    return None;
+                };
+                match first.first()?.get("databaseId") {
+                    Some(Value::Num(n)) => Some(format!("r{n}")),
+                    _ => None,
+                }
+            })
+            .collect())
     }
 
     pub fn open_request(&self, origin: &str, branch: &str) -> Option<String> {
@@ -265,6 +370,91 @@ impl Forge for CliForge {
         })
     }
 
+    fn review(&self, _repo: &str, url: &str) -> Result<Review, String> {
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let sub = |v: &Value, k: &str, f: &str| v.get(k).map(|o| s(o, f)).unwrap_or_default();
+        let id = |v: &Value, tag: &str| match v.get("id") {
+            Some(Value::Num(n)) => format!("{tag}{n}"),
+            _ => String::new(),
+        };
+        let line = |v: &Value| {
+            v.get("line")
+                .or(v.get("new_line"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as u64
+        };
+        match self.kind {
+            Kind::Gitlab => {
+                let (host, path, number) = merge_request_of(url)?;
+                let me = self.me(&host)?;
+                let mr = format!("projects/{}/merge_requests/{number}", encode(&path));
+                let description = s(&self.get(&host, &mr)?, "description");
+                let comments = self
+                    .pages(&host, &format!("{mr}/notes?sort=asc"))?
+                    .iter()
+                    .filter(|n| !matches!(n.get("system"), Some(Value::Bool(true))))
+                    .filter(|n| {
+                        let who = n.get("author").cloned().unwrap_or(Value::Null);
+                        let name = s(&who, "username");
+                        let bot = matches!(who.get("bot"), Some(Value::Bool(true)))
+                            || name.ends_with("_bot")
+                            || name.contains("_bot_");
+                        !bot && name != me
+                    })
+                    .map(|n| {
+                        let pos = n.get("position").cloned().unwrap_or(Value::Null);
+                        ReviewComment {
+                            id: id(n, "n"),
+                            author: sub(n, "author", "username"),
+                            body: s(n, "body"),
+                            path: s(&pos, "new_path"),
+                            line: line(&pos),
+                            at: s(n, "created_at"),
+                            resolved: matches!(n.get("resolved"), Some(Value::Bool(true))),
+                        }
+                    })
+                    .collect();
+                Ok(Review::new(description, comments))
+            }
+            Kind::Github => {
+                let (host, path, number) = merge_request_of(url)?;
+                let me = self.me(&host)?;
+                let pull = format!("repos/{path}/pulls/{number}");
+                let description = s(&self.get(&host, &pull)?, "body");
+                let resolved = self.resolved_threads(&host, &path, &number)?;
+                // Only a collaborator's own words count: not a bot, not the signed-in user (the lead's replies),
+                // and not a reply inside a thread.
+                let counts = |c: &Value| {
+                    let who = c.get("user").cloned().unwrap_or(Value::Null);
+                    let login = s(&who, "login");
+                    ["OWNER", "MEMBER", "COLLABORATOR"]
+                        .contains(&s(c, "author_association").as_str())
+                        && s(&who, "type") != "Bot"
+                        && !login.ends_with("[bot]")
+                        && login != me
+                        && matches!(c.get("in_reply_to_id"), None | Some(Value::Null))
+                };
+                let mut comments = Vec::new();
+                for (kind, tag) in [("pulls", "r"), ("issues", "i")] {
+                    let query = format!("repos/{path}/{kind}/{number}/comments");
+                    for c in self.pages(&host, &query)?.iter().filter(|c| counts(c)) {
+                        let id = id(c, tag);
+                        comments.push(ReviewComment {
+                            resolved: resolved.contains(&id),
+                            id,
+                            author: sub(c, "user", "login"),
+                            body: s(c, "body"),
+                            path: s(c, "path"),
+                            line: line(c),
+                            at: s(c, "created_at"),
+                        });
+                    }
+                }
+                Ok(Review::new(description, comments))
+            }
+        }
+    }
+
     fn state(&self, _repo: &str, url: &str) -> Result<MrState, String> {
         let state = match self.kind {
             Kind::Gitlab => {
@@ -289,6 +479,44 @@ impl Forge for CliForge {
             other => Err(format!("{url}: unknown state {other:?}")),
         }
     }
+}
+
+/// (host, project path, number) of a pull or merge request URL. The number is the digits after `/pull/`,
+/// `/-/merge_requests/` or `/merge_requests/`, followed by nothing, `/`, `?` or `#`; the path keeps its case.
+fn merge_request_of(url: &str) -> Result<(String, String, String), String> {
+    let url = url.trim();
+    let (base, rest) = ["/-/merge_requests/", "/merge_requests/", "/pull/"]
+        .iter()
+        .find_map(|m| url.split_once(m))
+        .ok_or_else(|| format!("{url} is no pull or merge request URL"))?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if digits == 0 || !rest[digits..].is_empty() && !rest[digits..].starts_with(['/', '?', '#']) {
+        return Err(format!("{url}: the request number is not digits"));
+    }
+    let (host, _) = forge_id(base);
+    let tail = base.split_once("://").map_or(base, |(_, t)| t);
+    let path = tail.split_once('/').map_or("", |(_, p)| p);
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    Ok((host, path.to_string(), rest[..digits].to_string()))
+}
+
+/// Reads a merge request's review with `gh` or `glab` from `dir`, the forge named by the URL.
+pub fn review_of(dir: &Path, url: &str) -> Result<Review, String> {
+    let kind = match url.contains("/merge_requests/") {
+        true => Kind::Gitlab,
+        false => Kind::Github,
+    };
+    let dir = if dir.is_dir() { dir } else { Path::new(".") };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let forge = CliForge {
+        dir: dir.to_path_buf(),
+        kind,
+        path,
+    };
+    Forge::review(&forge, "", url)
 }
 
 fn encode(text: &str) -> String {

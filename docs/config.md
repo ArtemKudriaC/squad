@@ -115,6 +115,27 @@ exits non-zero logs `pass command: exit <n>`; one that runs past `SQUAD_PASS_TIM
 logs `pass command: timed out after <n> s`. The pass goes on in both cases. With no `passCommand` the pass is as before.
 A project keeps a step here that the engine does not have yet, such as waking a schedule's session or a sleeping lead.
 
+## spec.review: the review loop
+
+```yaml review
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: p
+spec:
+  review:
+    loop: true       # true: squad watch hands new review comments on a waiting card's merge request to the lead
+    maxRounds: 2     # 1 to 5; after this many rounds the owner is asked
+```
+
+The loop is off by default (`loop: false`, `maxRounds: 2`), so a squad.yaml without the key behaves as before. `loop`
+is `true` or `false`; `maxRounds` is a whole number from 1 to 5. Anything else, and any other key under
+`spec.review`, is an error with its line, for example `squad.yaml:6: unknown key spec.review.x` or
+`squad.yaml:6: spec.review.maxRounds is 6, not a whole number from 1 to 5`. The engine reads the applied snapshot, so a
+change takes effect after `squad apply`. `squad config`, `squad plan`, `squad diff` and `squad show <project> --json`
+carry `review.loop` and `review.maxRounds` only when one differs from its default, so an unchanged squad.yaml renders as
+before. How the loop works: [engine](engine.md#review-loop).
+
 ## spec.sources: where a project's tasks come from
 
 `spec.sources` lists where the project's tasks come from. Cards are always on: with no `sources` block the project

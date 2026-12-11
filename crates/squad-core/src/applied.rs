@@ -128,6 +128,14 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     if !cfg.pass_command.is_empty() {
         out.push(("watch.passCommand".into(), argv(&cfg.pass_command)));
     }
+    // Left out at its default, so a squad.yaml without `spec.review` renders as it always did.
+    if cfg.review != config::Review::default() {
+        out.push(("review.loop".into(), Value::Bool(cfg.review.loop_on)));
+        out.push((
+            "review.maxRounds".into(),
+            Value::int(cfg.review.max_rounds.into()),
+        ));
+    }
     out
 }
 
@@ -137,7 +145,7 @@ pub fn show(cfg: &Config) -> Value {
         Value::Obj(rows.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     };
     let limit = |k: &str| number(cfg.limits.get(k).unwrap_or(0.0));
-    obj(vec![
+    let mut shown = obj(vec![
         (
             "worker",
             obj(vec![
@@ -155,7 +163,15 @@ pub fn show(cfg: &Config) -> Value {
                 ("passCommand", argv(&cfg.pass_command)),
             ]),
         ),
-    ])
+    ]);
+    if cfg.review != config::Review::default() {
+        let review = obj(vec![
+            ("loop", Value::Bool(cfg.review.loop_on)),
+            ("maxRounds", Value::int(cfg.review.max_rounds.into())),
+        ]);
+        shown.set("review", review);
+    }
+    shown
 }
 
 pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {

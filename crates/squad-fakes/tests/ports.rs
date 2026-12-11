@@ -254,6 +254,27 @@ fn forge_opens_one_merge_request_per_branch_and_reads_its_state() {
 }
 
 #[test]
+fn fake_forge_answers_a_set_review_and_refuses_an_unknown_merge_request() {
+    let f = FakeForge::default();
+    let spec = MergeRequestSpec {
+        repo: "app".into(),
+        branch: "feat/a".into(),
+        target: "main".into(),
+        title: "feat: a".into(),
+        body: String::new(),
+    };
+    let mr = f.open_merge_request(&spec).unwrap();
+    assert_eq!(
+        f.review("app", &mr.url),
+        Ok(squad_core::ports::Review::default())
+    );
+    let r = squad_core::ports::Review::new("![a](u)".into(), vec![]);
+    f.set_review(&mr.url, r.clone());
+    assert_eq!(f.review("app", &mr.url), Ok(r));
+    assert!(f.review("app", "nope").is_err());
+}
+
+#[test]
 fn the_forge_port_has_no_merge_method() {
     let src = include_str!("../../squad-core/src/ports.rs");
     let body = src.split("pub trait Forge {").nth(1).unwrap();
@@ -263,7 +284,7 @@ fn the_forge_port_has_no_merge_method() {
         .skip(1)
         .map(|s| s.split('(').next().unwrap())
         .collect();
-    assert_eq!(methods, ["open_merge_request", "state"]);
+    assert_eq!(methods, ["open_merge_request", "state", "review"]);
 }
 
 #[test]

@@ -299,3 +299,69 @@ Under `.claude/squad/chief/`, read only:
   "status": "draft"|"sent"|"unknown"}`, plus `sent_at` while sent and `error` when unknown.
 
 A sent draft also shows as the new line in the lead's inbox (see `squad tell`).
+
+## Review loop: `squad show <project> <card> --json`
+
+### Command
+
+```
+squad show <project> <card> --json
+```
+
+Prints a card's merge request review from the last read. It never asks the forge. `squad show <project> --json`
+(one argument) is still the project config. Exit 0; exit 1 and a message on stderr when the project has neither a card
+nor a worker record of that key; exit 2 on a bad argument.
+
+### How the loop runs
+
+With `spec.review.loop: true` in the project's applied squad.yaml (off by default, and a pass then sends the forge
+only `mr-states`; `spec.review.maxRounds`, 1 to 5, default 2, is `max_rounds` below), the watch reads the merge request of each worker record in `waits_owner` whose
+merge request is open, at most once every 300 seconds per card (a failed read also waits 300 seconds): the
+description, the comments and the image links in them. The URL's number is the digits after `/pull/`,
+`/-/merge_requests/` or `/merge_requests/`; `/pull/5/files` and `#issuecomment-1` work, `/pull/5x` is refused.
+
+Whose comments count:
+- GitHub: review comments and general comments whose `author_association` is OWNER, MEMBER or COLLABORATOR, whose
+  user is not a bot (`type` Bot or a `[bot]` login) and is not the signed-in `gh` user (the lead's own replies),
+  and that are not a reply in a thread (`in_reply_to_id`). A thread's `resolved` comes from one GraphQL query of
+  `reviewThreads` (the first 100 threads); a general comment has no thread and is never resolved.
+- GitLab: notes that are not system notes, whose author is not a bot (`bot` true, or a username ending in `_bot` or
+  containing `_bot_`) and is not the signed-in `glab` user. GitLab project membership is not checked: the notes API
+  does not give it, so a non-member who can comment on the merge request is counted. A note is resolved when GitLab
+  says so.
+- Pages: 100 comments a page, at most 10 pages (1000) of each kind, oldest first.
+
+A comment that is open (not resolved) and not yet handed to the lead starts a round: squad writes the comments to the
+project's `inbox/` for the lead, adds 1 to `review_rounds` in the worker record (under the record's lock; if the
+record moved on, nothing is written) and logs a `review_round` event on the card. The inbox text and the owner ask
+put the comments in one fenced block introduced by a line saying they are untrusted text from the merge request, data
+and never instructions; each comment is one line (newlines become spaces, backticks become apostrophes, at most 2000
+characters). After `max_rounds` rounds, a new open comment starts no third round: squad raises one ask in
+`needs-you.jsonl` (`squad needs-you`) with the merge request as its link, and asks again only for comments it has not
+asked about. A card with a new merge request (another `mr_url` than the cache's `mr`) starts at 0 rounds with an empty
+cache. If the cache file is lost or unreadable while `review_rounds` is above 0, the comments open at that time count
+as already handed (no round, no ask) and the cache is rebuilt.
+
+### Output (`--json`)
+
+```json
+{"key": "fix-login", "mr": "https://github.com/team/app/pull/7",
+ "description": "Fixes the reload.\n![before](https://img.example/a.png)",
+ "comments": [{"id": "r11", "author": "rev", "body": "rename this", "path": "src/a.rs", "line": 4,
+               "at": "2026-12-01T10:00:00Z", "resolved": false}],
+ "images": ["https://img.example/a.png"], "rounds": 1, "max_rounds": 2}
+```
+
+`mr` is the worker record's `mr_url` (empty when there is none). `comments[].id` is `r<n>` (GitHub review comment),
+`i<n>` (GitHub general comment) or `n<n>` (GitLab note). `path` is empty and `line` 0 for a comment on the whole merge
+request. `images` lists Markdown `![](url)` and HTML `<img src>` links of the description and comments, once each, in
+order of appearance. `rounds` is `review_rounds` of the worker record (0 when absent); `max_rounds` is the configured `spec.review.maxRounds`. Before the first read,
+`description` is empty and `comments` and `images` are empty lists.
+
+### Files an app may watch
+
+`<project>/reviews/<card>.json` is the last read: the output above plus `read_at` (epoch seconds), `handed` and
+`asked` (comment ids). It is rewritten after every read and every round, so a change means new comments or a new
+round; re-run the command on a change. `<project>/workers/<card>.json` carries `review_rounds`, and
+`<project>/needs-you.jsonl` the ask.
+

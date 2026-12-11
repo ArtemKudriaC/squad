@@ -76,6 +76,7 @@ fn a_good_squad_yaml_parses() {
                 ..Limits::default()
             },
             pass_command: Vec::new(),
+            review: Default::default(),
         }
     );
 }

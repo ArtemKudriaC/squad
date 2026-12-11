@@ -2,8 +2,8 @@ use squad_core::json::Value;
 use squad_core::model::{Event, Source, WorkItem};
 use squad_core::ports::{
     AgentEvent, AgentExit, AgentRunner, Capabilities, Clock, ExecError, Executor, Forge,
-    MergeRequest, MergeRequestSpec, MrState, Notifier, Secret, SecretUse, Store, StoreError,
-    Trigger, Verifier, VerifyRequest, Versioned, Workspace,
+    MergeRequest, MergeRequestSpec, MrState, Notifier, Review, Secret, SecretUse, Store,
+    StoreError, Trigger, Verifier, VerifyRequest, Versioned, Workspace,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
@@ -376,9 +376,15 @@ impl Verifier for FakeVerifier {
 #[derive(Default)]
 pub struct FakeForge {
     pub opened: RefCell<Vec<(MergeRequestSpec, MergeRequest, MrState)>>,
+    reviews: RefCell<BTreeMap<String, Review>>,
 }
 
 impl FakeForge {
+    /// What `review` answers for the merge request at `url`.
+    pub fn set_review(&self, url: &str, review: Review) {
+        self.reviews.borrow_mut().insert(url.to_string(), review);
+    }
+
     pub fn set_state(&self, url: &str, state: MrState) {
         for mr in self.opened.borrow_mut().iter_mut() {
             if mr.1.url == url {
@@ -404,6 +410,11 @@ impl Forge for FakeForge {
         };
         opened.push((spec.clone(), mr.clone(), MrState::Open));
         Ok(mr)
+    }
+
+    fn review(&self, repo: &str, url: &str) -> Result<Review, String> {
+        self.state(repo, url)?;
+        Ok(self.reviews.borrow().get(url).cloned().unwrap_or_default())
     }
 
     fn state(&self, repo: &str, url: &str) -> Result<MrState, String> {
