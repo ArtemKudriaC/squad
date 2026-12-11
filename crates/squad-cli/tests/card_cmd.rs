@@ -11,8 +11,6 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-/// Runs squad detached from this process tree (stdin from a file), so no `claude` ancestor makes the caller look
-/// like an agent.
 fn squad_in(root: &Path, args: &[&str], stdin: &str) -> Output {
     run(root, args, stdin, &[])
 }
@@ -701,20 +699,23 @@ fn card_changes_wait_for_the_project_run_lock_that_tick_takes() {
 }
 
 #[test]
-fn an_agent_may_not_rm_and_may_not_edit_or_archive_a_card_with_a_worker_record() {
+fn an_agent_may_not_rm_and_may_not_edit_or_archive_a_card_whose_worker_has_not_finished() {
     let root = tmp("agent");
     card_file(&root, "c", "");
     card_file(&root, "d", "");
-    // without a worker record a lead's agent still writes cards
     ok(&as_agent(
         &root,
         &["card", "edit", "p", "c", "--priority", "2", "--json"],
     ));
     ok(&as_agent(&root, &["card", "archive", "p", "c", "--json"]));
-    // rm is the owner's, with or without a record
     let e = err(&as_agent(&root, &["card", "rm", "p", "d"]));
     assert!(e.contains("only the owner removes"), "{e}");
-    for status in ["running", "done", "failed"] {
+    worker(&root, "d", "done");
+    ok(&as_agent(
+        &root,
+        &["card", "edit", "p", "d", "--priority", "3", "--json"],
+    ));
+    for status in ["running", "waits_owner", "failed"] {
         worker(&root, "d", status);
         let before = fs::read_to_string(state(&root, "cards/d.md")).unwrap();
         for a in [

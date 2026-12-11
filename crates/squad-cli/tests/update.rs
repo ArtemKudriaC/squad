@@ -52,7 +52,6 @@ fn setup(name: &str, head: &str, installed: Option<&str>) -> PathBuf {
     root
 }
 
-/// Runs squad detached from this process tree, so no `claude` ancestor makes the caller look like an agent.
 fn squad(root: &Path, args: &[&str], source_env: Option<&str>) -> Output {
     use std::os::unix::process::ExitStatusExt;
     let t = root.join("t");
@@ -374,7 +373,6 @@ fn a_default_source_that_failed_is_silent_when_another_one_answered() {
     );
     let o = squad(&root, &["update", "--check"], None);
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    // every address failing still shows what git said
     stub(
         &root,
         "git",

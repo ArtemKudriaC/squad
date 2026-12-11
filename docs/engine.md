@@ -84,8 +84,8 @@ and a card moved next to itself. See [app-contract](integrations/app-contract.md
 only parses flags (`squad-cli/src/card.rs`). An archived card moves to `cards/archive/`, which no card listing reads
 (they take `*.md` of `cards/` itself). Every write takes the project's `run` lock, as `tick` and `enqueue` do, and checks the worker record under it:
 `edit` refuses `running` and `stopping` (the worker read the card at launch); `rm` is the owner's, and `edit` and
-`archive` refuse an agent caller once the card has a worker record, whatever its status (leads still write cards that
-have none); a value with any control character is refused, and the plain output of `list` and `show` strips them; `archive` and `rm` refuse any record
+`archive` refuse an agent caller while the card has a worker record that can still move (any status but `done` and
+`cancelled`; leads still write and rework the other cards); a value with any control character is refused, and the plain output of `list` and `show` strips them; `archive` and `rm` refuse any record
 that is not final (`done`, `cancelled`) and a card with no record that another live card names in `after:`. `rm` also
 removes the events log, and `new` refuses a key that has one. The commands need an initialized project. Stdin is read
 only for `--body-file -`. `effort` and `jira` are card fields; `effort` is stored only. Intake writes `jira: <issue
@@ -285,7 +285,8 @@ An experiment, small on purpose; it may be removed. All of it is plain files in 
   under one lock, so two passes cannot both start a wake, and the pass never waits for it. The stamp is written before
   the agent runs, so a failing agent is not retried at every pass. The stamp carries a second line, `heartbeat`: an
   agent caller (a watch that was itself started by an agent passes it on) may run `wake` only while that mark is less
-  than a minute old, and the wake spends it, so an agent cannot start extra runs. The owner can always run `wake`. With
+  than a minute old, and the wake spends it. This is best effort: the mark is a plain file, so an agent that writes it by
+  hand can start a run (it stores no memory, and its drafts still wait for the owner's `send`). The owner can always run `wake`. With
   no goals set, `wake` still runs and prints `squad: chief: no goals set ...` on stderr; `--json` has `"goals": false|true`. The parsed machine config is
   passed in by the CLI; squad-core reads no environment.
 

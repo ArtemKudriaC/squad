@@ -115,7 +115,6 @@ pub fn ask_agent(prompt: &str, timeout_seconds: u32) -> Result<String, String> {
     ran.map_err(|e| format!("squad: chief: {claude}: {e}"))
 }
 
-/// A new empty folder, mode 0700, under a name nobody can guess; it must not exist yet.
 fn private_folder() -> io::Result<std::path::PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let mut bytes = [0u8; 8];

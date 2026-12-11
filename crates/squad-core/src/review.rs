@@ -112,9 +112,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(same)
     }
 
-    /// One look at the waiting cards' merge requests, at most one read per card every `POLL_SECONDS` (a failed
-    /// read waits as long) and at most `READS_PER_PASS` reads in one pass, the card read longest ago first; the rest
-    /// wait for the next pass. A comment that is open and not yet handed to the lead starts a round; after
     /// `max` rounds it asks the owner once instead. A card with a new merge request starts at 0 rounds
     /// with an empty cache. ponytail: no read is skipped for the forge budget or a rate limit; ceiling: one
     /// request per waiting card every five minutes.

@@ -48,7 +48,6 @@ fn squad(root: &Path, args: &[&str]) -> Output {
     squad_env(root, args, &[])
 }
 
-/// Runs squad as the owner would: detached, so no `claude` ancestor makes the caller look like an agent.
 fn squad_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     use std::os::unix::process::ExitStatusExt;
     let (code, so, se) = detached(root, args, env);
@@ -678,7 +677,6 @@ fn a_wake_from_an_agent_runs_only_as_the_watchs_own_fresh_heartbeat() {
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("only the owner runs a wake"));
     assert_eq!(calls(&root), 0);
-    // a stale mark does not pass either
     let chief = root.join(".claude/squad/chief");
     fs::create_dir_all(&chief).unwrap();
     fs::write(chief.join("woke_at"), format!("{NOW}\nheartbeat\n")).unwrap();
@@ -688,16 +686,13 @@ fn a_wake_from_an_agent_runs_only_as_the_watchs_own_fresh_heartbeat() {
         Some(1)
     );
     assert_eq!(calls(&root), 0);
-    // the owner can always run it
     out(&squad(&root, &["chief", "wake"]));
     assert_eq!(calls(&root), 1);
-    // a watch that itself runs under an agent still starts its heartbeat, once
     fs::remove_file(chief.join("woke_at")).unwrap();
     let (k, on) = machine(&root, "wakeMinutes: 15");
     let o = squad_env(&root, &["watch", "app"], &[(k, &on), ("CLAUDECODE", "1")]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     wait_for("the heartbeat", || calls(&root) == 2);
-    // the mark is spent: an agent cannot start another run by repeating the call
     assert_eq!(as_agent(&root, &["chief", "wake"]).status.code(), Some(1));
     assert_eq!(calls(&root), 2);
 }

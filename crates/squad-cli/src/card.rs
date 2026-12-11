@@ -106,14 +106,13 @@ pub fn run(a: &[String]) -> ExitCode {
         Err(code) => return code,
     };
     let (p, key) = (o.pos[0].as_str(), o.pos.get(1).map_or("", String::as_str));
-    // leads write cards, so an agent keeps edit and archive until a worker has run the card; rm is the owner's
     let agent = matches!(sub, "rm" | "edit" | "archive")
         && squad_adapters::chief_ask::caller_is_agent(Path::new(""), Path::new(""));
     if agent && (sub == "rm" || engine.card_has_worker(p, key)) {
         let why = if sub == "rm" {
             "only the owner removes a card"
         } else {
-            "only the owner changes a card that has a worker"
+            "only the owner changes a card whose worker has not finished"
         };
         eprintln!("squad: card {sub}: {why}; an agent may not");
         return ExitCode::from(1);
