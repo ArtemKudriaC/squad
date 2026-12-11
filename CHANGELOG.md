@@ -30,6 +30,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `squad update` over ssh: cargo gets a `git@host:path` source as `ssh://git@host/path`; it refused the short form, so the ssh fallback never installed.
 - `squad update` validates its source (https, ssh or `git@host:` only, never an option), and an agent may only run `--check` with the default source.
 - `squad chief ask` is the owner's; a `wake` from an agent runs only as the watch's own heartbeat; a wake writes no memory; the state digest reaches the chief as fenced untrusted data; dropped drafts are reported.
 - `squad card rm` is the owner's, and an agent cannot edit or archive a card whose worker has not finished; control characters are refused in card values.
