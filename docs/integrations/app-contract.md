@@ -42,3 +42,17 @@ Where it shows in `squad status --json`:
 - No line means no `now` key (read it as null). All other fields are unchanged.
 
 Live change: watch `<project>/now.json` (JSON object `{"text","at"}`; the file is absent when none).
+
+## Update squad
+
+`squad update [--check] [--json] [--source <git url>]` compares the installed commit (cargo's record in
+`$CARGO_HOME/.crates2.json`) with the newest commit of the source and, unless `--check`, rebuilds with
+`cargo install --git <source> --locked --force squad-cli` when they differ. cargo's output goes to stderr. `--json`
+prints one object:
+
+```json
+{"source": "git@github.com:OWNER/squad.git", "installed": "<sha or null>", "latest": "<sha>", "current": true, "updated": true}
+```
+
+`installed` is null when squad was not installed from git. `current` says the binary on disk is now the newest.
+Exit 0 on success, 1 when no source answers or the build fails, 2 on a bad flag.
