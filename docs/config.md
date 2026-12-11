@@ -353,24 +353,34 @@ spec:
   repos: [blog]
   test:
     command: [sh, -c, "make test"]  # exit 0 passes the card; default none
+    fixRounds: 2                    # 0 to 2; default 0: a failing test ends the card
 ```
+
+`spec.test.fixRounds` is how many times squad gives a failing test back to the worker. It is a whole number from 0
+to 2; any other value is an error with its line, for example
+`squad.yaml:10: spec.test.fixRounds is 3, not a whole number from 0 to 2`. At 0 (the default) nothing changes.
 
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 
 1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from
    `origin/HEAD` (from `HEAD` when the checkout has no `origin/HEAD`), where the task_id is `<key>-<dispatch>`;
 2. runs Claude Code headless in it, as `spec.agent` below says: `claude -p <prompt> --session-id <new id>`, or
-   `--resume <id>` when the card's last attempt stopped before its end and left its worktree (step 6), which this
+   `--resume <id>` when the card's last attempt stopped before its end and left its worktree (step 7), which this
    attempt then reuses with its task_id and branch;
 3. stages what the agent changed, then runs `spec.test.command` in the worktree, its output in
    `runs/<task_id>/test.log`; a file the test writes is not staged, so it never ships;
-4. writes `runs/<task_id>/verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md)) with two criteria: `change`
+4. when the test command exits non-zero and `spec.test.fixRounds` allows, resumes the same Claude session
+   (`--resume <id>`) with one short message: the repo's tests failed, the command, and the last 80 lines of
+   `test.log`; then stages and runs the command again, at most `fixRounds` times. The rounds used are `fix_rounds`
+   in the worker record and in `verdict.json`; the tokens of every turn add up in `cost.json`. If a resume fails, the
+   rounds stop and the verdict is written from the last test run;
+5. writes `runs/<task_id>/verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md)) with two criteria: `change`
    (the worker changed a file) and `test` (the command exited 0; when it fails, `why` holds its last 20 lines). With
    no `spec.test.command` the test is `not-verified` and the verdict `met-with-unverified`;
-5. commits the staged change on the branch; when the verdict passes, pushes the branch to `origin`, opens a pull
+6. commits the staged change on the branch; when the verdict passes, pushes the branch to `origin`, opens a pull
    request with `gh pr create`, else `glab mr create`, and writes `runs/<task_id>/SHIPPED.json`
    ([squad.shipped/v1](schemas/shipped.v1.md));
-6. removes the worktree at every end but `failed`, which keeps it for a look; the branch keeps the commit, and a
+7. removes the worktree at every end but `failed`, which keeps it for a look; the branch keeps the commit, and a
    branch with no commit is deleted.
 
 The card ends in one of these states, with its reason:
