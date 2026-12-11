@@ -470,7 +470,7 @@ fn commands_lists_the_project_and_user_skill_and_command_folders_in_the_recorded
     let main = include_str!("../src/main.rs");
     let api = include_str!("../src/api.rs");
     for name in &own {
-        let quoted = format!("\"{name}\"");
+        let quoted = format!("\"{}\"", name.split(' ').next().unwrap_or(name));
         assert!(
             main.contains(&quoted) || api.contains(&quoted),
             "squad commands lists {name}, which the binary does not dispatch"

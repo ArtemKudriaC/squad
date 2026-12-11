@@ -372,6 +372,7 @@ fn a_waiting_line_names_the_kind_once_for_every_hold_text() {
             queued_at: "2025-12-02T00:00:00Z".into(),
             kind: kind.into(),
             text: text.into(),
+            rank: None,
         };
         assert_eq!(Step::Waiting(e).to_string(), want);
     }

@@ -9,6 +9,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "Projects, leads and workers",
     ),
     ("queue", "[--json]", "The queue of every project"),
+    (
+        "queue move",
+        "<project> <key> --top|--before <key>|--after <key> [--json]",
+        "Move a card in a project's queue",
+    ),
     ("needs-you", "[--json]", "The owner's open asks"),
     (
         "answer",

@@ -68,6 +68,16 @@ harness's own files. Fields, each `null` when absent or unreadable: `project`, `
 nothing. A missing card, a record with no `task_id` or a missing run folder exits 1 with the reason; bad arguments exit
 2 with the usage. It runs in `main.rs` outside the `api!` list.
 
+### Queue order
+
+The tick starts queued cards in this order: cards the owner placed with `squad queue move` first, in the order set,
+then every other card by priority and `queued_at`. A manual move wins over `priority:`. It does not rewrite the
+card's priority: the move stores a `rank` (0, 1, 2 ...) on every entry of `<p>/queue.json`, written under the
+project's `run` lock and by temp file and rename. A card queued later has no rank and follows the ranked ones. A move
+never skips a blocker: a ranked card that waits (`after:`, hold, touches, week, slots, machine, load) keeps its
+place and the cards behind it may start. The command refuses an unknown project, a key or anchor that is not queued,
+and a card moved next to itself. See [app-contract](integrations/app-contract.md).
+
 `squad tick <project> [--loop]` runs one tick and prints one line per queued card (`started <key>`, `waiting <key>:
 <kind>: <text>`, `dropped <key>: <why>`). `--loop` ticks every `SQUAD_TICK_SEC` seconds (60 to 120, default 60).
 `SQUAD_LOAD_MAX` overrides the load limit.
@@ -82,7 +92,7 @@ so a Cockpit poll is not a write. Rows come in four groups:
 - `running` (and `stopping`), by `started`: `<status>: <key>, step <name> <n>/<of>, started <ts>, last progress <ts>`
   (`none` when absent). The step is the last of Python's `STEPS` whose file `runs/<task_id>/` holds; a worker without
   `task_id` has no step (Python's find-run fallback is not ported). The last progress is `watch.json` `<key>.at`.
-- `queued`, in the tick's start order (priority, then `queued_at`), skipping an entry the tick drops (its record left the queue, it has no card, or the owner blocked it):
+- `queued`, in the tick's start order (the owner's moved order, then priority, then `queued_at`), skipping an entry the tick drops (its record left the queue, it has no card, or the owner blocked it):
   `queued <n>: <key>, waited <m>m|<h>h<mm>m[, over 2 hours], <kind>: <text>`. Over 2 hours is the digest's limit.
 - `owner`: `waits_owner` and `needs_owner` records, by `finished`: `<status>: <key>, <reason>, <mr_url>`.
 - `other`: every other record, by key, in the same shape.
