@@ -3,6 +3,7 @@ mod card;
 mod catalog;
 
 use squad_adapters::board;
+use squad_adapters::cache::{self, CachedStore};
 use squad_adapters::chief_ask;
 use squad_adapters::desk::SystemDesk;
 use squad_adapters::doctor::{self, Row};
@@ -810,7 +811,7 @@ fn status(a: &[String]) -> ExitCode {
     };
     let state = root.join(STATE_DIR);
     let engine = Engine {
-        store: FileStore::new(&state),
+        store: CachedStore::new(&state),
         clock: SystemClock,
         yaml: squad_adapters::yaml::node,
     };
@@ -868,7 +869,7 @@ fn snapshot() -> ExitCode {
     };
     let state = root.join(STATE_DIR);
     let engine = Engine {
-        store: FileStore::new(&state),
+        store: CachedStore::new(&state),
         clock: SystemClock,
         yaml: squad_adapters::yaml::node,
     };
@@ -1037,11 +1038,10 @@ fn answer(a: &[String]) -> ExitCode {
 }
 
 fn needs_you(json: bool) -> ExitCode {
-    let (engine, _) = match state_engine() {
-        Ok(e) => e,
-        Err(code) => return code,
+    let Some(root) = state_root() else {
+        return no_root();
     };
-    match engine.needs_you() {
+    match cache::needs_you(&root) {
         Ok(v) if json => println!("{}", dumps(&v, None)),
         Ok(v) => println!("{}", needs_you_text(&v)),
         Err(e) => return fail(Exit(format!("squad: needs-you: {e}"))),

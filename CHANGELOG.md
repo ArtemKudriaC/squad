@@ -37,3 +37,4 @@ All notable changes to this project are listed here. The format follows
 - Review loop: GitLab comments count only from members with Developer access or more; only https image links are kept.
 - `squad status` no longer rewrites (and flushes to disk) an unchanged `journal-sync.json` once per worker; on a
   project with 420 workers it takes 0.34 s instead of 1.28 s.
+- `squad snapshot`, `squad status` and `squad needs-you` read each state file once per run (a cache behind the `Store` port) and parse JSON strings faster; on a copy of real state `snapshot` takes about 0.8 s instead of 1.2 s, `status --json` 0.27 s instead of 0.36 s.
