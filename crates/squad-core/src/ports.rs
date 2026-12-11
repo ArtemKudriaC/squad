@@ -158,6 +158,132 @@ pub enum MrState {
 pub trait Forge {
     fn open_merge_request(&self, spec: &MergeRequestSpec) -> Result<MergeRequest, String>;
     fn state(&self, repo: &str, url: &str) -> Result<MrState, String>;
+    /// The merge request's description and comments, read only; never a write to the forge.
+    fn review(&self, repo: &str, url: &str) -> Result<Review, String>;
+}
+
+/// One comment on a merge request. `path` and `line` are empty and 0 for a comment on the whole request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReviewComment {
+    pub id: String,
+    pub author: String,
+    pub body: String,
+    pub path: String,
+    pub line: u64,
+    pub at: String,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Review {
+    pub description: String,
+    pub comments: Vec<ReviewComment>,
+    /// Markdown and HTML image links of the description and the comments, in order, once each.
+    pub images: Vec<String>,
+}
+
+impl Review {
+    pub fn new(description: String, comments: Vec<ReviewComment>) -> Review {
+        let mut images = Vec::new();
+        for text in std::iter::once(&description).chain(comments.iter().map(|c| &c.body)) {
+            for url in image_links(text) {
+                if !images.contains(&url) {
+                    images.push(url);
+                }
+            }
+        }
+        Review {
+            description,
+            comments,
+            images,
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        let s = |k: &str, v: &str| (k.to_string(), Value::str(v));
+        let comment = |c: &ReviewComment| {
+            Value::Obj(vec![
+                s("id", &c.id),
+                s("author", &c.author),
+                s("body", &c.body),
+                s("path", &c.path),
+                ("line".into(), Value::int(c.line as i64)),
+                s("at", &c.at),
+                ("resolved".into(), Value::Bool(c.resolved)),
+            ])
+        };
+        Value::Obj(vec![
+            s("description", &self.description),
+            (
+                "comments".into(),
+                Value::Arr(self.comments.iter().map(comment).collect()),
+            ),
+            (
+                "images".into(),
+                Value::Arr(self.images.iter().map(|u| Value::str(u)).collect()),
+            ),
+        ])
+    }
+
+    /// Reads what `to_value` wrote, and what an adapter answers; a field left out is empty.
+    pub fn from_value(v: &Value) -> Review {
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let comments = match v.get("comments") {
+            Some(Value::Arr(a)) => a
+                .iter()
+                .map(|c| ReviewComment {
+                    id: text(c, "id"),
+                    author: text(c, "author"),
+                    body: text(c, "body"),
+                    path: text(c, "path"),
+                    line: c.get("line").and_then(Value::as_f64).unwrap_or(0.0) as u64,
+                    at: text(c, "at"),
+                    resolved: matches!(c.get("resolved"), Some(Value::Bool(true))),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Review::new(text(v, "description"), comments)
+    }
+}
+
+/// Image links in a Markdown or HTML text: `![alt](url)` and `<img src="url">`.
+pub fn image_links(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("![") {
+        rest = &rest[at + 2..];
+        let Some(open) = rest.find("](") else { break };
+        let tail = &rest[open + 2..];
+        let end = tail.find(')').unwrap_or(tail.len());
+        let url = tail[..end].split_whitespace().next().unwrap_or("");
+        out.push(url.trim_matches(['<', '>']).to_string());
+        rest = &tail[end..];
+    }
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("<img") {
+        let tag_start = from + at;
+        let tag_end = lower[tag_start..]
+            .find('>')
+            .map_or(lower.len(), |e| tag_start + e);
+        let tag = &text[tag_start..tag_end];
+        if let Some(s) = lower[tag_start..tag_end].find("src=") {
+            let v = &tag[s + 4..];
+            let quote = v.chars().next().filter(|c| *c == '"' || *c == '\'');
+            let url = match quote {
+                Some(q) => v[1..].split(q).next().unwrap_or(""),
+                None => v
+                    .split(|c: char| c.is_whitespace() || c == '>')
+                    .next()
+                    .unwrap_or(""),
+            };
+            out.push(url.to_string());
+        }
+        from = tag_end;
+    }
+    out.retain(|u| !u.is_empty());
+    out
 }
 
 pub trait Notifier {

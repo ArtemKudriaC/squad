@@ -41,6 +41,10 @@ pub trait Forge {
         }
         out
     }
+    /// The merge request's description and comments; `None` when the forge could not be read.
+    fn mr_review(&self, _repo: &str, _url: &str) -> Option<crate::ports::Review> {
+        None
+    }
     fn shipped_mr(&self, task_id: &str) -> Option<String>;
     fn shipped_mr_in(&self, _runs: &str, task_id: &str) -> Option<String> {
         self.shipped_mr(task_id)
@@ -76,6 +80,9 @@ impl Forge for InRuns<'_> {
     }
     fn mr_states(&self, asks: &[(String, String)], limit: usize) -> MrStates {
         self.inner.mr_states(asks, limit)
+    }
+    fn mr_review(&self, repo: &str, url: &str) -> Option<crate::ports::Review> {
+        self.inner.mr_review(repo, url)
     }
     fn shipped_mr(&self, task_id: &str) -> Option<String> {
         self.inner.shipped_mr_in(&self.runs, task_id)

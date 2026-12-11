@@ -50,6 +50,7 @@ fn defaults_are_the_recorded_values() {
             secrets: vec![],
             limits: Limits::default(),
             pass_command: Vec::new(),
+            review: Default::default(),
         }
     );
 }

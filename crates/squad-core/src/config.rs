@@ -15,6 +15,7 @@ pub struct Config {
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
+    pub review: Review,
     pub pass_command: Vec<String>,
 }
 
@@ -48,6 +49,22 @@ impl Default for Jail {
         Jail {
             on: true,
             hide: Vec::new(),
+        }
+    }
+}
+
+/// `spec.review`: the review loop of docs/engine.md. `loop_on` is `loop` in squad.yaml.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Review {
+    pub loop_on: bool,
+    pub max_rounds: u32,
+}
+
+impl Default for Review {
+    fn default() -> Self {
+        Review {
+            loop_on: false,
+            max_rounds: 2,
         }
     }
 }
@@ -245,6 +262,7 @@ impl Default for Config {
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
+            review: Review::default(),
             pass_command: Vec::new(),
         }
     }
@@ -911,6 +929,32 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                     }
                     if key.starts_with("watch.quiet") {
                         quiet_line = no;
+                    }
+                }
+            }
+            "review" => {
+                for (no, f, v) in fields(v, no, "spec.review")? {
+                    let at = format!("spec.review.{f}");
+                    let t = bare(v, no, &at)?;
+                    match f.as_str() {
+                        "loop" => match t.as_str() {
+                            "true" => cfg.review.loop_on = true,
+                            "false" => cfg.review.loop_on = false,
+                            _ => return fail(no, format!("{at} is {t}, not true or false")),
+                        },
+                        "maxRounds" => match t.parse::<u32>() {
+                            Ok(n)
+                                if (1..=5).contains(&n)
+                                    && t.bytes().all(|b| b.is_ascii_digit()) =>
+                            {
+                                cfg.review.max_rounds = n
+                            }
+                            _ => {
+                                let why = format!("{at} is {t}, not a whole number from 1 to 5");
+                                return fail(no, why);
+                            }
+                        },
+                        _ => return fail(no, format!("unknown key {at}")),
                     }
                 }
             }

@@ -1422,7 +1422,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
             )));
         }
         let now_iso = iso(self.clock.now());
-        let mut data = without(&w, &["finished", "mr_url", "hold", "until"]);
+        let mut data = without(
+            &w,
+            &["finished", "mr_url", "hold", "until", "review_rounds"],
+        );
         for (k, v) in [
             ("status", Value::str("queued")),
             ("prior_status", Value::str("done")),
@@ -2959,6 +2962,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         let runner = self.pipeline(p).worker;
         out.extend(ops.ship_held(p, runner.first().map_or("", String::as_str)));
+        let review = self.config_or_default(p).review;
+        if review.loop_on {
+            out.extend(self.review_pass(p, host.forge, review.max_rounds.into())?);
+        }
         out.extend(self.advance(p, host, ops)?);
         out.extend(self.schedules_due(p, now, ops)?);
         out.extend(self.wake_pass(p, ops)?);

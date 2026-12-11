@@ -77,6 +77,7 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
             secrets: vec![("TOKEN".into(), "keychain:p-token".into())],
             rust: true,
             pass_command: Vec::new(),
+            review: Default::default(),
             limits: Limits {
                 pass_seconds: 120.0,
                 quiet_ask_seconds: 600.0,
@@ -134,6 +135,22 @@ fn validate_names_the_line_and_reason_of_each_mistake() {
         (
             format!("{head}spec:\n  retries:\n    restartMax: 1.5\n"),
             "squad.yaml:5: spec.retries.restartMax is 1.5, not a whole number above 0",
+        ),
+        (
+            format!("{head}spec:\n  review:\n    x: 1\n"),
+            "squad.yaml:5: unknown key spec.review.x",
+        ),
+        (
+            format!("{head}spec:\n  review:\n    maxRounds: 0\n"),
+            "squad.yaml:5: spec.review.maxRounds is 0, not a whole number from 1 to 5",
+        ),
+        (
+            format!("{head}spec:\n  review:\n    maxRounds: 6\n"),
+            "squad.yaml:5: spec.review.maxRounds is 6, not a whole number from 1 to 5",
+        ),
+        (
+            format!("{head}spec:\n  review:\n    loop: yes\n"),
+            "squad.yaml:5: spec.review.loop is yes, not true or false",
         ),
         (
             "apiVersion: v1\nkind: Squad\n".into(),
@@ -661,4 +678,20 @@ fn every_existing_squad_yaml_keeps_its_secrets_as_one_reference() {
         cfg.secrets,
         vec![("TOKEN".into(), "keychain:p-token".into())]
     );
+}
+
+#[test]
+fn the_review_block_of_the_docs_parses_and_the_default_is_loop_off_two_rounds() {
+    let doc = include_str!("../../../docs/config.md");
+    let block = doc
+        .split("```yaml review\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let cfg = parse(block).unwrap();
+    assert_eq!((cfg.review.loop_on, cfg.review.max_rounds), (true, 2));
+    let off = parse("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: p\n").unwrap();
+    assert_eq!((off.review.loop_on, off.review.max_rounds), (false, 2));
 }

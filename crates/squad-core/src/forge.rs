@@ -26,6 +26,9 @@ impl Forge for Answered<'_> {
     fn mr_states(&self, _asks: &[(String, String)], _limit: usize) -> MrStates {
         MrStates::default()
     }
+    fn mr_review(&self, repo: &str, url: &str) -> Option<crate::ports::Review> {
+        self.inner.mr_review(repo, url)
+    }
     fn shipped_mr(&self, task_id: &str) -> Option<String> {
         self.inner.shipped_mr(task_id)
     }

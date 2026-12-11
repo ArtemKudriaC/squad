@@ -73,7 +73,7 @@ flowchart TB
 |---|---|
 | Owner | cards (Markdown with front matter), `squad.yaml`, `machine.yaml`, `chief-rules.yaml`, the CLI ([config.md](../config.md)) |
 | Coding agent | a process started by the worker; liveness through the lease hook and the session transcript |
-| Forge | `gh` or `glab` in the built-in pipeline; a `squad.adapter/v1` command otherwise ([adapter.v1](../schemas/adapter.v1.md)) |
+| Forge | `gh` or `glab` in the built-in pipeline (also read only: a merge request's comments, for the review loop); a `squad.adapter/v1` command otherwise ([adapter.v1](../schemas/adapter.v1.md)) |
 | A repo's own pipeline | run, verdict and ship commands and the files they exchange ([schemas](../schemas/)) |
 | Service manager | unit files written by `squad setup` ([config.md](../config.md#squad-setup-plan-and-apply)) |
 

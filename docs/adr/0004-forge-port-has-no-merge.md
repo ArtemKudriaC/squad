@@ -11,8 +11,8 @@ that squad runs.
 
 ## Decision
 
-The Forge port, which workers, pipelines and the queue use, has `open_merge_request` and `state`, and no merge
-method. A blueprint can add a wait, never grant a merge; an AI review node is advisory only
+The Forge port, which workers, pipelines and the queue use, has `open_merge_request`, `state` and the read-only `review` (comments, for the
+review loop), and no merge method. A blueprint can add a wait, never grant a merge; an AI review node is advisory only
 ([blueprint.md](../blueprint.md#human-gates)). A project may set every risk to `owner`.
 
 The one merge path is the owner's own decision: `squad decide <id> approve` on a waiting pull request merges it

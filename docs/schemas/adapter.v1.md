@@ -28,7 +28,9 @@ The op's own fields sit next to `contract`, `role` and `op`.
 | `mr-state` | `url`, `cwd` (optional: the repo directory) | `{"state": "open"\|"merged"\|"closed"\|null}`; `null` when the forge could not be read |
 | `mr-states` | `urls` (a list; no `cwd`: the urls can name several repos, so the adapter reads each forge from its url) | `{"states": {"<url>": "open"\|"merged"\|"closed"\|null}}`; a url left out counts as not read |
 
-squad reads only `state`. A card whose merge request answers `merged` counts as done.
+| `mr-review` | `url`, `cwd` | `{"description": text, "comments": [{"id", "author", "body", "path", "line", "at", "resolved"}]}`; only exit 2 (unknown op) makes squad read the forge with `gh` or `glab` itself; any other exit is no review |
+
+squad reads only `state` of the first two. A card whose merge request answers `merged` counts as done.
 
 The watch asks `mr-states` once per pass for every url it waits on. An adapter that answers it with exit 2 (an
 unknown op) gets one `mr-state` per url instead, each one counted in the budget (engine.md, Forge budget).
