@@ -19,6 +19,7 @@ All notable changes to this project are listed here. The format follows
 - `squad chief ask <text>` answers from squad's state and may draft messages to leads; `squad chief send <draft-id>` sends one through `squad tell`. `ask` alone never messages a lead.
 - The chief keeps goals (`squad chief goals`, owner only) and a short memory (`squad chief memory`), and `squad chief wake` is its heartbeat; a watch pass starts it when machine.yaml `spec.chief.wakeMinutes` is 15 or more. `spec.chief` also has `enabled`, `memory` and `timeoutSeconds`; `squad chief status` prints them. Off by default.
 - `squad commands --json` also lists squad's own commands an app may call, with `source: "squad"`.
+- `docs/integrations/app-contract.md` covers every command an app calls (arguments, `--json` shape, exit codes) and lists the files it may watch; `squad commands --json` also lists `unread`, `react`, `resolve`, `settle`, `snooze`, `schedule`, `sources` and `doctor`.
 - The `squad` binary: cards, workers, leases, the queue and its tick, the watch, status, config as code
   (`validate`, `plan`, `diff`, `apply`), `setup` and `doctor`.
 - `pipeline: builtin`: a repo with only a `squad.yaml` and its cards runs a card end to end, from the agent to a

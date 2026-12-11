@@ -57,8 +57,34 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     (
         "read",
-        "<project> <thread> <message>",
+        "<project> <thread> [<message>]",
         "Mark a thread read up to a message",
+    ),
+    (
+        "unread",
+        "<project> <thread> <message>",
+        "Mark a thread unread from a message on",
+    ),
+    (
+        "react",
+        "<project> <thread> <message> <👍|👎>",
+        "React to a message",
+    ),
+    ("resolve", "<project> <thread>", "Resolve a thread"),
+    (
+        "settle",
+        "<project> <thread>",
+        "Hide a thread's asks until something new arrives",
+    ),
+    (
+        "snooze",
+        "<project> <thread> [<until>]",
+        "Hide a thread from the owner's inbox until a time",
+    ),
+    (
+        "schedule",
+        "<project> add <when> <text> | list | rm <id>",
+        "Messages squad posts at a time",
     ),
     (
         "channel",
@@ -95,6 +121,8 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "<draft-id> [--json]",
         "Send a chief draft to its lead",
     ),
+    ("sources", "<project> --json", "Where a project's cards come from"),
+    ("doctor", "[--json]", "Check the machine file and installed jobs"),
     (
         "chief goals",
         "[<text> | --clear] [--json]",
