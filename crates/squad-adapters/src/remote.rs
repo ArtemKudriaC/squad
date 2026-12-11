@@ -86,7 +86,7 @@ pub fn local_path_flag(entry: &Allowed, argv: &[String]) -> Option<&'static str>
     })
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
             .bytes()

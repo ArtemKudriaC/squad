@@ -491,6 +491,11 @@ spec:
     maxPerHour: 6                   # 1 to 600, pushes per rolling hour; default 6
   coordinator:
     command: [claude, -p]           # the one-shot coordinator; the prompt is its last argument; default claude -p
+  remote:
+    host: squad.example.net         # send squad calls to the squad on this server over ssh; default none: squad runs here
+    user: squad                     # the login on the server; default the local user name
+    port: 22                        # 1 to 65535; default: ssh's own
+    identity: ~/.config/squad/device_ed25519   # the device key, made by squad pair; default as shown
 ```
 
 `spec.chief` sets the chief (docs/engine.md, Chief): `everyMinutes` is the pause between two passes of `squad chief`,
@@ -503,6 +508,15 @@ watch` pass then starts `squad chief wake` when the last heartbeat is older. `me
 `remember` lines and keeps `memory.md` out of the prompt. `timeoutSeconds` is the agent's time limit. A wrong value is
 refused with the file and line, like `everyMinutes`: `machine.yaml:<line>: spec.chief.wakeMinutes is 5, not 0 or a
 whole number from 15 to 1440`.
+
+`spec.remote` points this machine at a squad that runs on a server ([ADR-0011](adr/0011-remote-squad-over-ssh-with-paired-devices.md);
+the steps are under Run squad on a server below). With no `host` nothing changes: every command runs here, as before.
+`host` is a host name or address (letters, digits and `. - : _`), `user` a login name (letters, digits and `. _ -`),
+`identity` an absolute path or one starting with `~/`; none may start with `-` or hold a space or control character, so
+a value can never become an ssh option. `port` is a whole number from 1 to 65535. A wrong value or an unknown key is
+refused with the file and line, like every other key: `machine.yaml:<line>: spec.remote.port is 70000, not a whole
+number from 1 to 65535`. `squad setup` keeps the block when it rewrites machine.yaml. There is no environment variable
+for it.
 
 `spec.notify` is the owner channel of `squad watch` (docs/engine.md, Event wake). `command` runs once
 per push with `{text}` replaced by one line of at most 200 characters; with no `{text}` in it, the line goes on stdin.
@@ -693,6 +707,52 @@ FAIL squad-revive at login: last exit 1; see ~/src/acme/queue/log/squad-revive.l
 `--json` prints the same rows as a list of `{"name", "when", "status": "ok" | "fail", "what", "fix"}`; `fix` is
 `null` on an ok row. A config row has an empty `when` and its `file:line` as the name.
 
+## Run squad on a server
+
+Squad can run on one server that stays on when the laptop is closed, and the laptop drives it over `ssh`
+([ADR-0011](adr/0011-remote-squad-over-ssh-with-paired-devices.md)). The server holds all the state, the workers and
+the chief; the laptop holds none and forwards each call.
+
+On the server, once:
+
+1. Install squad (`cargo install --git <squad repository> squad-cli`) and the tools the workers use: `git`, `gh` or
+   `glab`, the `claude` CLI, and `bwrap` for the jail.
+2. Clone each repository the squad works on, and log in to Claude Code and to `gh` or `glab` as the user squad runs
+   as. Set `CLAUDE_CONFIG_DIR` for the workers (Agent state, above). The Claude Code login expires; renew it from a
+   machine with a browser.
+3. Run `squad setup` (then `squad apply`), so the watch and the chief run there by themselves.
+
+On the laptop:
+
+1. Run `squad pair <name>` (a name of `a-z`, `0-9` and `-`, such as `laptop`). It makes an ed25519 key at
+   `spec.remote.identity` the first time, never replaces an existing key, and prints one line:
+   `squad devices add laptop ssh-ed25519 AAAA...`.
+2. Paste that line on the server and run it. The server writes a forced-command line to `~/.ssh/authorized_keys`: the
+   key can run `squad remote-serve` and nothing else. `squad devices` lists the paired devices and `squad devices rm
+   <name>` unpairs one.
+3. Add the server to `~/.config/squad/machine.yaml`, under `spec:`; only `host` is needed (the example in machine.yaml
+   above shows every key):
+
+```text
+  remote:
+    host: squad.example.net
+```
+
+   Add it to the existing file, keeping its other keys. When there is no file yet, create it with exactly this content
+   (the first three lines, then the block above): `apiVersion: squad/v1`, `kind: Machine`, `spec:`.
+4. Let `ssh` trust the server's host key once, with the same user and port as `spec.remote`:
+   `ssh -i ~/.config/squad/device_ed25519 -p <port> <user>@<host>` (leave out `-p` when you set no port). Expect ssh to
+   ask whether to trust the host key, and answer yes; squad's forced command then refuses the login itself with
+   `squad: remote-serve: stdin is a terminal; send a request`, and that is correct: the key is now in
+   `~/.ssh/known_hosts`. Squad always runs ssh with `BatchMode=yes`, so it never asks a question itself.
+5. Run `squad status`. It prints the server's status. `squad remote` tells whether remote mode is on and whether the
+   device key exists.
+
+What forwards, what stays here and what is refused is in the
+[app contract](integrations/app-contract.md#remote-client). `squad --local <command>` runs a command on this machine
+without forwarding. Keep the device key and your own ssh key to the server where agents cannot use them: an agent that
+can use your own key has a shell on the server.
+
 ## Validation
 
 `squad validate`, `squad plan` and `squad apply` read the project's squad.yaml; `squad config` and `squad tick` read
@@ -741,6 +801,8 @@ machine.yaml errors:
 | a project path that does not exist | `machine.yaml:9: project acme: path ~/gone does not exist` |
 | a duplicate schedule | `machine.yaml:10: schedule drain is set twice (first at line 7)` |
 | a schedule with both or neither of every and at | `machine.yaml:7: schedule drain needs every or at, not both` |
+| a remote host that could pass an ssh option | `machine.yaml:7: spec.remote.host is "-oProxyCommand=x", not a host name or address of letters, digits and . - : _, not starting with -` |
+| a remote port out of range | `machine.yaml:7: spec.remote.port is 70000, not a whole number from 1 to 65535` |
 
 A token is any value that holds `glpat-`, `ghp_`, `gho_`, `ghs_`, `sk-ant-` or `xoxb-`. The core may not name a forge,
 so a forge's fine-grained token is not caught by this scan; keep it under `spec.secrets` as a reference.

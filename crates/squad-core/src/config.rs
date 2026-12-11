@@ -282,6 +282,84 @@ pub struct Machine {
     pub chief_notify: Vec<String>,
     pub chief_talk: ChiefTalk,
     pub wake: Wake,
+    pub remote: Remote,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Remote {
+    pub host: String,
+    pub user: String,
+    pub port: Option<u16>,
+    pub identity: String,
+}
+
+pub fn remote_host_ok(t: &str) -> bool {
+    (1..=253).contains(&t.len())
+        && !t.starts_with('-')
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-:_".contains(&b))
+}
+
+pub fn remote_user_ok(t: &str) -> bool {
+    (1..=64).contains(&t.len())
+        && !t.starts_with('-')
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+pub fn remote_identity_ok(t: &str) -> bool {
+    (t.starts_with('/') || t.starts_with("~/"))
+        && t.len() <= 1024
+        && !t.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn remote(v: Node, no: usize) -> Result<Remote, ConfigError> {
+    let mut r = Remote::default();
+    for (no, k, v) in fields(v, no, "spec.remote")? {
+        let what = format!("spec.remote.{k}");
+        let (t, ok, want) = match k.as_str() {
+            "host" => (
+                text_of(v, no, &what)?,
+                remote_host_ok as fn(&str) -> bool,
+                "a host name or address of letters, digits and . - : _, not starting with -",
+            ),
+            "user" => (
+                filled(v, no, &what)?,
+                remote_user_ok as fn(&str) -> bool,
+                "a name of letters, digits and . _ -, not starting with -",
+            ),
+            "identity" => (
+                filled(v, no, &what)?,
+                remote_identity_ok as fn(&str) -> bool,
+                "an absolute path or one starting with ~/, with no space or control character",
+            ),
+            "port" => {
+                let t = bare(v, no, &what)?;
+                let digits = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+                match t.parse::<u16>() {
+                    Ok(n) if digits && n > 0 => r.port = Some(n),
+                    _ => {
+                        let why = format!("{what} is {t}, not a whole number from 1 to 65535");
+                        return fail(no, why);
+                    }
+                }
+                continue;
+            }
+            _ => return fail(no, format!("unknown key {what}")),
+        };
+        if k == "host" && t.is_empty() {
+            continue;
+        }
+        if !ok(&t) {
+            return fail(no, format!("{what} is {t:?}, not {want}"));
+        }
+        match k.as_str() {
+            "host" => r.host = t,
+            "user" => r.user = t,
+            _ => r.identity = t,
+        }
+    }
+    Ok(r)
 }
 
 /// The chief's conversation, memory and heartbeat switches (`spec.chief` in machine.yaml).
@@ -1302,6 +1380,7 @@ fn machine(text: &str) -> Result<(Machine, Wake), ConfigError> {
             }
             "secrets" => m.secrets = secrets(v, no)?,
             "path" => m.path = filled(v, no, "spec.path")?,
+            "remote" => m.remote = remote(v, no)?,
             "chief" => {
                 for (no, k, v) in fields(v, no, "spec.chief")? {
                     match k.as_str() {
@@ -1687,6 +1766,22 @@ pub fn render_machine(m: &Machine) -> String {
     }
     if !m.path.is_empty() {
         o += &format!("  path: {}\n", quoted(&m.path));
+    }
+    let r = &m.remote;
+    if *r != Remote::default() {
+        o += "  remote:\n";
+        for (k, v) in [
+            ("host", &r.host),
+            ("user", &r.user),
+            ("identity", &r.identity),
+        ] {
+            if !v.is_empty() {
+                o += &format!("    {k}: {}\n", quoted(v));
+            }
+        }
+        if let Some(n) = r.port {
+            o += &format!("    port: {n}\n");
+        }
     }
     let t = &m.chief_talk;
     if m.chief_every.is_some() || !m.chief_notify.is_empty() || *t != ChiefTalk::default() {
