@@ -19,6 +19,7 @@ pub mod queue;
 pub mod result;
 pub mod run_info;
 pub mod schema;
+pub mod snapshot;
 pub mod sources;
 pub mod status;
 pub mod verdict;

@@ -171,3 +171,35 @@ it leaves for the lead (the project's `inbox` folder), not into a card file; the
 
 `<project>/cards/*.md` (live cards) and `<project>/cards/archive/*.md` (archived cards). Both are Markdown with the
 front matter above; re-run `squad card list <project> --all --json` on a change.
+
+## Snapshot: the first paint
+
+`squad snapshot --json` (the flag is required; there is no text form, and without it the command exits 2). It only
+reads, apart from the caches `squad status` itself refreshes. One JSON object:
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-12-03T12:00:00Z",
+  "machine": {"used": 0, "max": 4, "free": 4},
+  "leads": [{"project": "app", "session": "...", "alive": true, "asleep": false, "now": {"text": "reading the queue", "at": "..."},
+             "model": "opus", "effort": "high", "runner": null, "unread": 0, "waiting_on_owner": 0, "...": "as squad status --json"}],
+  "inbox": ["as squad status --json"],
+  "asks": ["as squad needs-you --json"],
+  "projects": [{
+    "project": "app",
+    "status": {"...": "as squad status app --json"},
+    "cards": [{"key": "low", "path": "app/cards/low.md", "fields": {"title": "Low one", "effort": "low", "jira": "APP-7"}}],
+    "queue": [{"project": "app", "key": "high", "priority": 5, "queued_at": "...", "blocker": {"kind": "", "text": ""}, "position": 1}],
+    "threads": [{"thread": "t1", "title": "hello lead", "unread": 1, "...": "as the board's thread rows"}]
+  }]
+}
+```
+
+- `projects` holds every initialized project folder (a `SQUAD.md` or `squad.yaml`), by name.
+- `cards` are the live cards only, without their bodies; read one card whole with `squad card show`.
+- `queue` is in the order the tick starts cards; `position` counts from 1. A key missing from `now` means no line.
+- Exit 0, or 1 when the state folder cannot be read.
+
+After the first paint, the app follows file changes under `.claude/squad/` (paths per command in this file) and
+re-runs `squad snapshot --json` when it needs a full refresh.
