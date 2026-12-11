@@ -40,3 +40,4 @@ All notable changes to this project are listed here. The format follows
 - `squad snapshot`, `squad status` and `squad needs-you` read each state file once per run (a cache behind the `Store` port) and parse JSON strings faster; on a copy of real state `snapshot` takes about 0.8 s instead of 1.2 s, `status --json` 0.27 s instead of 0.36 s.
 - `squad status` reads `journal-sync.json` once and takes its lock only when a worker's status, step or merge request changed, instead of one lock per worker.
 - `squad status <project>` and `squad snapshot` no longer rewrite `state.json` when only its `updated` time changed, so an app that watches the file does not loop.
+- `squad status` and `squad snapshot` check a live lead's login by reading only the last 64 KB of its session transcript, once per lead per command, instead of the whole file twice.
