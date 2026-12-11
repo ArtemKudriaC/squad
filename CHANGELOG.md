@@ -41,3 +41,4 @@ All notable changes to this project are listed here. The format follows
 - `squad status` reads `journal-sync.json` once and takes its lock only when a worker's status, step or merge request changed, instead of one lock per worker.
 - `squad status <project>` and `squad snapshot` no longer rewrite `state.json` when only its `updated` time changed, so an app that watches the file does not loop.
 - `squad status` and `squad snapshot` check a live lead's login by reading only the last 64 KB of its session transcript, once per lead per command, instead of the whole file twice.
+- Review loop: a watch pass reads at most 5 merge requests (the card read longest ago first), so many waiting cards no longer hold a pass for serial forge calls.

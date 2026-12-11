@@ -740,3 +740,36 @@ fn validate_refuses_zero_six_and_an_unknown_review_key() {
         );
     }
 }
+
+#[test]
+fn a_pass_makes_at_most_five_reads_and_the_rest_go_first_next_time() {
+    let w = World::new("cap");
+    for n in 0..6 {
+        let key = format!("more{n}");
+        put(
+            &w.dir,
+            &format!("p/cards/{key}.md"),
+            &format!("---\ntitle: {key}\nrepo: r\n---\nbody\n"),
+        );
+        put(
+            &w.dir,
+            &format!("p/workers/{key}.json"),
+            &format!(
+                r#"{{"key": "{key}", "repo": "r", "status": "waits_owner", "mr_url": "{URL}/{n}", "attempt": 1}}"#
+            ),
+        );
+    }
+    let forge = script(&[&[("r1", "x", true)]]);
+    w.pass(&forge);
+    assert_eq!(forge.reads.get(), 5, "seven waiting cards, five reads");
+    w.pass_after(1.0, &forge);
+    assert_eq!(forge.reads.get(), 7, "the two not yet read are read next");
+    w.pass_after(1.0, &forge);
+    assert_eq!(
+        forge.reads.get(),
+        7,
+        "all seven were read within five minutes"
+    );
+    w.pass_after(400.0, &forge);
+    assert_eq!(forge.reads.get(), 12, "five more, the longest unread first");
+}

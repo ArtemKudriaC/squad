@@ -578,7 +578,7 @@ does, so `bin/squad status` shows it. A start reserves the record (`running`, `r
 With `spec.review.loop: true` in the applied squad.yaml ([config](config.md#specreview-the-review-loop); off by default: a
 pass otherwise sends the forge only `mr-states`), each watch pass reads the merge request of a `waits_owner` worker (`Forge::mr_review`: an adapter
 `mr-review` op, and `gh` or `glab` from the repo folder when there is no adapter command or it answers exit 2), at most
-once per 300 s per card; the poll time is written before the read, so a failed read waits as long. Only collaborators'
+once per 300 s per card, and at most 5 reads in one pass (the card read longest ago first; the rest wait for the next pass); the poll time is written before the read, so a failed read waits as long. Only collaborators'
 comments count (not bots, not the signed-in forge user, not thread replies; the app contract has the exact rules).
 The last read is kept in `<project>/reviews/<key>.json`. An open comment not yet handed over starts a round: the
 worker's `review_rounds` is raised under its lock, then the comments go to `inbox/` as an untrusted, fenced,
