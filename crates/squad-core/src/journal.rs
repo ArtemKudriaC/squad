@@ -180,7 +180,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
         let _lock = self.store.lock(path)?;
         let mut data = fence::read(&self.store, path);
         change(&mut data)?;
-        self.store.write(path, dumps(&data, Some(1)).as_bytes())
+        let now = dumps(&data, Some(1));
+        // A file that already holds these bytes is not rewritten: each write ends in a full disk flush, and
+        // `squad status` calls this once per worker.
+        if self.store.read(path).is_ok_and(|b| b == now.as_bytes()) {
+            return Ok(());
+        }
+        self.store.write(path, now.as_bytes())
     }
 
     pub fn carded(&self, p: &str, k: &str) -> bool {
