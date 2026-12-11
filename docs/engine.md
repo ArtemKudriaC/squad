@@ -931,6 +931,11 @@ it in the background (`Lead::rouse`). `wait` does not run the gap pass, and the 
 mentions or a leading slash command; `crates/squad-cli/tests/lead_desk_rest.rs` compares each with the Python output
 in `tests/contract/lead-desk-*.json`.
 
+`squad snapshot --json` puts what an app paints on start into one read: `squad status --json` (machine, leads with
+their now line, model and effort, inbox), `asks` from `needs-you`, and per project its `status <p> --json`, its live
+cards' front matter, its queue in start order with a 1-based `position`, and its thread heads. It lists the launch
+agents once for all projects. On a state with 420 workers and 361 cards it takes about 1.2 s.
+
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
 `queue --json`, `decide`,
 `tell`, `propose`, `commands --json` and the board calls (the Cockpit compatibility notes, section 2). Those are

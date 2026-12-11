@@ -293,7 +293,18 @@ pub fn lead_with_asleep<S: Store, C: Clock>(e: &Engine<S, C>, p: &str, root: &Pa
     if e.lead_ref(p).0.is_empty() {
         return Value::Null;
     }
-    let mut lead = lead_of(e, p, &agents(root));
+    asleep_lead(e, p, &agents(root))
+}
+
+fn asleep_lead<S: Store, C: Clock>(
+    e: &Engine<S, C>,
+    p: &str,
+    listed: &Option<Vec<Value>>,
+) -> Value {
+    if e.lead_ref(p).0.is_empty() {
+        return Value::Null;
+    }
+    let mut lead = lead_of(e, p, listed);
     lead.set("asleep", Value::Bool(e.exists(&format!("{p}/lead.asleep"))));
     lead
 }
@@ -306,7 +317,14 @@ pub fn machine_cap() -> i64 {
 }
 
 pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) -> io::Result<Value> {
-    let listed = agents(root);
+    leads_with(e, state, &agents(root))
+}
+
+fn leads_with<S: Store, C: Clock>(
+    e: &Engine<S, C>,
+    state: &Path,
+    listed: &Option<Vec<Value>>,
+) -> io::Result<Value> {
     let revive = persistent();
     let mut out = Vec::new();
     let mut inbox = Vec::new();
@@ -321,7 +339,7 @@ pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) ->
         if !e.exists(&format!("{p}/SQUAD.md")) {
             continue;
         }
-        let ld = lead_of(e, &p, &listed);
+        let ld = lead_of(e, &p, listed);
         let mut row = Value::Obj(vec![("project".into(), Value::str(&p))]);
         for k in ["session", "kind", "alive", "since"] {
             row.set(k, get_or_null(&ld, k));
@@ -402,6 +420,37 @@ pub fn leads<S: Store, C: Clock>(e: &Engine<S, C>, root: &Path, state: &Path) ->
         ("leads".into(), Value::Arr(out)),
         ("inbox".into(), Value::Arr(inbox)),
     ]))
+}
+
+/// `squad snapshot`: everything an app paints on start, in one read. `leads` and `inbox` are `squad status --json`'s,
+/// `asks` is `squad needs-you --json`'s, and each project carries its `squad status <p> --json`, its cards, its queue
+/// in start order and its thread heads.
+pub fn snapshot<S: Store, C: Clock>(
+    e: &Engine<S, C>,
+    root: &Path,
+    state: &Path,
+    forge: &dyn squad_core::queue::Forge,
+) -> io::Result<Value> {
+    // One `agents` listing serves every lead: it starts a process, and a snapshot covers every project.
+    let listed = agents(root);
+    let mut all = leads_with(e, state, &listed)?;
+    all.set("asks", e.needs_you()?);
+    let mut projects = Vec::new();
+    for p in e.store.list("")? {
+        if !squad_core::slug(&p, 61) || !e.project_initialized(&p) {
+            continue;
+        }
+        let status = e.status(&p, forge, asleep_lead(e, &p, &listed))?;
+        projects.push(Value::Obj(vec![
+            ("project".into(), Value::str(&p)),
+            ("status".into(), status),
+            ("cards".into(), Value::Arr(e.cards_list(&p))),
+            ("queue".into(), Value::Arr(e.queue_in_order(&p))),
+            ("threads".into(), Value::Arr(e.thread_rows(&p)?)),
+        ]));
+    }
+    all.set("projects", Value::Arr(projects));
+    Ok(all)
 }
 
 pub fn leads_text<S: Store, C: Clock>(e: &Engine<S, C>, ls: &Value) -> String {

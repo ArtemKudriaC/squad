@@ -8,6 +8,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "[<project>] [--json]",
         "Projects, leads and workers",
     ),
+    (
+        "snapshot",
+        "--json",
+        "Every project, lead, card, queue, ask and thread head in one call",
+    ),
     ("queue", "[--json]", "The queue of every project"),
     (
         "queue move",

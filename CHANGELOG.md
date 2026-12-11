@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `squad snapshot --json`: every project, lead, card, queue, ask and thread head in one call, for an app's first paint.
 - `squad now <project> [<text>]`: a lead writes a one-line status of what it does now; `squad status --json` returns it as `now`.
 - `squad queue move <project> <key> --top|--before <key>|--after <key>` reorders a project's queue, and the tick starts cards in that order.
 - `squad update [--check] [--json] [--source <git url>]` installs the newest squad from its git repository.

@@ -56,6 +56,7 @@ fn main() -> ExitCode {
         Some("commands") => commands(),
         Some("card") => card::run(&a),
         Some("status") => status(&a),
+        Some("snapshot") if a.len() == 2 && a[1] == "--json" => snapshot(),
         Some("config") => config(&a),
         Some("show") => show_config(&a),
         Some("sources") => sources(&a),
@@ -84,7 +85,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>]"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
             );
             ExitCode::from(2)
         }
@@ -840,6 +841,33 @@ fn status(a: &[String]) -> ExitCode {
         println!("{}", board::status_text(&st));
     }
     ExitCode::SUCCESS
+}
+
+fn snapshot() -> ExitCode {
+    let Some(root) = state_root() else {
+        return no_root();
+    };
+    let state = root.join(STATE_DIR);
+    let engine = Engine {
+        store: FileStore::new(&state),
+        clock: SystemClock,
+        yaml: squad_adapters::yaml::node,
+    };
+    let forge = AdapterForge {
+        root: root.clone(),
+        command: None,
+        timeout: FORGE_TIMEOUT,
+    };
+    match board::snapshot(&engine, &root, &state, &forge) {
+        Ok(v) => {
+            println!("{}", dumps(&v, None));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("squad: snapshot: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn number(name: &str) -> Result<Option<f64>, ExitCode> {
