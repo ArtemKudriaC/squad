@@ -315,7 +315,7 @@ pub fn status(a: &[String]) -> ExitCode {
         let text = |t: Option<&str>| t.map_or(Value::Null, Value::str);
         let v = Value::Obj(vec![
             ("remote".into(), Value::Bool(on)),
-            ("host".into(), text(Some(r.host.as_str()).filter(|_| on))),
+            ("host".into(), text(on.then_some(r.host.as_str()))),
             ("user".into(), text(who.as_deref())),
             (
                 "port".into(),
