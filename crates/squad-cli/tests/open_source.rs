@@ -280,3 +280,71 @@ fn ci_runs_on_macos_and_linux_with_the_hygiene_and_acceptance_steps() {
         assert!(ci.contains(want), "ci.yml lacks {want}");
     }
 }
+
+// The environment names squad's code read when the rule below was written. A feature is switched in squad.yaml or
+// machine.yaml (CONTRIBUTING.md, "A feature is switched in YAML"), so this list only shrinks.
+const KNOWN_ENV: [&str; 36] = [
+    "SQUAD_ATTEMPT",
+    "SQUAD_BIN",
+    "SQUAD_BOOT_TIME",
+    "SQUAD_CHIEF_RULES",
+    "SQUAD_CLAUDE",
+    "SQUAD_DISPATCH",
+    "SQUAD_EFFORT",
+    "SQUAD_FORGE_BUDGET",
+    "SQUAD_FORGE_COMMAND",
+    "SQUAD_HEARTBEAT_MAX_SEC",
+    "SQUAD_KEY",
+    "SQUAD_LEASE_HOOK",
+    "SQUAD_LEASE_SEC",
+    "SQUAD_LIMIT_SEC",
+    "SQUAD_LISTEN_GRACE_SEC",
+    "SQUAD_LOAD_MAX",
+    "SQUAD_MACHINE",
+    "SQUAD_MAIN_HEALTH",
+    "SQUAD_MODEL",
+    "SQUAD_NOW",
+    "SQUAD_PASS_TIMEOUT_SEC",
+    "SQUAD_PID",
+    "SQUAD_PROJECT",
+    "SQUAD_REARM_SEC",
+    "SQUAD_ROLE",
+    "SQUAD_ROOT",
+    "SQUAD_SERVICE_COMMAND",
+    "SQUAD_SERVICE_MANAGER",
+    "SQUAD_THREAD",
+    "SQUAD_THREAD_ERR",
+    "SQUAD_TICK_SEC",
+    "SQUAD_UPDATE_SOURCE",
+    "SQUAD_WAIT_SEC",
+    "SQUAD_WATCH_SEC",
+    "SQUAD_WATCH_TIED",
+    "SQUAD_WATCH_UNTIL_PID",
+];
+
+#[test]
+fn a_new_feature_switch_is_a_yaml_key_not_an_environment_variable() {
+    let mut new = Vec::new();
+    for (path, text) in tracked_and_new_text_files() {
+        if !path.starts_with("crates/") || !path.contains("/src/") {
+            continue;
+        }
+        for part in text.split("\"SQUAD_").skip(1) {
+            let name: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            let name = format!("SQUAD_{name}");
+            if name.len() > 6
+                && part[name.len() - 6..].starts_with('"')
+                && !KNOWN_ENV.contains(&name.as_str())
+            {
+                new.push(format!("{path}: {name}"));
+            }
+        }
+    }
+    assert!(
+        new.is_empty(),
+        "ERROR: new environment switches: {new:?}\nFIX: switch the feature with a key in squad.yaml (per project) or machine.yaml (per machine), off or on by default as docs/config.md says\nREF: CONTRIBUTING.md, \"A feature is switched in YAML\""
+    );
+}
