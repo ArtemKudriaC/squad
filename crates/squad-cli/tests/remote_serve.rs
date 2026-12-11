@@ -129,6 +129,62 @@ fn a_read_runs_and_its_stdout_and_exit_code_come_back() {
 }
 
 #[test]
+fn with_no_root_set_the_call_runs_in_the_project_folder_machine_yaml_names() {
+    let h = world("root");
+    let ask = |argv: &[&str]| {
+        serve(
+            &h,
+            "laptop",
+            header(argv, false).as_bytes(),
+            &["SQUAD_ROOT="],
+        )
+    };
+    let machine = |projects: &str| {
+        fs::create_dir_all(h.join(".config/squad")).unwrap();
+        fs::write(
+            h.join(".config/squad/machine.yaml"),
+            format!("apiVersion: squad/v1\nkind: Machine\nspec:\n{projects}"),
+        )
+        .unwrap();
+    };
+    let lost = ask(&["status", "p", "--json"]);
+    assert_eq!(lost.status.code(), Some(1), "{}", text(&lost.stdout));
+
+    let b = h.join("b");
+    fs::create_dir_all(b.join(".claude/squad/q")).unwrap();
+    fs::write(b.join(".claude/squad/q/SQUAD.md"), "# q\n").unwrap();
+    machine(&format!(
+        "  projects:\n  - name: p\n    path: {}\n  - name: q\n    path: {}\n",
+        h.display(),
+        b.display()
+    ));
+    let o = ask(&["status", "p", "--json"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(parse(&text(&o.stdout)).is_ok(), "{}", text(&o.stdout));
+    let first = ask(&["tell", "q", "p"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    assert!(b.join(".claude/squad/q").read_dir().unwrap().count() > 1);
+    assert!(!h.join(".claude/squad/q").exists());
+
+    machine("  projects:\n  - name: p\n    path: /nonexistent-squad-path\n");
+    let gone = ask(&["status", "p", "--json"]);
+    assert_eq!(gone.status.code(), Some(1));
+    assert!(
+        text(&gone.stderr).contains("project p: path /nonexistent-squad-path"),
+        "{}",
+        text(&gone.stderr)
+    );
+    machine("  bogus: 1\n");
+    let bad = ask(&["status", "p", "--json"]);
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(
+        text(&bad.stderr).contains("machine.yaml"),
+        "{}",
+        text(&bad.stderr)
+    );
+}
+
+#[test]
 fn the_last_call_is_recorded_for_a_call_that_ran_and_not_for_a_refused_one() {
     let h = world("last");
     assert_eq!(last_call(&h), Value::Null);
