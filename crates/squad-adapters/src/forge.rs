@@ -389,7 +389,6 @@ impl Forge for CliForge {
                 let me = self.me(&host)?;
                 let mr = format!("projects/{}/merge_requests/{number}", encode(&path));
                 let description = s(&self.get(&host, &mr)?, "description");
-                // a Developer or better counts (access level 30); asked once per author, any failure drops the note
                 let mut access: Vec<(String, bool)> = Vec::new();
                 let mut comments = Vec::new();
                 for n in self.pages(&host, &format!("{mr}/notes?sort=asc"))? {
@@ -520,7 +519,6 @@ fn merge_request_of(url: &str) -> Result<(String, String, String), String> {
     let path = tail.split_once('/').map_or("", |(_, p)| p);
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    // the path becomes part of an API address: no empty segment, no `..`, no query or fragment
     if path
         .split('/')
         .any(|seg| seg.is_empty() || seg.contains("..") || seg.contains(['?', '#']))

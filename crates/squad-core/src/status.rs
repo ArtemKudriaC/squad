@@ -138,7 +138,6 @@ const NOW_MAX: usize = 200;
 
 impl<S: Store, C: Clock> Engine<S, C> {
     /// The lead's one-line "now" in `<p>/now.json`: whitespace (newlines too) collapses to single spaces,
-    /// the text is cut at 200 characters, an empty text clears the line (the command asks for that with `--clear`). Returns the stored line or null.
     pub fn set_now(&self, p: &str, text: &str) -> io::Result<Value> {
         if !slug(p, 61) || !self.store.is_dir(p) {
             return Err(io::Error::new(
@@ -164,7 +163,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(now)
     }
 
-    /// The project's line as `squad now <p>` prints it: `{"text","at"}`, or null. Changes nothing.
     pub fn get_now(&self, p: &str) -> io::Result<Value> {
         if !slug(p, 61) || !self.store.is_dir(p) {
             return Err(io::Error::new(

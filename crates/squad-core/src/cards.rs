@@ -170,9 +170,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .map(String::from)
     }
 
-    /// Whether the card has a worker record, in any status.
     pub fn card_has_worker(&self, p: &str, key: &str) -> bool {
-        self.worker_status(p, key).is_some()
+        !matches!(
+            self.worker_status(p, key).as_deref(),
+            None | Some("done" | "cancelled")
+        )
     }
 
     /// An edit waits while a worker runs: it read the card at launch.

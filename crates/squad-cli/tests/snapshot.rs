@@ -177,7 +177,7 @@ fn a_card_field_over_300_characters_is_named_in_long_and_left_out() {
     put(
         &root,
         "app/cards/c.md",
-        &format!("---\ntitle: C\nrepo: app\nedge: {edge}\ntests: {over}\n---\nbody\n"),
+        &format!("---\ntitle: {over}\nrepo: app\nedge: {edge}\ntests: {over}\n---\nbody\n"),
     );
     let out = squad(&root, &["snapshot", "--json"]);
     let _ = fs::remove_dir_all(&root);
@@ -190,6 +190,7 @@ fn a_card_field_over_300_characters_is_named_in_long_and_left_out() {
     let project = &arr(get(&s, &["projects"]))[0];
     let card = &arr(get(project, &["cards"]))[0];
     assert_eq!(get(card, &["fields", "edge"]), &Value::str(&edge));
+    assert_eq!(get(card, &["fields", "title"]), &Value::str(&over));
     assert!(card.get("fields").and_then(|f| f.get("tests")).is_none());
     assert_eq!(get(card, &["long"]), &Value::Arr(vec![Value::str("tests")]));
 }

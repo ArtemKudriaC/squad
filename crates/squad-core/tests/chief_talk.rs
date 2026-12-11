@@ -192,7 +192,6 @@ fn a_json_reply_gives_the_answer_and_the_valid_drafts() {
         r#"{"answer": " ok ", "drafts": [{"project": "app", "text": " go "}, {"project": "Bad Name", "text": "x"}, {"project": "app", "text": " "}, {"text": "no project"}]}"#,
     );
     assert_eq!(r.answer, "ok");
-    // an unreachable project is kept here and reported as dropped when the turn is stored
     assert_eq!(
         r.drafts,
         vec![

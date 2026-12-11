@@ -123,7 +123,6 @@ impl FileStore {
     }
 }
 
-/// The chief's files and a project's review cache hold private text: owner-only folders and files.
 fn private(path: &str) -> bool {
     let mut parts = path.split('/');
     parts.next() == Some("chief") || parts.next() == Some("reviews")
@@ -139,7 +138,6 @@ fn private_dir(dir: &Path) -> io::Result<()> {
 }
 
 impl FileStore {
-    /// The folders of a private path, each mode 0700.
     fn private_dirs(&self, path: &str) -> io::Result<()> {
         let f = self.root.join(path);
         let dir = f.parent().unwrap_or(Path::new("."));

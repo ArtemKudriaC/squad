@@ -633,7 +633,6 @@ fn update(a: &[String]) -> ExitCode {
             .ok()
             .filter(|s| !s.is_empty())
     });
-    // an agent may look for a new version at the default address, never install or pick another source
     if (named.is_some() || !check) && chief_ask::caller_is_agent(Path::new(""), Path::new("")) {
         eprintln!(
             "squad: update: an agent may only run squad update --check with the default source"
@@ -995,7 +994,6 @@ fn now(a: &[String]) -> ExitCode {
         Ok(e) => e,
         Err(code) => return code,
     };
-    // no text only reads the line; the one way to clear it is --clear
     let done = if clear || !text.trim().is_empty() {
         engine.set_now(&a[1], &text)
     } else {

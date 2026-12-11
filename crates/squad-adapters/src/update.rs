@@ -42,8 +42,6 @@ pub fn installed() -> Option<String> {
     (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
 }
 
-/// Accepts only an `https://` or `ssh://` address or `git@host:path`: never an option, a local path, a transport
-/// helper such as `ext::`, or text with white space or control characters.
 pub fn check_source(s: &str) -> Result<(), String> {
     let plain = !s.is_empty()
         && !s.starts_with('-')
@@ -70,7 +68,6 @@ pub fn check_source(s: &str) -> Result<(), String> {
     }
 }
 
-/// The newest commit on the source's default branch. On failure the error carries git's own message.
 pub fn latest(source: &str) -> Result<String, String> {
     check_source(source)?;
     let out = Command::new("git")

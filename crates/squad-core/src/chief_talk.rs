@@ -26,9 +26,7 @@ const COUNT: &str = "chief/turn.count";
 const GOALS: &str = "chief/goals.md";
 const MEMORY: &str = "chief/memory.md";
 const WOKE: &str = "chief/woke_at";
-/// A question is refused above this many characters.
 pub const MAX_QUESTION_CHARS: usize = 4000;
-/// A heartbeat's start mark counts for this many seconds when an agent runs `squad chief wake`.
 pub const WAKE_MARK_SECONDS: f64 = 60.0;
 /// The owner's goals are cut off here: a longer text is refused.
 pub const MAX_GOALS_CHARS: usize = 4000;
@@ -49,7 +47,6 @@ pub struct Reply {
     pub remember: Vec<String>,
 }
 
-/// Why a proposed draft was dropped.
 pub const NOT_REACHABLE: &str =
     "no project of that name has a SQUAD.md that names repos, so squad tell cannot reach it";
 
@@ -154,8 +151,6 @@ pub fn prompt(digest: &str, notes: &str, turns: &[Value], question: &str) -> Str
     out
 }
 
-/// Untrusted text that cannot close the data fence or forge a section of the prompt: a line that starts with `==`
-/// gets a space inside each `==`, and a backtick fence becomes quotes.
 pub fn neutral(s: &str) -> String {
     s.lines()
         .map(|l| {
@@ -179,7 +174,6 @@ pub fn plain(s: &str) -> String {
 
 const MARK: &str = "heartbeat";
 
-/// The start time of the last wake and whether the watch marked it as its own.
 fn woke(raw: &str) -> Option<(f64, bool)> {
     let mut l = raw.lines();
     let t = crate::epoch(l.next()?.trim())?;
@@ -233,7 +227,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Err(_) => self.chief_turns(usize::MAX).len() as u64,
         } + 1;
         let turn = format!("t{n}");
-        // only the owner's own question may write memory: a heartbeat turn is read from squad's files
         let notes: &[String] = if kind == "ask" { &reply.remember } else { &[] };
         let remembered = self.remember_locked(notes, &now, &turn)?;
         let remembered = Value::Arr(remembered.iter().map(|n| Value::str(n)).collect());
@@ -442,8 +435,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
     }
 
-    /// The heartbeat's claim, under one lock so two watch passes cannot both start a wake: when the last wake is
-    /// older than `minutes`, notes the start (marked as the watch's own) and returns true.
     pub fn chief_wake_claim(&self, minutes: f64) -> io::Result<bool> {
         let _lock = self.store.lock(LOCK)?;
         if !self.chief_wake_due(minutes) {
@@ -456,8 +447,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(true)
     }
 
-    /// Notes that a wake starts now, before the agent runs, so a failing agent is not retried every pass. An agent
-    /// caller passes only on the watch's own fresh mark, which this call spends: an agent cannot start a wake.
     pub fn chief_wake_begin(&self, agent: bool) -> io::Result<()> {
         let _lock = self.store.lock(LOCK)?;
         let now = self.clock.now();

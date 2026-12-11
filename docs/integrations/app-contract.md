@@ -42,7 +42,7 @@ a line says "not verified".
   variable `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set, or an ancestor process is
   `claude`. Then the actor is an agent (`desktop`, `lead-<p>`, `worker-<key>`). These commands refuse an agent with
   exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear` and `card rm`; `card edit` and
-  `card archive` too once the card has a worker record; `chief wake` except as the watch's own heartbeat; and
+  `card archive` too while the card's worker record can still move; `chief wake` except as the watch's own heartbeat; and
   `update` except `update --check` with the default source. The app must start `squad` without those variables, and
   not from inside a Claude Code process.
   This check is best effort: it reads process ancestry and Claude Code's environment variables, so a process that
@@ -289,7 +289,7 @@ reads, apart from the caches `squad status` itself refreshes. One JSON object:
 ```
 
 - `projects` holds every initialized project folder (a `SQUAD.md` or `squad.yaml`), by name.
-- `cards` are the live cards only, without their bodies. A field longer than 300 characters is left out of `fields`
+- `cards` are the live cards only, without their bodies. A field longer than 300 characters (never `title`) is left out of `fields`
   and its name is in the card's `long` list (`long` is there only when a field was left out). Read one card whole
   with `squad card show`.
 - There is no `projects[].threads`: the thread heads are `projects[].status.threads`, the same list `squad status <p>
@@ -356,8 +356,8 @@ squad card list <project> [--archived | --all] [--json]
 
 `--<field>` is any field above (`--not-verified` or `--not_verified`). Values are one line with no control character
 (a tab or an escape is refused). The plain (not `--json`) output of `list` and `show` strips terminal control characters.
-`rm` is the owner's: an agent caller exits 1. `edit` and `archive` exit 1 for an agent once the card has a worker record,
-in any status; without a record they stay open, since leads write cards.
+`rm` is the owner's: an agent caller exits 1. `edit` and `archive` exit 1 for an agent while the card has a worker
+record in any status but `done` and `cancelled`; otherwise they stay open, since leads write and rework cards.
 
 - `new` refuses a project that squad has not initialized (no `SQUAD.md`, `squad.yaml`, `cards/` or `workers/`), an
   invalid or taken key (a live card, an archived card, a worker record or an events log of that key), an unknown
@@ -831,7 +831,7 @@ can take a minute. `--json`:
 `wake --json` also has `"goals": true|false`, and `"dropped"` as `ask` does. With no goals set, `wake` still runs and
 prints `squad: chief: no goals set (squad chief goals "<text>"); the heartbeat has nothing to compare against` on stderr.
 An agent caller may run `wake` only as the watch's own heartbeat (the stamp in `woke_at` is marked and less than a
-minute old; it is spent by the run); the owner can always run it.
+minute old; it is spent by the run); the owner can always run it. The mark is a plain file, so this is best effort: an agent that writes it by hand can start a run.
 
 A quiet wake (empty answer, no usable draft) has `"turn": null`, `"answer": ""`, `"drafts": []`, `"quiet": true`
 and stores no turn. `remembered` lists the note texts added. `ask --json` also returns `"kind": "ask"` and
