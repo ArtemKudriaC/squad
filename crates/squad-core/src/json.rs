@@ -248,6 +248,15 @@ impl Parser<'_> {
         self.i += 1;
         let mut out: Vec<u8> = Vec::new();
         loop {
+            let start = self.i;
+            while self
+                .b
+                .get(self.i)
+                .is_some_and(|c| !matches!(c, b'"' | b'\\' | 0..=0x1f))
+            {
+                self.i += 1;
+            }
+            out.extend_from_slice(&self.b[start..self.i]);
             let Some(&c) = self.b.get(self.i) else {
                 return self.err("unterminated string");
             };
@@ -258,8 +267,7 @@ impl Parser<'_> {
                     let ch = self.escape()?;
                     out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 }
-                0..=0x1f => return self.err("invalid control character"),
-                _ => out.push(c),
+                _ => return self.err("invalid control character"),
             }
         }
     }
