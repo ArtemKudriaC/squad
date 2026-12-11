@@ -167,7 +167,12 @@ impl Parser<'_> {
             }
             self.ws();
             let item = self.value()?;
-            v.set(&k, item);
+            if let Value::Obj(m) = &mut v {
+                match m.iter_mut().find(|(have, _)| *have == k) {
+                    Some(slot) => slot.1 = item,
+                    None => m.push((k, item)),
+                }
+            }
             self.ws();
             if self.eat("}") {
                 return Ok(v);
@@ -255,6 +260,12 @@ impl Parser<'_> {
                 .is_some_and(|c| !matches!(c, b'"' | b'\\' | 0..=0x1f))
             {
                 self.i += 1;
+            }
+            if out.is_empty() && self.b.get(self.i) == Some(&b'"') {
+                self.i += 1;
+                return std::str::from_utf8(&self.b[start..self.i - 1])
+                    .map(String::from)
+                    .map_err(|e| e.to_string());
             }
             out.extend_from_slice(&self.b[start..self.i]);
             let Some(&c) = self.b.get(self.i) else {
