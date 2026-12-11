@@ -438,7 +438,7 @@ With no setting it reads. Output (always JSON, one line):
   rename. A change takes effect when the lead next starts; it does not restart a running one (not verified against a
   live lead).
 
-### `squad now <project> [<text>...]`
+### `squad now <project> [<text>... | --clear]`
 
 See [`squad now`](#squad-now).
 
@@ -465,14 +465,16 @@ channel refuses it (`<p> is a free channel with no lead to read inbox/; post in 
 The lead's one-line "what I do right now" status.
 
 ```
-squad now <project> [<text>...]
+squad now <project> [<text>... | --clear]
 ```
 
 - `<project>`: an existing project name. `<text>`: the rest of the arguments, joined with one space.
 - The text is trimmed, every run of whitespace (newlines and tabs too) becomes one space, and it is cut at 200
-  characters. An empty text (or none) clears the line.
-- Output (always JSON, one line): the stored line `{"text": "<string>", "at": "<UTC ISO time>"}`, or `null` after a clear.
-- Exit codes: 0 done; 1 unknown or invalid project, or a write failed; 2 no project given.
+  characters. No text (or only white space) prints the current line and changes nothing. `--clear` deletes the
+  line; `--clear` with a text is a usage error.
+- Output (always JSON, one line): the line `{"text": "<string>", "at": "<UTC ISO time>"}`, or `null` when there is none
+  or after a clear.
+- Exit codes: 0 done; 1 unknown or invalid project, or a write failed; 2 no project given, or `--clear` with a text.
 - Write: `<project>/now.json`, replaced atomically under the file's lock; a clear deletes the file.
 - Leads call it themselves after each step (the lead prompts and the generated SQUAD.md say so). Squad stops
   the line when the lead stops or falls asleep: `squad stop` and the sleep delete `now.json`.

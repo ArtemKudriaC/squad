@@ -94,7 +94,7 @@ fn main() -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text>] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json"
             );
             ExitCode::from(2)
         }
@@ -976,14 +976,31 @@ fn ask(a: &[String]) -> ExitCode {
 
 fn now(a: &[String]) -> ExitCode {
     if a.len() < 2 {
-        eprintln!("usage: squad now <project> [<text>]");
+        eprintln!("usage: squad now <project> [<text> | --clear]");
+        return ExitCode::from(2);
+    }
+    let clear = a[2..].iter().any(|x| x == "--clear");
+    let text = a[2..]
+        .iter()
+        .filter(|x| *x != "--clear")
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if clear && !text.trim().is_empty() {
+        eprintln!("usage: squad now <project> [<text> | --clear]");
         return ExitCode::from(2);
     }
     let (engine, _) = match state_engine() {
         Ok(e) => e,
         Err(code) => return code,
     };
-    match engine.set_now(&a[1], &a[2..].join(" ")) {
+    // no text only reads the line; the one way to clear it is --clear
+    let done = if clear || !text.trim().is_empty() {
+        engine.set_now(&a[1], &text)
+    } else {
+        engine.get_now(&a[1])
+    };
+    match done {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(Exit(format!("squad: now: {e}"))),
     }

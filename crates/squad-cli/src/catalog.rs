@@ -38,8 +38,8 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ("stop", "<project>", "Stop a project's lead"),
     (
         "now",
-        "<project> [<text>]",
-        "Set the lead's one-line status; empty text clears it",
+        "<project> [<text> | --clear]",
+        "Set the lead's one-line status; no text shows it, --clear clears it",
     ),
     (
         "model",

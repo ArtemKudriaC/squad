@@ -509,8 +509,9 @@ as `bin/squad gaps` did:
 - A sleeping lead (`lead.asleep`) is woken (`Lead::rouse`) once a worker record left running or queued, or a task reached
   its `inbox/`, after the lead fell asleep.
 
-The lead's "now" line: `squad now <p> [<text>]` stores one line in `<p>/now.json` (`{"text","at"}`, whitespace
-collapsed, cut at 200 characters, written under the file's lock; an empty text clears it). The lead prompts and the
+The lead's "now" line: `squad now <p> [<text> | --clear]` stores one line in `<p>/now.json` (`{"text","at"}`, whitespace
+collapsed, cut at 200 characters, written under the file's lock). `squad now <p>` with no text only prints the line
+(`{"text","at"}` or null) and changes nothing; `squad now <p> --clear` deletes it. The lead prompts and the
 SQUAD.md that `start` writes tell the lead to call it after each step. `status --json` returns it as `lead.now`
 (`status <p>`) and `leads[].now` (`status`) only while a line exists; `stop` and a lead falling asleep delete the file,
 and `status <p>` shows it only while the project has a lead. The engine sets no line itself: a worker's or a card's

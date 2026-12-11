@@ -90,11 +90,21 @@ fn now_cuts_a_long_line_at_200_characters() {
 }
 
 #[test]
-fn an_empty_text_clears_the_line() {
+fn only_clear_clears_the_line_and_no_text_shows_it() {
     let root = tmp("clear");
+    assert_eq!(json(&squad(&root, &["now", "p"])), Value::Null);
     squad(&root, &["now", "p", "busy"]);
     assert!(file(&root).exists());
-    assert_eq!(json(&squad(&root, &["now", "p", "  "])), Value::Null);
+    for args in [vec!["now", "p"], vec!["now", "p", "  "]] {
+        let v = json(&squad(&root, &args));
+        assert_eq!(v.get("text").and_then(Value::as_str), Some("busy"));
+        assert!(v.get("at").is_some());
+        assert!(file(&root).exists(), "{args:?} changed nothing");
+    }
+    let o = squad(&root, &["now", "p", "--clear", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(file(&root).exists());
+    assert_eq!(json(&squad(&root, &["now", "p", "--clear"])), Value::Null);
     assert!(!file(&root).exists());
     assert_eq!(json(&squad(&root, &["now", "p"])), Value::Null);
 }
