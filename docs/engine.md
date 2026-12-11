@@ -83,6 +83,10 @@ and a card moved next to itself. See [app-contract](integrations/app-contract.md
 `~/.ssh/authorized_keys`; `squad remote-serve --device <name>` is that line's command. It reads one JSON request on stdin, checks it against
 the allow-list (`ALLOWED` in `squad-adapters/src/remote.rs`), sets the caller to an agent when the request says so or the process's own check does (`ops::judge_caller_as`, read by the
 one `SystemOps::agent` check) and runs the same dispatch in the same process. `main` only wires them ([app contract](integrations/app-contract.md#remote-calls)).
+The client is `squad-adapters/src/forward.rs`: with `spec.remote.host` in machine.yaml, `main` first asks `forward::route`, which runs the system `ssh`
+for an allow-listed command (the same `ALLOWED` table, so both halves read one list), refuses an off-list one with the reason, and leaves
+`update`, `setup`, `doctor`, `pair`, `devices`, `remote`, `remote-serve`, `--version`, `--help` and `--local` to run here. `squad remote [--json]` reports whether remote mode is on and whether the device key exists. `squad pair <name> [--json]` makes the device key
+(`ssh-keygen`) and prints the `devices add` line for the server ([app contract](integrations/app-contract.md#remote-client)).
 `squad card new | edit | archive | rm | show | list <project> ...` writes and reads cards for an app
 ([app contract](integrations/app-contract.md)). The logic is `Engine::card_*` in `squad-core/src/cards.rs`; `main`
 only parses flags (`squad-cli/src/card.rs`). An archived card moves to `cards/archive/`, which no card listing reads

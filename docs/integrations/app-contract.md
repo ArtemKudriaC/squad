@@ -24,7 +24,7 @@ a line says "not verified".
 12. [Update squad](#update-squad)
 13. [Switches](#switches)
 14. [Files an app may watch](#files-an-app-may-watch)
-15. [Remote calls](#remote-calls): `devices`, `remote-serve`
+15. [Remote calls](#remote-calls): `devices`, `pair`, `remote`, `remote-serve`, the remote client
 16. [Not in v1](#not-in-v1)
 
 ## Conventions
@@ -42,7 +42,7 @@ a line says "not verified".
 - **Who is "the owner".** Squad decides by looking at the process: a call is the owner's unless an environment
   variable `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set, or an ancestor process is
   `claude`. Then the actor is an agent (`desktop`, `lead-<p>`, `worker-<key>`). These commands refuse an agent with
-  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear`, `devices add`, `devices rm` and `card rm`; `card edit` and
+  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear`, `devices add`, `devices rm`, `pair` and `card rm`; `card edit` and
   `card archive` too while the card's worker record can still move; `chief wake` except as the watch's own heartbeat; and
   `update` except `update --check` with the default source. The app must start `squad` without those variables, and
   not from inside a Claude Code process.
@@ -998,9 +998,9 @@ Not watchable in a useful way: `*.lock` (`<p>/run.lock`, `chief/talk.lock`, `chi
 ## Remote calls
 
 An app on one machine can drive a squad on another over `ssh` ([ADR-0011](../adr/0011-remote-squad-over-ssh-with-paired-devices.md)).
-This version has the server side: `squad devices` and `squad remote-serve`. The client side (`spec.remote` in
-machine.yaml, the forward, `squad pair`, `--local`) is not built yet: until it is, a client sends
-the request below to the forced command itself.
+The server side is `squad devices` and `squad remote-serve`; the client side is `spec.remote` in machine.yaml, the
+forward, `squad pair` and `--local`, described under Remote client below. An app on the laptop needs no transport of
+its own: it keeps calling the local `squad`.
 
 ### `squad devices [--json]`, `squad devices add <name> <public key>`, `squad devices rm <name>`
 
@@ -1097,8 +1097,81 @@ refused, so the server never reads a file the client named.
 
 Refused remotely, by default deny and by name: `update`, `setup`, `doctor`, `apply`, `plan`, `validate`, `diff`, `gc`,
 `work`, `watch`, `tick`, `run`, `lease`, `record`, `ship`, `end`, `evidence`, `verdict`, `intake`, `propose`, `chief` alone,
-`chief --once`, `chief wake`, `devices`, `pair`, `remote-serve`, `--local`. The table is not in `squad commands --json`:
+`chief --once`, `chief wake`, `devices`, `pair`, `remote`, `remote-serve`, `--local`. The table is not in `squad commands --json`:
 its entries have no field for it.
+
+### Remote client
+
+With `spec.remote.host` set in machine.yaml ([config.md](../config.md#machineyaml)), the local `squad` sends each
+allow-listed call to the server and relays its stdout, stderr and exit code unchanged. With no `host`, nothing here
+applies and squad behaves exactly as it did.
+
+**What forwards.** Every command in the allow-list table above. The CLI runs the system `ssh` once per call:
+
+```
+ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -i <identity> -o ControlMaster=auto -o ControlPersist=5m \
+    -o ControlPath=<dir>/%C [-p <port>] -- <user>@<host> squad-remote
+```
+
+`<user>` is `spec.remote.user`, else the local user name. The remote word `squad-remote` is fixed and ignored: the
+server's forced command runs `squad remote-serve`. The request goes on stdin: the one JSON line described under
+`remote-serve`, then, only when the call reads stdin (`--body-file -`), the caller's own stdin. `agent` is this
+process's own caller check (`Who is "the owner"` under Conventions), made before the call is sent. A new call reuses
+the open connection: `<dir>` is `~/.config/squad/ssh`, which squad creates with mode 0700 (and sets to 0700 when it
+exists with another mode). When that folder's path is longer than 46 characters, a Unix socket path might not fit, so
+squad leaves the three `Control` options out and each call logs in anew.
+
+**Local files.** `--body-file <path>` (also `--body-file=<path>`) is read on this machine and sent as `--body-file -`
+with the file's bytes after the header. A missing or unreadable file exits 1 with `squad: --body-file <path>: <why>`
+and nothing is sent. `post --attach <path>` names a file the server cannot read, so it exits 1 with one line that says
+so and points to `squad --local`; nothing is sent. Every other argument is sent as given.
+
+**What stays local.** `update`, `setup`, `doctor`, `pair`, `devices`, `remote` and `remote-serve` are the machine's own and
+never forward, and so do `--version`, `--help`, `-h` and `help` (they behave as without a host); `squad --local <args>` runs any command here without forwarding (`--local` is not part of the request).
+
+**What is refused.** A command that is not in the allow-list (`watch`, `work`, `apply`, `chief wake`, `run`, ...) does
+not run here, and does not go to the server either: it exits 1 with one line, `squad: <command> runs on the server;
+this machine forwards to <host>. Run it there, or use squad --local <command> to run it here`. Running it here would
+start a second watch or worker on a machine that holds none of the state; `--local` is the owner's explicit choice. A
+bare `squad` prints its usage as before. A command the server refuses (an agent and `card rm`, a removed device) gives
+the server's own exit code and message.
+
+**Exit codes.** The server's command's own code (0, 1, 2 or 3) comes back unchanged. When `ssh` itself fails (it exits
+255: the host is down, the key is refused, the host key is not trusted), squad keeps ssh's message, adds one line,
+`squad: could not reach <host> over ssh; use squad --local <command> to work on this machine`, and exits 255. A value in
+`spec.remote` that is wrong exits 1 with `machine.yaml:<line>: <reason>` before anything runs. `ssh` missing exits 1.
+
+### `squad remote [--json]`
+
+Local only, never forwarded, allowed for any caller (an app reads it to know which mode it is in). It reads machine.yaml
+and prints whether remote mode is on. Text, one line when off and two when on:
+
+```
+remote: on, squad@squad.example.net
+device key: present (~/.config/squad/device_ed25519)
+```
+
+`--json`: `{"remote": bool, "host": str|null, "user": str|null, "port": int|null, "identity": str, "paired": bool}`.
+`remote` is true when `spec.remote.host` is set (an empty `host:` counts as not set); `host` and `user` are null when it
+is off, and `user` is the configured one or the local user name; `port` is the configured port or null; `identity` is
+the resolved key path; `paired` is true when that key file exists. An invalid `spec.remote` exits 1 with the
+`machine.yaml:<line>: <reason>` message; a wrong shape exits 2.
+
+### `squad pair <name> [--json]`
+
+Run on the device by its owner, before `devices add` on the server. `name` is 1 to 32 characters of `a-z`, `0-9` and
+`-`. It makes an ed25519 key with `ssh-keygen -t ed25519 -N "" -C "" -f <identity>` at `spec.remote.identity` (default
+`~/.config/squad/device_ed25519`) when no file is there, with the key at mode 0600 and a new folder at mode 0700. An
+existing key is reused and never overwritten: the public half is read from `<identity>.pub`, or from `ssh-keygen -y`
+when that file is gone, and a key that is not ed25519 exits 1. It needs no `spec.remote.host`. Output, one line to paste on the server:
+
+```
+squad devices add laptop ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA...
+```
+
+`--json`: `{"name": str, "publicKey": "ssh-ed25519 <base64>", "command": str}`, where `command` is the line above. Exit 1
+with one line on stderr for a bad name, an agent caller (`squad: pair: only the owner pairs a device; an agent may
+not`) or a failing `ssh-keygen`; 2 for a wrong shape. `pair` never forwards and never arrives through `remote-serve`.
 
 ## Not in v1
 

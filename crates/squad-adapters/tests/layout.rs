@@ -1,7 +1,7 @@
 use squad_adapters::yaml::{lines, parse};
 use squad_core::config::{
     check_paths, parse_jobs, parse_machine, render_machine, ChiefTalk, Config, Limits, Machine,
-    Project, Schedule, Wake,
+    Project, Remote, Schedule, Wake,
 };
 use std::fs;
 use std::path::Path;
@@ -125,6 +125,12 @@ fn a_good_machine_yaml_parses() {
                 max_per_hour: 6,
                 coordinator: s(&["claude", "-p"]),
             },
+            remote: Remote {
+                host: "squad.example.net".into(),
+                user: "squad".into(),
+                port: Some(22),
+                identity: "~/.config/squad/device_ed25519".into(),
+            },
         }
     );
 }
@@ -204,6 +210,14 @@ fn bad_files() -> Vec<(String, String)> {
                 "{MA}  schedules:\n  - name: drain\n    every: 1h\n    at: \"01:00\"\n    command: x\n"
             )),
             "machine.yaml:7: schedule drain needs every or at, not both".into(),
+        ),
+        (
+            machine_err(&format!("{MA}  remote:\n    host: -oProxyCommand=x\n")),
+            "machine.yaml:7: spec.remote.host is \"-oProxyCommand=x\", not a host name or address of letters, digits and . - : _, not starting with -".into(),
+        ),
+        (
+            machine_err(&format!("{MA}  remote:\n    port: 70000\n")),
+            "machine.yaml:7: spec.remote.port is 70000, not a whole number from 1 to 65535".into(),
         ),
     ]
 }
