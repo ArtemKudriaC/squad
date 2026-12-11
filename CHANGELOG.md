@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- `squad commands --json` also lists squad's own commands an app may call, with `source: "squad"`.
 - The `squad` binary: cards, workers, leases, the queue and its tick, the watch, status, config as code
   (`validate`, `plan`, `diff`, `apply`), `setup` and `doctor`.
 - `pipeline: builtin`: a repo with only a `squad.yaml` and its cards runs a card end to end, from the agent to a

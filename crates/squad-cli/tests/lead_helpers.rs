@@ -1,5 +1,5 @@
 use squad_adapters::lead;
-use squad_core::json::{parse, Value};
+use squad_core::json::{dumps, parse, Value};
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -426,13 +426,56 @@ fn commands_lists_the_project_and_user_skill_and_command_folders_in_the_recorded
     assert_eq!(out.status.code(), Some(0));
     let got = parse(&String::from_utf8_lossy(&out.stdout)).unwrap();
     same_shape(&parse(s(&fixture("commands"), "stdout")).unwrap(), &got);
+    let Value::Arr(all) = &got else {
+        panic!("not a list")
+    };
+    let skills: Vec<Value> = all
+        .iter()
+        .filter(|c| {
+            obj(c)
+                .iter()
+                .any(|(k, v)| k == "source" && *v != Value::str("squad"))
+        })
+        .cloned()
+        .collect();
     assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
+        format!("{}\n", dumps(&Value::Arr(skills), None)),
         "[{\"name\": \"lead\", \"description\": \"Lead a squad\", \"argument_hint\": \"<project>\", \"source\": \"project\"}, \
 {\"name\": \"ship:now\", \"description\": \"Ship it now\", \"argument_hint\": \"\", \"source\": \"project\"}, \
 {\"name\": \"mine\", \"description\": \"My own\", \"argument_hint\": \"\", \"source\": \"user\"}]\n"
     );
-    assert_eq!(String::from_utf8_lossy(&none.stdout), "[]\n");
+    let squad_own = |v: &Value| -> Vec<String> {
+        let Value::Arr(a) = v else {
+            panic!("not a list")
+        };
+        a.iter()
+            .filter(|c| {
+                obj(c)
+                    .iter()
+                    .any(|(k, v)| k == "source" && *v == Value::str("squad"))
+            })
+            .map(|c| match obj(c).iter().find(|(k, _)| k == "name") {
+                Some((_, Value::Str(n))) => n.clone(),
+                _ => panic!("no name"),
+            })
+            .collect()
+    };
+    let own = squad_own(&parse(&String::from_utf8_lossy(&none.stdout)).unwrap());
+    assert_eq!(
+        own,
+        squad_own(&got),
+        "squad's own list does not depend on skills"
+    );
+    assert!(own.contains(&"status".to_string()), "{own:?}");
+    let main = include_str!("../src/main.rs");
+    let api = include_str!("../src/api.rs");
+    for name in &own {
+        let quoted = format!("\"{name}\"");
+        assert!(
+            main.contains(&quoted) || api.contains(&quoted),
+            "squad commands lists {name}, which the binary does not dispatch"
+        );
+    }
 }
 
 #[test]
@@ -516,10 +559,9 @@ fn commands_survives_a_symlink_loop_in_a_command_folder() {
     let out = squad(&root, &["commands", "--json"], "");
     let _ = fs::remove_dir_all(&root);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout),
-        "[{\"name\": \"a\", \"description\": \"A\", \"argument_hint\": \"\", \"source\": \"project\"}]\n"
-    );
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with(
+        "[{\"name\": \"a\", \"description\": \"A\", \"argument_hint\": \"\", \"source\": \"project\"}, {\"name\": \"status\""
+    ));
 }
 
 #[test]

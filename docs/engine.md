@@ -914,7 +914,7 @@ The lead desk's helpers answer as Python's do. `context <p> [--json]` gives squa
 SQUAD.md and LEAD.md at HEAD, the skill SQUAD.md names, memory.md without expired lines and secrets), cut to 24 KB.
 `propose <p> <slug> <title>` writes `<p>/proposals/<date>-<slug>.md`; a `lead-md-` or `squad-md-` slug takes the
 new file on stdin and puts a one-hunk diff in it. `commands --json` reads the project's and the user's skill and
-command folders, without plugins. `crates/squad-cli/tests/lead_helpers.rs` replays the output in
+command folders, without plugins, then squad's own commands an app may call (`source: "squad"`, listed in `crates/squad-cli/src/catalog.rs`; their arguments and output are in [app-contract.md](integrations/app-contract.md)). `crates/squad-cli/tests/lead_helpers.rs` replays the output in
 `tests/py/`, recorded once from the retired Python squad and kept as the oracle. A fake token the redaction cases need sits in a fixture as a placeholder,
 with its parts in the fixture's `fake` table; the test joins the parts at run time, so no file holds a token shape.
 
