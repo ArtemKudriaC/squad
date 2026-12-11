@@ -63,6 +63,8 @@ A channel is a free channel: a project with `channel: free` in its `SQUAD.md` an
 
 ### `squad channel <name> [--responder <project>] <instruction...>`
 
+`--responder=<project>` is accepted too. An instruction that starts with `--` is refused as an unknown option.
+
 Opens a channel. `--responder <project>` names the project whose lead answers an owner message that mentions nobody.
 The project must exist and have a lead (`repos:`). Without `--responder` the channel has none. Refuses (exit 1, one
 stderr line) when the channel exists, the instruction is empty, the project is unknown, or the caller is not the owner.
@@ -77,16 +79,21 @@ Changes the responder of an existing channel (`none` clears it). Owner only. Sam
 
 Reads the channel's settings. Exit 1 with one stderr line when `<name>` is not a channel. Output (JSON):
 `{"project": str, "channel": "free", "name": str|null, "responder": str|null, "members": [str]}`. `members` are
-`owner`, the responder's `lead-<project>`, then every actor and mentioned name in the channel's threads, in first-seen
-order, without duplicates. Example:
+`owner`, the responder's `lead-<project>`, then every actor and mentioned name in the channel's threads that is a known member today (an existing lead,
+`reviewer`, `ci`), in first-seen order, without duplicates. Example:
 `{"project": "team", "channel": "free", "name": null, "responder": "app", "members": ["owner", "lead-app", "lead-api"]}`.
 
 ### `squad post <channel> <thread|-> <text>`: routing
 
-- `@<project>` in the text is `@lead-<project>`: the message goes to that project's lead (`@lead-<project>` also works).
-  Several mentions: each mentioned lead gets it. The mention wins over the responder.
-- An owner message with no mention goes to the lead that last asked the owner in that thread, else to the channel's
-  responder. A channel with no responder refuses it, as before.
+- `@<project>` in a channel post is `@lead-<project>`: the message goes to that project's lead. It works only in a
+  free channel; elsewhere it is refused as an unknown member (`@lead-<project>` works everywhere). It is not a mention
+  inside a backtick span or a fenced block. Several mentions: each mentioned lead gets it. A mention wins over the
+  responder.
+- A name ends at a boundary. `@app_server`, `@aPP`, `@api/v2` and `@app2` are unknown names and are refused, while
+  `@api,` `@api.` `@api:` `(@api)` `@api?` still mention `api`.
+- A mention of a free channel (`@team2`) is refused as an unknown member.
+- An owner message that reaches no lead (no mention, or only `@reviewer`, `@ci`) goes to the lead that last asked the
+  owner in that thread, else to the channel's responder. With no responder it is refused (exit 1, nothing written).
 - An unknown `@name` is refused (exit 1, nothing written): a dropped mention would look like a delivered one.
 - A lead gets the message as a file in `.claude/squad/<lead project>/inbox/`, the path `squad tell` uses.
 - The result is the posted event plus `woke` (a list of strings, one per target) and, in a channel, `leads`: a list

@@ -45,6 +45,10 @@ impl Args {
     }
 
     fn opt(&mut self, name: &str) -> Result<Option<String>, String> {
+        let eq = format!("{name}=");
+        if let Some(i) = self.0.iter().position(|a| a.starts_with(&eq)) {
+            return Ok(Some(self.0.remove(i)[eq.len()..].to_string()));
+        }
         let Some(i) = self.0.iter().position(|a| a == name) else {
             return Ok(None);
         };

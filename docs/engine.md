@@ -944,9 +944,9 @@ the owner's reply that would rework a waiting decision, and the owner's message 
 A free channel (`squad channel <name> [--responder <project>] <instruction>`) may name a default responder: the
 `responder: <project>` line under `channel: free` in its `SQUAD.md`. `squad channel <name> --responder <project|none>`
 changes it, `squad channel <name>` prints its settings (`project`, `channel`, `name`, `responder`, `members`). In
-`post`, `@<project>` is `@lead-<project>`, and each mentioned lead gets the message through `deliver`, as a `tell`
+`post` to a free channel, `@<project>` (outside code) is `@lead-<project>`, and each mentioned lead gets the message through `deliver`, as a `tell`
 does. A message from the owner that mentions nobody goes to the lead that last asked the owner in that thread, else
-to the responder, else (no responder) is refused as before. An unknown `@name` is refused before any write. In a free
+to the responder, else (no responder) is refused as before; the same holds when it names only non-leads. A mention name ends at a word boundary, and a mention of another free channel is refused. The responder edit is an atomic write under the store lock. An unknown `@name` is refused before any write. In a free
 channel the post result also has `leads`, the leads that got the message.
 The owner's message to a project with no lead waits in the coordinator's `inbox/`; only a batch wake starts a coordinator (Event wake).
 

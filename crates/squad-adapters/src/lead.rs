@@ -1447,6 +1447,12 @@ impl Api for Lead {
         }
         let instruction = req.instruction.trim();
         let exists = self.has(p, "SQUAD.md");
+        if instruction.starts_with("--") {
+            return refused(format!(
+                "squad: channel: unknown option {}",
+                instruction.split(' ').next().unwrap_or("")
+            ));
+        }
         if exists && instruction.is_empty() && req.responder.is_none() {
             return self.channel_settings(p);
         }
@@ -1474,7 +1480,7 @@ impl Api for Lead {
             if !instruction.is_empty() {
                 return refused(format!("squad: #{p} exists"));
             }
-            let md = self.read(p, "SQUAD.md");
+            let md = self.read(p, "SQUAD.md"); // ponytail: read before the lock; two owner edits at once keep the later one.
             let Some((head, rest)) = md.split_once("channel: free\n") else {
                 return refused(format!("squad: #{p} is not a channel"));
             };
@@ -1485,11 +1491,12 @@ impl Api for Lead {
             let line = responder
                 .flatten()
                 .map_or(String::new(), |r| format!("responder: {r}\n"));
-            fs::write(
-                self.dir(p).join("SQUAD.md"),
-                format!("{head}channel: free\n{line}{rest}"),
-            )
-            .map_err(io)?;
+            let new = format!("{head}channel: free\n{line}{rest}");
+            {
+                let file = format!("{p}/SQUAD.md");
+                let _lock = self.engine.store.lock(&file).map_err(io)?;
+                self.engine.store.write(&file, new.as_bytes()).map_err(io)?;
+            }
             self.commit(&[self.rel(p, "SQUAD.md")], &format!("squad: {p} SQUAD.md"));
             return self.channel_settings(p);
         }

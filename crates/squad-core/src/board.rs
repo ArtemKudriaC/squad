@@ -19,8 +19,36 @@ fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-fn mention_names(said: &str) -> Vec<String> {
+/// Which chars of `said` sit in a backtick span or a fenced block.
+fn code_chars(cs: &[char]) -> Vec<bool> {
+    let mut code = vec![false; cs.len()];
+    let fence = |i: usize| cs[i..].starts_with(&['`', '`', '`']);
+    let mut i = 0;
+    while i < cs.len() {
+        if fence(i) {
+            let end = (i + 3..cs.len())
+                .find(|&j| fence(j))
+                .map_or(cs.len(), |j| j + 3);
+            code[i..end].iter_mut().for_each(|c| *c = true);
+            i = end;
+        } else if cs[i] == '`' {
+            let end = (i + 1..cs.len())
+                .find(|&j| cs[j] == '`')
+                .map_or(i + 1, |j| j + 1);
+            code[i..end].iter_mut().for_each(|c| *c = true);
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    code
+}
+
+/// The `@name` mentions of `said`, each with whether it sits in code. A name ends at a boundary: one followed by a
+/// letter, digit, `_` or `/` is a different, unknown token and is returned whole.
+fn mention_names(said: &str) -> Vec<(String, bool)> {
     let cs: Vec<char> = said.chars().collect();
+    let code = code_chars(&cs);
     let name_char = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     let mut out = Vec::new();
     let mut i = 0;
@@ -30,12 +58,18 @@ fn mention_names(said: &str) -> Vec<String> {
             .get(i + 1)
             .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
         if cs[i] == '@' && after_ok && first {
-            let len = cs[i + 1..]
+            let mut len = cs[i + 1..]
                 .iter()
                 .take(81)
                 .take_while(|c| name_char(**c))
                 .count();
-            out.push(cs[i + 1..i + 1 + len].iter().collect());
+            if cs.get(i + 1 + len).is_some_and(|c| word(*c) || *c == '/') {
+                len += cs[i + 1 + len..]
+                    .iter()
+                    .take_while(|c| word(**c) || matches!(**c, '-' | '/'))
+                    .count();
+            }
+            out.push((cs[i + 1..i + 1 + len].iter().collect(), code[i]));
             i += 1 + len;
         } else {
             i += 1;
@@ -169,10 +203,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
             "worker" => slug(rest, 81) && self.exists(&format!("{p}/cards/{rest}.md")),
             _ => matches!(name, "reviewer" | "ci"),
         };
-        if !ok && slug(name, 81) && self.exists(&format!("{name}/SQUAD.md")) {
-            // `@<project>` is `@lead-<project>`: the message reaches that project's lead.
-            return Some(format!("lead-{name}"));
-        }
         ok.then(|| name.to_string())
     }
 
@@ -199,7 +229,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 members.extend(strs(e.get("mentions")));
             }
         }
-        members.retain(|m| !m.is_empty() && m != "squad");
+        members.retain(|m| self.member(p, m).is_some());
         let mut seen = Vec::new();
         members.retain(|m| {
             let new = !seen.contains(m);
@@ -220,12 +250,26 @@ impl<S: Store, C: Clock> Engine<S, C> {
 
     fn mentions(&self, p: &str, said: &str) -> Result<Vec<String>, Exit> {
         let mut out: Vec<String> = Vec::new();
-        for name in mention_names(said) {
-            let Some(m) = self.member(p, &name) else {
-                return Err(Exit(format!(
-                    "squad: no member @{name} in #{p}: @you, @lead-<project>, @coordinator-<project>, \
-                     @worker-<card>, @reviewer, @ci"
-                )));
+        for (name, in_code) in mention_names(said) {
+            let m = match self.member(p, &name) {
+                Some(m) => m,
+                // In a free channel `@<project>` is `@lead-<project>`; a project in code is not a mention.
+                None if self.free_channel(p)
+                    && slug(&name, 81)
+                    && self.exists(&format!("{name}/SQUAD.md"))
+                    && !self.free_channel(&name) =>
+                {
+                    if in_code {
+                        continue;
+                    }
+                    format!("lead-{name}")
+                }
+                None => {
+                    return Err(Exit(format!(
+                        "squad: no member @{name} in #{p}: @you, @lead-<project>, @coordinator-<project>, \
+                         @worker-<card>, @reviewer, @ci"
+                    )))
+                }
             };
             if !out.contains(&m) {
                 out.push(m);
@@ -326,7 +370,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .cloned()
             .collect();
         let desk = who.split('-').next() == Some("desktop");
-        if (who == "owner" || desk) && to.is_empty() {
+        // In a free channel a message with no lead to reach (no mention, or only @reviewer, @ci, another channel)
+        // goes to the responder.
+        let no_lead = if self.free_channel(p) {
+            !to.iter().any(|m| {
+                m.strip_prefix("lead-")
+                    .is_some_and(|q| !self.free_channel(q))
+            })
+        } else {
+            to.is_empty()
+        };
+        if (who == "owner" || desk) && no_lead {
             let asked = self
                 .events(p, t)
                 .into_iter()
