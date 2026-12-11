@@ -389,37 +389,57 @@ impl Forge for CliForge {
                 let me = self.me(&host)?;
                 let mr = format!("projects/{}/merge_requests/{number}", encode(&path));
                 let description = s(&self.get(&host, &mr)?, "description");
-                let comments = self
-                    .pages(&host, &format!("{mr}/notes?sort=asc"))?
-                    .iter()
-                    .filter(|n| !matches!(n.get("system"), Some(Value::Bool(true))))
-                    .filter(|n| {
-                        let who = n.get("author").cloned().unwrap_or(Value::Null);
-                        let name = s(&who, "username");
-                        let bot = matches!(who.get("bot"), Some(Value::Bool(true)))
-                            || name.ends_with("_bot")
-                            || name.contains("_bot_");
-                        !bot && name != me
-                    })
-                    .map(|n| {
-                        let pos = n.get("position").cloned().unwrap_or(Value::Null);
-                        ReviewComment {
-                            id: id(n, "n"),
-                            author: sub(n, "author", "username"),
-                            body: s(n, "body"),
-                            path: s(&pos, "new_path"),
-                            line: line(&pos),
-                            at: s(n, "created_at"),
-                            resolved: matches!(n.get("resolved"), Some(Value::Bool(true))),
+                // a Developer or better counts (access level 30); asked once per author, any failure drops the note
+                let mut access: Vec<(String, bool)> = Vec::new();
+                let mut comments = Vec::new();
+                for n in self.pages(&host, &format!("{mr}/notes?sort=asc"))? {
+                    if matches!(n.get("system"), Some(Value::Bool(true))) {
+                        continue;
+                    }
+                    let who = n.get("author").cloned().unwrap_or(Value::Null);
+                    let name = s(&who, "username");
+                    let bot = matches!(who.get("bot"), Some(Value::Bool(true)))
+                        || name.ends_with("_bot")
+                        || name.contains("_bot_");
+                    if bot || name == me {
+                        continue;
+                    }
+                    let user = match who.get("id") {
+                        Some(Value::Num(u)) => format!("{u}"),
+                        _ => continue,
+                    };
+                    let member = match access.iter().find(|(k, _)| *k == user) {
+                        Some((_, m)) => *m,
+                        None => {
+                            let q = format!("projects/{}/members/all/{user}", encode(&path));
+                            let m = self.get(&host, &q).is_ok_and(|v| {
+                                v.get("access_level").and_then(Value::as_f64).unwrap_or(0.0) >= 30.0
+                            });
+                            access.push((user, m));
+                            m
                         }
-                    })
-                    .collect();
+                    };
+                    if !member {
+                        continue;
+                    }
+                    let pos = n.get("position").cloned().unwrap_or(Value::Null);
+                    comments.push(ReviewComment {
+                        id: id(&n, "n"),
+                        author: sub(&n, "author", "username"),
+                        body: s(&n, "body"),
+                        path: s(&pos, "new_path"),
+                        line: line(&pos),
+                        at: s(&n, "created_at"),
+                        resolved: matches!(n.get("resolved"), Some(Value::Bool(true))),
+                    });
+                }
                 Ok(Review::new(description, comments))
             }
             Kind::Github => {
                 let (host, path, number) = merge_request_of(url)?;
                 let me = self.me(&host)?;
-                let pull = format!("repos/{path}/pulls/{number}");
+                let rest = path.split('/').map(encode).collect::<Vec<_>>().join("/");
+                let pull = format!("repos/{rest}/pulls/{number}");
                 let description = s(&self.get(&host, &pull)?, "body");
                 let resolved = self.resolved_threads(&host, &path, &number)?;
                 // Only a collaborator's own words count: not a bot, not the signed-in user (the lead's replies),
@@ -436,7 +456,7 @@ impl Forge for CliForge {
                 };
                 let mut comments = Vec::new();
                 for (kind, tag) in [("pulls", "r"), ("issues", "i")] {
-                    let query = format!("repos/{path}/{kind}/{number}/comments");
+                    let query = format!("repos/{rest}/{kind}/{number}/comments");
                     for c in self.pages(&host, &query)?.iter().filter(|c| counts(c)) {
                         let id = id(c, tag);
                         comments.push(ReviewComment {
@@ -500,6 +520,15 @@ fn merge_request_of(url: &str) -> Result<(String, String, String), String> {
     let path = tail.split_once('/').map_or("", |(_, p)| p);
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
+    // the path becomes part of an API address: no empty segment, no `..`, no query or fragment
+    if path
+        .split('/')
+        .any(|seg| seg.is_empty() || seg.contains("..") || seg.contains(['?', '#']))
+    {
+        return Err(format!(
+            "{url}: the project path is not a plain owner/repo path"
+        ));
+    }
     Ok((host, path.to_string(), rest[..digits].to_string()))
 }
 

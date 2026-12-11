@@ -154,14 +154,22 @@ fn a_url_with_a_suffix_works_and_a_number_that_is_not_digits_is_refused() {
 const GL: &str = r#"case "$*" in
 *" user"*) echo '{"username": "lead"}';;
 *merge_requests/9/notes*) cat <<'J'
-[{"id": 5, "system": true, "body": "added 1 commit", "author": {"username": "rev"}},
- {"id": 6, "system": false, "resolved": true, "body": "done", "author": {"username": "rev"}, "created_at": "t1", "position": {"new_path": "a.rs", "new_line": 3}},
- {"id": 7, "system": false, "resolved": false, "body": "still wrong", "author": {"username": "owner"}, "created_at": "t2"},
- {"id": 8, "system": false, "body": "my reply", "author": {"username": "lead"}},
- {"id": 9, "system": false, "body": "token", "author": {"username": "project_12_bot_ab12"}},
- {"id": 10, "system": false, "body": "flagged", "author": {"username": "svc", "bot": true}}]
+[{"id": 5, "system": true, "body": "added 1 commit", "author": {"id": 1, "username": "rev"}},
+ {"id": 6, "system": false, "resolved": true, "body": "done", "author": {"id": 1, "username": "rev"}, "created_at": "t1", "position": {"new_path": "a.rs", "new_line": 3}},
+ {"id": 7, "system": false, "resolved": false, "body": "still wrong", "author": {"id": 2, "username": "owner"}, "created_at": "t2"},
+ {"id": 8, "system": false, "body": "my reply", "author": {"id": 3, "username": "lead"}},
+ {"id": 9, "system": false, "body": "token", "author": {"id": 4, "username": "project_12_bot_ab12"}},
+ {"id": 10, "system": false, "body": "flagged", "author": {"id": 5, "username": "svc", "bot": true}},
+ {"id": 11, "system": false, "body": "from a reporter", "author": {"id": 6, "username": "reporter"}},
+ {"id": 12, "system": false, "body": "from a stranger", "author": {"id": 7, "username": "stranger"}},
+ {"id": 13, "system": false, "body": "no id", "author": {"username": "noid"}},
+ {"id": 14, "system": false, "body": "again", "author": {"id": 1, "username": "rev"}}]
 J
 ;;
+*members/all/1*) echo '{"access_level": 30}';;
+*members/all/2*) echo '{"access_level": 50}';;
+*members/all/6*) echo '{"access_level": 20}';;
+*members/all/7*) echo '404 Not Found' >&2; exit 1;;
 *merge_requests/9*) cat <<'J'
 {"description": "Body ![x](/uploads/x.png)"}
 J
@@ -189,13 +197,37 @@ fn gitlab_reads_notes_through_glab_and_skips_system_notes_bots_and_the_signed_in
             .iter()
             .map(|c| (c.id.as_str(), c.resolved, c.path.as_str(), c.line))
             .collect();
-        assert_eq!(rows, [("n6", true, "a.rs", 3), ("n7", false, "", 0)]);
-        assert_eq!(r.images, ["/uploads/x.png"]);
+        assert_eq!(
+            rows,
+            [
+                ("n6", true, "a.rs", 3),
+                ("n7", false, "", 0),
+                ("n14", false, "", 0)
+            ],
+            "a Developer or better only; a reporter, a stranger and a failed lookup are dropped"
+        );
+        assert!(
+            r.images.is_empty(),
+            "a relative link is not kept: {:?}",
+            r.images
+        );
     }
     let calls = fs::read_to_string(dir.join("calls.log")).unwrap();
     assert!(
         calls.contains("projects/Team%2FApp/merge_requests/9"),
         "{calls}"
+    );
+    assert!(
+        calls.contains("projects/Team%2FApp/members/all/1"),
+        "{calls}"
+    );
+    let asked = calls
+        .lines()
+        .filter(|l| l.contains("members/all/1"))
+        .count();
+    assert_eq!(
+        asked, 2,
+        "once per author and read (two reads here): {calls}"
     );
 }
 
@@ -216,6 +248,49 @@ fn a_failing_tool_is_an_error_not_an_empty_review() {
 #[test]
 fn image_links_finds_markdown_and_html_images_only() {
     let text = "[a link](https://x.example/page) ![a](u1 \"title\") <IMG alt=x SRC='u2'> <img src=u3> ![](<u4>)";
-    assert_eq!(image_links(text), ["u1", "u4", "u2", "u3"]);
+    assert_eq!(image_links(text), Vec::<String>::new(), "none is https");
+    let text = "[a link](https://x.example/page) ![a](https://u1 \"title\") <IMG alt=x SRC='https://u2'> <img src=https://u3> ![](<https://u4>)";
+    assert_eq!(
+        image_links(text),
+        ["https://u1", "https://u4", "https://u2", "https://u3"]
+    );
     assert!(image_links("plain ![ broken").is_empty());
+}
+
+#[test]
+fn only_https_image_links_are_kept() {
+    let text = "![a](http://h/a.png) ![b](file:///etc/passwd) ![c](/uploads/c.png) ![d](data:text/html,x) <img src='//h/e.png'> ![f](https://h/f.png) ![g](https://)";
+    assert_eq!(image_links(text), ["https://h/f.png"]);
+}
+
+#[test]
+fn a_github_path_is_encoded_per_segment_and_a_path_that_could_climb_is_refused() {
+    let (dir, path) = stub("path", "gh", GH);
+    let forge = CliForge {
+        dir: dir.clone(),
+        kind: Kind::Github,
+        path,
+    };
+    for bad in [
+        "https://forge.example/team/../x/pull/7",
+        "https://forge.example/team/app?x=1/pull/7",
+        "https://forge.example/team/app#f/pull/7",
+        "https://forge.example/team//app/pull/7",
+        "https://forge.example/pull/7",
+    ] {
+        let e = forge.review("app", bad);
+        assert!(e.is_err(), "{bad}");
+    }
+    assert!(
+        !dir.join("calls.log").exists()
+            || !fs::read_to_string(dir.join("calls.log"))
+                .unwrap()
+                .contains("pulls"),
+        "no call went out for a refused path"
+    );
+    forge
+        .review("app", "https://forge.example/te am/ap p/pull/7")
+        .unwrap();
+    let calls = fs::read_to_string(dir.join("calls.log")).unwrap();
+    assert!(calls.contains("repos/te%20am/ap%20p/pulls/7"), "{calls}");
 }

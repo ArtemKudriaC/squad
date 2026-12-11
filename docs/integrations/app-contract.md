@@ -856,9 +856,9 @@ Whose comments count:
   and that are not a reply in a thread (`in_reply_to_id`). A thread's `resolved` comes from one GraphQL query of
   `reviewThreads` (the first 100 threads); a general comment has no thread and is never resolved.
 - GitLab: notes that are not system notes, whose author is not a bot (`bot` true, or a username ending in `_bot` or
-  containing `_bot_`) and is not the signed-in `glab` user. GitLab project membership is not checked: the notes API
-  does not give it, so a non-member who can comment on the merge request is counted. A note is resolved when GitLab
-  says so.
+  containing `_bot_`) and is not the signed-in `glab` user, and whose author has access level 30 (Developer) or more
+  in the project, read once per author from `projects/<id>/members/all/<user id>` (inherited members count). When
+  that lookup fails, the note is dropped. A note is resolved when GitLab says so.
 - Pages: 100 comments a page, at most 10 pages (1000) of each kind, oldest first.
 
 A comment that is open (not resolved) and not yet handed to the lead starts a round: squad writes the comments to the
