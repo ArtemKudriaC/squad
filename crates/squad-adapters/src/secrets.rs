@@ -182,3 +182,59 @@ pub fn secret_kinds(body: &str) -> Vec<&'static str> {
         .map(|(k, _)| k)
         .collect()
 }
+
+pub fn scrub(text: &str) -> String {
+    let removed = "[secret removed]";
+    let line = |l: &str| {
+        if secret_kinds(l).is_empty() {
+            return l.to_string();
+        }
+        let words: Vec<&str> = l
+            .split(' ')
+            .map(|w| match secret_kinds(w).is_empty() {
+                true => w,
+                false => removed,
+            })
+            .collect();
+        let words = words.join(" ");
+        match secret_kinds(&words).is_empty() {
+            true => words,
+            false => removed.to_string(),
+        }
+    };
+    let mut inside = false;
+    let mut out = Vec::new();
+    for l in text.split('\n') {
+        let was = inside;
+        if l.contains("-----BEGIN ") {
+            inside = true;
+        }
+        if inside && l.contains("-----END ") {
+            inside = false;
+        }
+        if !was {
+            out.push(line(l));
+        }
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scrub;
+
+    #[test]
+    fn a_key_block_goes_whole_and_the_text_around_it_stays() {
+        let head = concat!("-----BEG", "IN PRIVATE KEY-----");
+        let tail = concat!("-----E", "ND PRIVATE KEY-----");
+        let said = format!(
+            "before\n{head}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nBKcwggSjAgEAAoIBAQC7\n{tail}\nafter"
+        );
+        assert_eq!(scrub(&said), "before\n[secret removed]\nafter");
+        let open = format!("before\n{head}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC");
+        assert_eq!(scrub(&open), "before\n[secret removed]");
+        let one = format!("{head} MIIEvQIB {tail}\nafter");
+        assert_eq!(scrub(&one), "[secret removed]\nafter");
+        assert_eq!(scrub("plain\ntext"), "plain\ntext");
+    }
+}

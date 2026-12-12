@@ -570,3 +570,62 @@ fn an_owner_request_passes_from_a_plain_environment_and_an_agent_environment_sta
     assert!(owner.status.success(), "{}", text(&owner.stderr));
     assert!(!card(&h, "c1").exists());
 }
+
+fn lead_since(o: &Output) -> Value {
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v = parse(&text(&o.stdout)).unwrap();
+    let Some(Value::Arr(leads)) = v.get("leads") else {
+        panic!("{}", text(&o.stdout))
+    };
+    let lead = leads
+        .iter()
+        .find(|l| l.get("project").and_then(Value::as_str) == Some("p"))
+        .unwrap_or_else(|| panic!("{}", text(&o.stdout)));
+    lead.get("since").cloned().unwrap_or(Value::Null)
+}
+
+#[test]
+fn spec_path_in_machine_yaml_is_the_path_the_call_runs_with() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = world("path");
+    fs::write(h.join(".claude/squad/p/lead.id"), "sid1\n").unwrap();
+    let tools = h.join("tools");
+    fs::create_dir_all(&tools).unwrap();
+    let claude = tools.join("claude");
+    fs::write(
+        &claude,
+        "#!/bin/sh\necho '[{\"id\": \"sid1\", \"pid\": 1, \"startedAt\": 1796299200000}]'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    let machine = |path: &str| {
+        fs::create_dir_all(h.join(".config/squad")).unwrap();
+        fs::write(
+            h.join(".config/squad/machine.yaml"),
+            format!(
+                "apiVersion: squad/v1\nkind: Machine\nspec:\n{path}  projects:\n  - name: p\n    path: {}\n",
+                h.display()
+            ),
+        )
+        .unwrap();
+    };
+    let ask = || {
+        serve(
+            &h,
+            "laptop",
+            header(&["status", "--json"], false).as_bytes(),
+            &["SQUAD_ROOT="],
+        )
+    };
+    machine("");
+    assert_eq!(lead_since(&ask()), Value::Null);
+    machine(&format!("  path: {}\n", tools.display()));
+    assert_eq!(lead_since(&ask()), Value::str("2026-12-03T12:00:00Z"));
+    let pinned = serve(
+        &h,
+        "laptop",
+        header(&["status", "--json"], false).as_bytes(),
+        &[],
+    );
+    assert_eq!(lead_since(&pinned), Value::str("2026-12-03T12:00:00Z"));
+}

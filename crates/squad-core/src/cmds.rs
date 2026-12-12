@@ -1747,14 +1747,27 @@ impl<S: Store, C: Clock> Engine<S, C> {
         ]))
     }
 
-    pub fn unread(&self, p: &str) -> io::Result<Vec<String>> {
+    pub fn inbox_files(&self, p: &str) -> io::Result<Vec<(String, bool)>> {
         let seen = self.text_of(&format!("{p}/inbox/.read"));
         let seen: Vec<&str> = seen.split_whitespace().collect();
         Ok(self
             .store
             .list(&format!("{p}/inbox"))?
             .into_iter()
-            .filter(|f| f.ends_with(".md") && !seen.contains(&f.as_str()))
+            .filter(|f| f.ends_with(".md"))
+            .map(|f| {
+                let read = seen.contains(&f.as_str());
+                (f, read)
+            })
+            .collect())
+    }
+
+    pub fn unread(&self, p: &str) -> io::Result<Vec<String>> {
+        Ok(self
+            .inbox_files(p)?
+            .into_iter()
+            .filter(|(_, read)| !read)
+            .map(|(f, _)| f)
             .collect())
     }
 
