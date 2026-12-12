@@ -13,6 +13,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const CI_POLL: Duration = Duration::from_secs(10);
+const MAX_LINES: u64 = 200;
+const MAX_FILES: u64 = 10;
 pub const DEFAULT_HOLD: [&str; 23] = [
     ".gitlab-ci.yml",
     ".gitlab/**",
@@ -129,7 +131,6 @@ pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<Shipped,
     let mut shipped = json("SHIPPED.json");
     let commit = field(&shipped, "commit");
     let target = field(&shipped, "target");
-    let wt = dir.join("worktree");
     let run = Run {
         p,
         run_id,
@@ -137,17 +138,10 @@ pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<Shipped,
         commit: &commit,
         target: &target,
         dir: &dir,
+        repo: None,
+        risk: None,
     };
-    let held = match decide(&engine, root, &run, path) {
-        Err(why) => Some(why),
-        Ok((rules, gate)) => match ci_wait(&gate, &rules, &wt, &url, &commit) {
-            Some(why) => Some(why),
-            None => gate
-                .merge(&wt, &url, &commit)
-                .err()
-                .map(|e| format!("the merge failed: {e}")),
-        },
-    };
+    let held = merge_check(&engine, root, &run, &url, path);
     shipped.set(
         "merge_state",
         Value::str(if held.is_none() { "merged" } else { "held" }),
@@ -163,13 +157,65 @@ pub fn ship(root: &Path, p: &str, run_id: &str, path: &OsStr) -> Result<Shipped,
     Ok(Shipped { url, held })
 }
 
-struct Run<'a> {
-    p: &'a str,
-    run_id: &'a str,
-    overall: &'a str,
-    commit: &'a str,
-    target: &'a str,
-    dir: &'a Path,
+pub(crate) struct Run<'a> {
+    pub p: &'a str,
+    pub run_id: &'a str,
+    pub overall: &'a str,
+    pub commit: &'a str,
+    pub target: &'a str,
+    pub dir: &'a Path,
+    pub repo: Option<&'a str>,
+    pub risk: Option<&'a str>,
+}
+
+pub(crate) fn merge_check(
+    engine: &Engine<FileStore, SystemClock>,
+    root: &Path,
+    run: &Run,
+    url: &str,
+    path: &OsStr,
+) -> Option<String> {
+    let wt = run.dir.join("worktree");
+    match decide(engine, root, run, path) {
+        Err(why) => Some(why),
+        Ok((rules, gate)) => match ci_wait(&gate, &rules, &wt, url, run.commit) {
+            Some(why) => Some(why),
+            None => gate
+                .merge(&wt, url, run.commit)
+                .err()
+                .map(|e| format!("the merge failed: {e}")),
+        },
+    }
+}
+
+pub fn risk_by_code(verdict: &Value, lines: u64, files: u64) -> (&'static str, String) {
+    let overall = verdict.get("overall").and_then(Value::as_str).unwrap_or("");
+    if let Some(Value::Arr(cs)) = verdict.get("criteria") {
+        for c in cs {
+            let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+            if g("status") != "MET" {
+                let name = g("name");
+                return ("high", format!("high: criterion {name} is {}", g("status")));
+            }
+        }
+    }
+    if Overall::parse(overall) != Some(Overall::Met) {
+        return ("high", format!("high: the verdict is {overall:?}, not met"));
+    }
+    match (lines > MAX_LINES, files > MAX_FILES) {
+        (false, false) => (
+            "low",
+            format!("low: {lines} changed lines in {files} files"),
+        ),
+        (true, _) => (
+            "medium",
+            format!("medium: {lines} changed lines, above {MAX_LINES}"),
+        ),
+        (_, true) => (
+            "medium",
+            format!("medium: {files} changed files, above {MAX_FILES}"),
+        ),
+    }
 }
 
 fn decide(
@@ -179,7 +225,10 @@ fn decide(
     path: &OsStr,
 ) -> Result<(MergeRules, Gate), String> {
     let (p, overall, wt) = (run.p, run.overall, run.dir.join("worktree"));
-    let repo = repo_of(engine, p, run.run_id)?;
+    let repo = match run.repo {
+        Some(r) => r.to_string(),
+        None => repo_of(engine, p, run.run_id)?,
+    };
     let file = root
         .join(STATE_DIR)
         .join(p)
@@ -227,7 +276,10 @@ fn decide(
             return Err(format!("{name} is a held path ({g})"));
         }
     }
-    let risk = risk_of(&fs::read_to_string(run.dir.join("STATE.md")).unwrap_or_default());
+    let risk = match run.risk {
+        Some(r) => r.to_string(),
+        None => risk_of(&fs::read_to_string(run.dir.join("STATE.md")).unwrap_or_default()),
+    };
     let rank = |r: &str| RISKS.iter().position(|x| *x == r);
     if rank(&risk) > rank(&rules.max_risk) {
         return Err(format!(

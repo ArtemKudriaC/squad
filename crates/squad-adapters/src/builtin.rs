@@ -1,5 +1,6 @@
 use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::evidence::{self, RepoChecks, TIMED_OUT};
+use crate::ship::{merge_check, risk_by_code, Run};
 use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
@@ -423,6 +424,10 @@ impl Worker<'_> {
             Some((end, why)) => return Ok((end, vec![("reason", Value::Str(why))])),
             None => return Err("the verdict has no overall".into()),
         }
+        let risk = cfg.ship_merge.then(|| {
+            let (lines, files) = changed_size(wt);
+            risk_by_code(&verdict, lines, files)
+        });
         let sections = cfg.ship_sections.then(|| {
             let stat = git(wt, &["show", "--stat", "--format=", "HEAD"]).unwrap_or_default();
             pr_sections(&Pr {
@@ -433,6 +438,7 @@ impl Worker<'_> {
                 summary: summary.as_deref(),
                 stat: &last_lines(&stat, TAIL_LINES),
                 rounds,
+                risk: risk.as_ref().map(|r| r.1.as_str()),
             })
         });
         let body = match (sections, test.as_str()) {
@@ -446,7 +452,7 @@ impl Worker<'_> {
                 card.body
             ),
         };
-        self.ship(wt, branch, title, &body, run)
+        self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)))
     }
 
     /// The repo file's checks for this card's repo: `Err` is a file that is unusable (the card fails before
@@ -589,6 +595,7 @@ impl Worker<'_> {
         title: &str,
         body: &str,
         run: &Path,
+        merge: Option<((&str, String), Value)>,
     ) -> Result<End, String> {
         let sha = git(wt, &["rev-parse", "HEAD"])?.trim().to_string();
         let stop = |why: String| Ok(("verified", vec![("reason", Value::Str(why))]));
@@ -626,7 +633,7 @@ impl Worker<'_> {
         let Some(url) = url else {
             return stop(format!("ship stopped: {forge} printed no pull request URL"));
         };
-        let shipped = Value::Obj(vec![
+        let mut shipped = Value::Obj(vec![
             ("schema".into(), Value::str("squad.shipped/v1")),
             ("task_id".into(), Value::str(&self.task)),
             ("branch".into(), Value::str(branch)),
@@ -634,16 +641,73 @@ impl Worker<'_> {
             ("ts".into(), Value::str(&iso(wall_now()))),
             ("mr_url".into(), Value::str(&url)),
         ]);
+        let mut fields = vec![("mr_url", Value::str(&url))];
+        let mut reason = format!("opened {url}");
+        if let Some(((level, why), verdict)) = &merge {
+            let target = default_branch(wt);
+            for (k, v) in [
+                ("risk", *level),
+                ("risk_why", why.as_str()),
+                ("target", target.as_str()),
+            ] {
+                shipped.set(k, Value::str(v));
+            }
+            fields.push(("risk", Value::str(level)));
+            fields.push(("risk_why", Value::str(why)));
+            let overall = verdict.get("overall").and_then(Value::as_str).unwrap_or("");
+            let held = match target.is_empty() {
+                true => Some("origin has no default branch (no origin/HEAD), so the changed paths are unknown".to_string()),
+                false => merge_check(
+                    &self.engine,
+                    self.root,
+                    &Run {
+                        p: self.p,
+                        run_id: &self.task,
+                        overall,
+                        commit: &sha,
+                        target: &target,
+                        dir: run,
+                        repo: None,
+                        risk: Some(level),
+                    },
+                    &url,
+                    &env::var_os("PATH").unwrap_or_default(),
+                ),
+            };
+            shipped.set(
+                "merge_state",
+                Value::str(if held.is_none() { "merged" } else { "held" }),
+            );
+            shipped.set("merge_why", Value::str(held.as_deref().unwrap_or("")));
+            reason = match held {
+                None => format!("merged {url} by squad rules ({why})"),
+                Some(w) => format!("opened {url}, not merged: {w} ({why})"),
+            };
+        }
         fs::write(run.join("SHIPPED.json"), dumps(&shipped, Some(1)))
             .map_err(|e| format!("SHIPPED.json: {e}"))?;
-        Ok((
-            "waits_owner",
-            vec![
-                ("mr_url", Value::str(&url)),
-                ("reason", Value::Str(format!("opened {url}"))),
-            ],
-        ))
+        fields.push(("reason", Value::Str(reason)));
+        Ok(("waits_owner", fields))
     }
+}
+
+fn changed_size(wt: &Path) -> (u64, u64) {
+    let out = git(wt, &["show", "--numstat", "--format=", "HEAD"]).unwrap_or_default();
+    out.lines().fold((0, 0), |(lines, files), l| {
+        let n: Vec<&str> = l.split('\t').collect();
+        let num = |s: &str| s.parse::<u64>().unwrap_or(1_000_000);
+        (
+            lines + num(n[0]) + n.get(1).map_or(0, |s| num(s)),
+            files + 1,
+        )
+    })
+}
+
+fn default_branch(wt: &Path) -> String {
+    git(wt, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        .ok()
+        .and_then(|b| b.trim().strip_prefix("origin/").map(String::from))
+        .unwrap_or_default()
 }
 
 /// What one pass of the checks found: the criteria, a fix-round message when something is red, and why
@@ -714,6 +778,7 @@ struct Pr<'a> {
     summary: Option<&'a str>,
     stat: &'a str,
     rounds: u32,
+    risk: Option<&'a str>,
 }
 
 /// The pull request body of `spec.ship.body: sections`, assembled from run facts with no model call.
@@ -764,8 +829,9 @@ fn pr_sections(pr: &Pr) -> String {
     if !risks.is_empty() {
         out += &format!("## Risks / what to watch\n\n{}\n\n", risks.join("\n"));
     }
+    let risk = pr.risk.map_or(String::new(), |r| format!("- Risk: {r}\n"));
     out + &format!(
-        "## Details\n\n- Task: `{}`\n- Card: `{}`\n- Fix rounds used: {}\n- Files changed:\n\n```\n{}\n```\n",
+        "## Details\n\n- Task: `{}`\n- Card: `{}`\n- Fix rounds used: {}\n{risk}- Files changed:\n\n```\n{}\n```\n",
         pr.task, pr.key, pr.rounds, pr.stat
     )
 }

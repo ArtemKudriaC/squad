@@ -398,6 +398,44 @@ it is empty or "nothing named"; with none, the heading is left out. "Details" ha
 rounds used and the `git diff --stat` summary. Any other value is an error with its line, for example
 `squad.yaml:10: spec.ship.body is long, not default or sections`.
 
+`spec.ship.merge: rules` lets the built-in pipeline merge its own pull request under the repo file's `merge:` rules
+([Merge rules](#merge-rules-when-squad-ship-merges-by-itself)). The default `off` keeps today's behaviour: open the
+pull request and wait for the owner. Any other value is an error with its line, for example
+`squad.yaml:10: spec.ship.merge is always, not off or rules`.
+
+```yaml builtin-merge
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: blog
+spec:
+  pipeline: builtin
+  repos: [blog]
+  test:
+    steps: repo
+  ship:
+    body: sections
+    merge: rules                    # default off
+```
+
+With it on, squad works out the run's risk by code, not from the worker's word, once the verdict passes:
+
+- `high`: any criterion is not `MET` (a `not-verified` one, for example no test command or no repo check list) or
+  the verdict is not `met`;
+- `low`: every criterion is `MET` and the commit changes at most 200 lines (added plus deleted) in at most 10 files;
+  a binary file counts as over the limit;
+- `medium`: everything else.
+
+The risk and its one-line reason (`medium: 312 changed lines, above 200`) go to `risk` and `risk_why` in the worker
+record and in `SHIPPED.json`, and to a `- Risk:` line in the pull request body's Details when `spec.ship.body:
+sections` is on. When the pull request is open squad then applies the same checks as `squad ship`, in the same order,
+with that risk standing for `## risk` ([engine](engine.md#cli)): the repo file's `merge:` block (none: nothing
+merges), the verdict, `owners`, `hold`, `max_risk`, CI, then the merge. `SHIPPED.json` gets `target`, `merge_state`
+(`merged` or `held`) and `merge_why`. The card ends `waits_owner` either way: the reason is
+`merged <url> by squad rules (<risk reason>)` or `opened <url>, not merged: <why> (<risk reason>)`, and the watch
+closes a merged card as it does any merged pull request. A checkout with no `origin/HEAD` merges nothing, because the
+changed paths cannot be checked.
+
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 
 1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from
@@ -438,7 +476,7 @@ The card ends in one of these states, with its reason:
 | `queued`, `hold: limit` | claude exited non-zero, its output says the account's usage limit was hit (`hit your <word> limit`), and the worktree is as it was before claude started | `the usage limit before any work; it starts again after <until>`; `until` holds the time; the worker exits 75 |
 
 The worker log `<state>/<project>/logs/<key>.worker.log` ends with one line `squad work: <key>: <end>: <reason>`.
-The built-in pipeline writes no other run file and has no forge adapter yet: squad does not see the merge, so the
+Apart from `risk`, `target`, `merge_state` and `merge_why` in `SHIPPED.json` under `spec.ship.merge: rules`, the built-in pipeline writes no other run file and has no forge adapter yet: squad does not see the merge, so the
 owner ends the card with `squad end <project> <key> complete`.
 
 `squad setup` offers it: each chosen project that is a git checkout with no `.claude/squad` folder gets

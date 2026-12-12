@@ -73,6 +73,7 @@ fn a_good_squad_yaml_parses() {
             test_fix_rounds: 0,
             test_steps: false,
             ship_sections: false,
+            ship_merge: false,
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits {
                 starts_per_week: 30.0,
