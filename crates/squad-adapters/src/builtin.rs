@@ -134,6 +134,7 @@ impl Worker<'_> {
         let card = Card::parse(&self.engine.text_of(&card_file))
             .ok_or_else(|| format!("no card {card_file} with front matter"))?;
         let cfg = self.engine.config(p).map_err(|e| e.to_string())?;
+        let src = self.checkout(&card, &cfg)?;
         let (jc, a) = match self.engine.applied(p).map_err(|e| e.to_string())? {
             Some((text, _)) => (
                 squad_core::config::jail(crate::yaml::node, &text).map_err(|e| e.to_string())?,
@@ -151,9 +152,9 @@ impl Worker<'_> {
         let prefix = match &jailer {
             Some(b) => {
                 let home = PathBuf::from(env::var_os("HOME").unwrap_or_default());
-                let hidden: Vec<PathBuf> = jail::tracked(self.root, &jc.hide)?
+                let hidden: Vec<PathBuf> = jail::tracked(&src, &jc.hide)?
                     .into_iter()
-                    .map(|f| self.root.join(f))
+                    .map(|f| src.join(f))
                     .collect();
                 let scope = jail::Scope {
                     home: &home,
@@ -169,7 +170,7 @@ impl Worker<'_> {
         };
         let (wt, branch) = (run.join("worktree"), format!("squad/{}", self.task));
         let wt_s = wt.to_string_lossy().into_owned();
-        let base = match git(self.root, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
+        let base = match git(&src, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
             Ok(_) => "origin/HEAD",
             Err(_) => "HEAD",
         };
@@ -179,7 +180,7 @@ impl Worker<'_> {
             if lean {
                 add.insert(2, "--no-checkout");
             }
-            git(self.root, &add).map_err(|e| format!("git worktree add failed: {e}"))?;
+            git(&src, &add).map_err(|e| format!("git worktree add failed: {e}"))?;
             if lean {
                 git(&wt, &["reset", "-q"])?;
                 let files = jail::tracked(&wt, &jc.hide)?;
@@ -197,22 +198,21 @@ impl Worker<'_> {
             }
         }
         eprintln!("{}", jail::note(key, jailer.as_deref()));
-        let end = self.in_worktree(&wt, &branch, &card, prefix, &cfg, &run);
+        let end = self.in_worktree(&src, &wt, &branch, &card, prefix, &cfg, &run);
         if end.is_ok() {
-            let _ = git(self.root, &["worktree", "remove", "--force", &wt_s]);
-            let ahead = git(
-                self.root,
-                &["rev-list", "--count", &format!("{base}..{branch}")],
-            );
+            let _ = git(&src, &["worktree", "remove", "--force", &wt_s]);
+            let ahead = git(&src, &["rev-list", "--count", &format!("{base}..{branch}")]);
             if ahead.is_ok_and(|n| n.trim() == "0") {
-                let _ = git(self.root, &["branch", "-D", &branch]);
+                let _ = git(&src, &["branch", "-D", &branch]);
             }
         }
         end
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn in_worktree(
         &self,
+        src: &Path,
         wt: &Path,
         branch: &str,
         card: &Card,
@@ -349,7 +349,7 @@ impl Worker<'_> {
         }
 
         git(wt, &["add", "-A"])?;
-        let judge = || self.judge(wt, run, test_command, &test, checks.as_ref());
+        let judge = || self.judge(src, wt, run, test_command, &test, checks.as_ref());
         let mut judged = judge()?;
         let mut summary = summary_block(&text);
         let (mut rounds, mut spent) = (0u32, usage.clone());
@@ -455,16 +455,33 @@ impl Worker<'_> {
         self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)))
     }
 
+    fn checkout(&self, card: &Card, cfg: &squad_core::config::Config) -> Result<PathBuf, String> {
+        let Some(repo) = card_repo(card, cfg).filter(|_| cfg.worktree_repo) else {
+            return Ok(self.root.to_path_buf());
+        };
+        if repo.is_empty() || repo.contains('/') || repo.starts_with('.') {
+            return Err(format!("repo {repo:?} is not a plain name"));
+        }
+        if self.root.file_name().is_some_and(|n| n == repo.as_str()) {
+            return Ok(self.root.to_path_buf());
+        }
+        let dir = self.root.parent().unwrap_or(self.root).join(&repo);
+        match dir.join(".git").exists() {
+            true => Ok(dir),
+            false => Err(format!(
+                "repo {repo}: no git checkout at {}; squad looks for a sibling folder of {} named like the repo",
+                dir.display(),
+                self.root.display()
+            )),
+        }
+    }
+
     /// The repo file's checks for this card's repo: `Err` is a file that is unusable (the card fails before
     /// the worker starts), the inner `Err` a file that is missing or lists no steps (the card is not-verified).
     fn repo_checks(&self, card: &Card) -> Result<Result<(String, RepoChecks), String>, String> {
-        let repo = match (
-            card.get("repo"),
-            &self.engine.config(self.p).map_err(|e| e.to_string())?.repos[..],
-        ) {
-            (Some(r), _) => r.to_string(),
-            (None, [only]) => only.clone(),
-            _ => return Err("spec.test.steps: the card names no repo: line".into()),
+        let cfg = self.engine.config(self.p).map_err(|e| e.to_string())?;
+        let Some(repo) = card_repo(card, &cfg) else {
+            return Err("spec.test.steps: the card names no repo: line".into());
         };
         if repo.is_empty() || repo.contains('/') || repo.starts_with('.') {
             return Err(format!("repo {repo:?} is not a plain name"));
@@ -486,6 +503,7 @@ impl Worker<'_> {
     /// Runs what judges the card, once: the test command, or the repo file's steps and control-file gates.
     fn judge(
         &self,
+        src: &Path,
         wt: &Path,
         run: &Path,
         command: &[String],
@@ -515,7 +533,7 @@ impl Worker<'_> {
             }
             Some(Ok(found)) => found,
         };
-        let base = evidence::base_of(self.root, wt)?;
+        let base = evidence::base_of(src, wt)?;
         let (failed, _) =
             evidence::control_files(wt, &base, &checks.protected, &checks.immutable, repo, &[])?;
         let logs = run.join("verify");
@@ -688,6 +706,14 @@ impl Worker<'_> {
             .map_err(|e| format!("SHIPPED.json: {e}"))?;
         fields.push(("reason", Value::Str(reason)));
         Ok(("waits_owner", fields))
+    }
+}
+
+fn card_repo(card: &Card, cfg: &squad_core::config::Config) -> Option<String> {
+    match (card.get("repo"), &cfg.repos[..]) {
+        (Some(r), _) => Some(r.to_string()),
+        (None, [only]) => Some(only.clone()),
+        _ => None,
     }
 }
 

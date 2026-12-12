@@ -403,6 +403,32 @@ rounds used and the `git diff --stat` summary. Any other value is an error with 
 pull request and wait for the owner. Any other value is an error with its line, for example
 `squad.yaml:10: spec.ship.merge is always, not off or rules`.
 
+`spec.worktree: repo` makes the built-in pipeline work in the card's repo when that repo is not the project's own
+checkout. This is the layout with one control checkout that holds the state (`<workspace>/brain/.claude/squad/zami/`)
+and the target repos as sibling folders (`<workspace>/zami-back/`). The repo is the card's `repo:`, else the only entry
+of `spec.repos`, and squad finds it where the forge adapter does: `<parent of the root>/<repo>`. The worktree is cut
+from that repo's `origin/HEAD` (else `HEAD`), the worker, the checks, the commit, the push, the pull request and the
+merge check all run there, and the branch is `squad/<task_id>` in that repo. Run files (`runs/<task_id>/`, `verdict.json`,
+`SHIPPED.json`, logs, the worker record) stay under the project root, and so does the worktree folder,
+`runs/<task_id>/worktree`, which git registers with the repo. A repo named like the root folder is the root. A repo
+with no git checkout at that place ends the card `failed` with `repo <name>: no git checkout at <path>`. The default
+`root` keeps today's behaviour: the worktree is cut from the project root whatever `repo:` says (the name is then only
+a label). Any other value is an error with its line, for example `squad.yaml:10: spec.worktree is sibling, not root or repo`.
+
+With the worker jail on, the hide list (`spec.worker.hide`) is read from the repo's tracked files, so a hidden file is
+hidden in the repo the worker works in.
+
+```yaml builtin-worktree
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: zami
+spec:
+  pipeline: builtin
+  repos: [zami-back, zami-front]
+  worktree: repo                    # default root
+```
+
 ```yaml builtin-merge
 apiVersion: squad/v1
 kind: Squad
