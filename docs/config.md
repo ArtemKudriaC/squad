@@ -733,6 +733,38 @@ spec:
   makes (record, events, verdict, SHIPPED.json, run notes, prompt); when the agent exits, squad replaces every
   occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`. What the agent itself writes to the
   worktree is the agent's.
+- **A denied action is an owner ask.** The agent runs headless, so every action its settings do not allow is denied,
+  and the final JSON in `claude.log` lists them in `permission_denials`. When the list holds something not yet
+  allowed, the card does not end unmet. squad turns each distinct denial into a permission rule and one plain line and
+  raises one ask (`squad ask --card <key>`, [app contract](integrations/app-contract.md#squad-ask-project-question--card-key---session-id---option-text---default-text---link-url)):
+
+  | denied | rule | line |
+  |---|---|---|
+  | Bash | `Bash(<first word>:*)`; two words when the first is `python`, `python3`, `npm`, `npx`, `uv`, `poetry`, `cargo`, `go`, `node`, `git`, `make`, `bash` or `sh` (a path to one counts, and `-m pytest` counts as one word) | `Run <words> in <repo>` |
+  | WebFetch | `WebFetch(domain:<host>)` | `Open pages on <host>` |
+  | WebSearch | `WebSearch` | `Search the web` |
+  | a tool with a path | `<Tool>(<path>)` | `<Tool> <path>` |
+  | anything else | `<tool_name>` | `Use <tool_name>` |
+
+  A rule that is already in the project's allow file (below), or was allowed once for this run, is skipped; when
+  nothing is left the card ends as before. The ask's question is the lines joined by `; ` (at most 300 characters), its
+  options are exactly `Allow once`, `Always for this project` and `No`, its default is `No`. Example:
+  `Run npm run in blog; Open pages on docs.example.com`. The card goes back to `queued` with `hold: ask` and
+  `ask: <id>`, keeps `agent_session` and its worktree, and `runs/<task_id>/denied.json` keeps the ask id, the rules and
+  the lines. The tick holds it with the blocker `ask: waiting for the owner's answer to <id>` while the ask is open
+  (and `squad watch` keeps looping, so the answer is picked up on the next tick, 60 to 120 seconds). When the ask is
+  answered (`squad answer`, the app's buttons) the tick starts the card and the worker reads the answer first:
+  - `Allow once`: the rules go to `runs/<task_id>/allow-once.json` (`{"permissions":{"allow":[...]}}`, kept sorted
+    and without repeats across rounds) and the agent resumes (`--resume <agent_session>`) with a one-line note of what was allowed.
+  - `Always for this project`: the rules join `<state>/<project>/worker-allow.json` (same shape, sorted, no repeats),
+    then it resumes as above.
+  - `No`, or any other text: the card ends `failed` with the reason `the owner denied: <lines>`; other text is kept as
+    `(the owner wrote: <text>)`. An ask closed some other way counts as `No`.
+
+  **The allow file.** `<state>/<project>/worker-allow.json` is `{"permissions":{"allow":["Bash(npm run:*)"]}}`. Every
+  worker of the project reads it at start. `claude --settings` takes one value, so when this file or the run's
+  `allow-once.json` has rules squad writes `runs/<task_id>/settings.effective.json`, the file or JSON of `spec.agent.settings`
+  with these rules added to its `permissions.allow`, and passes that one file. With no rules the flag is as before.
 - **Test first.** `testFirst: true` adds one line to the card prompt (`squad work <project> <key> --print-prompt` shows it), after the
   quiet-builds line: "Before you change the code, write or pick one test that fails for the reason the card describes,
   run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless

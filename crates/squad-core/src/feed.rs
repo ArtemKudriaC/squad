@@ -19,6 +19,14 @@ pub struct Ask {
     pub link: String,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum AskState {
+    Open,
+    Answered(String),
+    Closed(String),
+    Missing,
+}
+
 fn item(id: String, ts: &str, p: &str, card: &str, question: String) -> Value {
     let mut v = obj();
     for (k, s) in [
@@ -134,6 +142,27 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.append_feed(&line)?;
         line.set("inbox", Value::Str(inbox));
         Ok(line)
+    }
+
+    pub fn ask_state(&self, id: &str) -> io::Result<AskState> {
+        let lines = self.feed()?;
+        if !lines
+            .iter()
+            .any(|l| text(l, "id") == id && l.get("question").is_some())
+        {
+            return Ok(AskState::Missing);
+        }
+        let closed = lines
+            .iter()
+            .rev()
+            .find(|l| text(l, "id") == id && l.get("status").is_some());
+        Ok(
+            match closed.map(|l| (text(l, "status"), text(l, "answer"))) {
+                None | Some(("open", _)) => AskState::Open,
+                Some(("answered", said)) => AskState::Answered(said.to_string()),
+                Some((other, _)) => AskState::Closed(other.to_string()),
+            },
+        )
     }
 
     pub(crate) fn feed(&self) -> io::Result<Vec<Value>> {

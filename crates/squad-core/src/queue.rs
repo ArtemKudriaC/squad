@@ -2,6 +2,7 @@ use crate::api::{ApiError, QueueMove, Reply};
 use crate::card::Card;
 use crate::config::Machine;
 use crate::engine::setting;
+use crate::feed::AskState;
 use crate::fence::{self, FenceError, Want};
 use crate::journal;
 use crate::json::{dumps, parse, py_float, Value};
@@ -967,6 +968,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 && until > iso(now).as_str()
             {
                 Some(("limit", format!("the usage limit holds it until {until}")))
+            } else if status == "queued"
+                && text(&rec, "hold") == "ask"
+                && self.ask_state(text(&rec, "ask")).ok() == Some(AskState::Open)
+            {
+                Some((
+                    "ask",
+                    format!("waiting for the owner's answer to {}", text(&rec, "ask")),
+                ))
             } else if let Some((x, y, k)) = hit {
                 Some((
                     "touches",

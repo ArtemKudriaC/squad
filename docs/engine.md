@@ -880,6 +880,15 @@ the `Text` (`agent::limit_hit`, `agent::limit_until`), so the port carries no li
 `bin/drain` (`launch`, `worker_env`, `LIMIT`, `limit_reset_until`, `cost`) without its plugin flags, token cap
 or transcript-based "before any work" test: here no work means the worktree is as it was before claude started.
 
+Two more things happen around the call. The secrets named in `spec.agent.env` are resolved at the start and set in
+the agent's environment only; after the agent exits every occurrence of their values in `claude.log` becomes
+`[secret removed]` (`ClaudeCode.env`, `ClaudeCode.notes`). And the worker reads `permission_denials` from the final
+JSON in the log (`squad_adapters::denied`): a denial that is not yet allowed becomes one owner ask on the card
+(`Engine::ask`, options `Allow once`, `Always for this project`, `No`), the record turns `queued` with `hold: ask` and
+`ask: <id>` (session and worktree kept), and the tick holds it with the blocker `ask` while `Engine::ask_state(<id>)`
+is `Open`. Once the ask is answered the tick starts the card as for any retry, and `squad work` reads the answer from
+the feed before it resumes the session, or ends the card `failed` on `No`. config.md has the rules and files.
+
 ### The worker jail
 
 On Linux `squad work` starts the agent under bubblewrap (`bwrap`), built by `squad_adapters::jail` (macOS: below). The whole
