@@ -148,6 +148,12 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     if cfg.ship_merge {
         out.push(("ship.merge".into(), Value::str("rules")));
     }
+    if cfg.telemetry {
+        out.push(("telemetry.enabled".into(), Value::Bool(true)));
+    }
+    if !cfg.telemetry_file.is_empty() {
+        out.push(("telemetry.file".into(), Value::str(&cfg.telemetry_file)));
+    }
     for (name, r) in &cfg.secrets {
         out.push((format!("secrets.{name}"), Value::str(r)));
     }

@@ -15,6 +15,7 @@ use squad_adapters::ops::SystemOps;
 use squad_adapters::remote;
 use squad_adapters::services::{self, Ctl, Kind, Units};
 use squad_adapters::setup::{self as setup_q, answers_file, choose, host_name, Answers, Paths};
+use squad_adapters::telemetry;
 use squad_adapters::{
     builtin, chief_lock, chief_rules_file, evidence, forge_command, forge_for, harness, home,
     lease_hook_output, load_chief_rules, load_machine, machine_file, ship, wall_now, AdapterForge,
@@ -91,6 +92,7 @@ fn dispatch(a: Vec<String>) -> ExitCode {
         }
         Some("undo") if a.len() == 2 => undo(&a[1]),
         Some("history") => history_cmd(&a),
+        Some("telemetry") => telemetry_cmd(&a),
         Some("chief") if a.get(1).map(String::as_str) == Some("history") => chief_history(&a),
         Some("chief")
             if matches!(
@@ -110,7 +112,7 @@ fn dispatch(a: Vec<String>) -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> [--json] | squad history <project> <thread> [--since <n>] [--json] | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json | squad devices [--json] | squad devices add <name> <public key> | squad devices rm <name> | squad pair <name> [--json] | squad remote [--json] | squad remote-serve --device <name>"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> [--json] | squad history <project> <thread> [--since <n>] [--json] | squad telemetry <project> [--last <n>] | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json | squad devices [--json] | squad devices add <name> <public key> | squad devices rm <name> | squad pair <name> [--json] | squad remote [--json] | squad remote-serve --device <name>"
             );
             ExitCode::from(2)
         }
@@ -1299,6 +1301,37 @@ fn history_cmd(a: &[String]) -> ExitCode {
         Ok(v) if json => println!("{}", dumps(&v, None)),
         Ok(v) => println!("{}", history::thread_text(&v)),
         Err(e) => return fail(Exit(e)),
+    }
+    ExitCode::SUCCESS
+}
+
+fn telemetry_cmd(a: &[String]) -> ExitCode {
+    let usage = || {
+        eprintln!("usage: squad telemetry <project> [--last <n>]");
+        ExitCode::from(2)
+    };
+    let (p, last) = match &a[1..] {
+        [p] => (p, None),
+        [p, f, n] if f == "--last" => match n.parse::<usize>() {
+            Ok(n) if n > 0 => (p, Some(n)),
+            _ => return usage(),
+        },
+        _ => return usage(),
+    };
+    let (engine, root) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let shown = engine
+        .config(p)
+        .map_err(|e| e.to_string())
+        .and_then(|cfg| telemetry::report_file(&telemetry::path(&root, p, &cfg), last));
+    match shown {
+        Ok(text) => println!("{text}"),
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
     }
     ExitCode::SUCCESS
 }

@@ -570,6 +570,60 @@ schema. A failed review never fails the card. The worker record gets `review` (`
 when one was asked for, `review_why`. `runs/<task_id>/review.log` holds the call's output. The review's tokens are
 not added to `cost.json`.
 
+### Telemetry: where a card's time goes (built-in pipeline)
+
+```yaml builtin-telemetry
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: blog
+spec:
+  pipeline: builtin
+  repos: [blog]
+  test:
+    command: [sh, -c, "make test"]
+  telemetry:
+    enabled: true                   # default false
+    file: telemetry/runs.jsonl      # optional; default <state>/<project>/telemetry/runs.jsonl
+```
+
+With `spec.telemetry.enabled: true` every card the built-in worker finishes appends exactly one JSON line to the file
+(a relative `file` is relative to the project root). Telemetry only observes: it changes no decision, retry, gate or
+pull request, and a write or parse error is swallowed, so a card never fails or waits because of it. A card that is
+put back in the queue by the usage limit is not finished and writes no line. A bad value is an error with its line,
+for example `spec.telemetry.enabled is maybe, not true or false`; `squad plan` lists the keys that are on.
+
+The line holds `schema_version` (1), `run_id` (the task id), `timestamp` (UTC, when the card ended), `repo`,
+`card_id`, `outcome`, `total_wall_ms`, `phases_ms`, `checks_breakdown_ms`, `llm_calls`, `retries`, `risk_score`,
+`review_triggered`, `review_issues_count` and `diff_gate_failures`. All times are milliseconds from a monotonic clock.
+
+- `outcome`: `pr_opened` (the card waits for the owner with a pull request), `failed_checks` (a criterion is UNMET and
+  at least one is not a diff or red-green gate), `failed_diff_gates` (only `gate:diff` or `gate:redgreen` is UNMET),
+  or `error` (anything else: the worker failed, the ship stopped, no forge).
+- `phases_ms`, not overlapping: `setup` (start of the card to the first worker call: worktree and prompt),
+  `agent_initial` (the first worker call), `checks_initial` (the first run of the checks), `agent_retries` and
+  `checks_retries` (the fix-round worker calls and check runs; 0 when none), `diff_gates` (the diff gates and red then
+  green, all attempts), `ai_review` (the reviewer step, 0 when it did not run), `publish` (the body, push, creating the
+  pull request, the merge check). A few git steps between phases belong to no phase, so the phases add up to a little
+  less than `total_wall_ms`.
+- `checks_breakdown_ms`: one `{attempt, name, ms, exit}` per check command run; `attempt` 0 is the first run, 1 and 2
+  follow a fix round. With `spec.test.command` the name is `test`.
+- `llm_calls`: one entry per `claude -p` call (`stage` `initial`, `retry_1`, `retry_2`, `review`). Every call already
+  runs with `--output-format json`; the entry takes `duration_ms`, `duration_api_ms`, `num_turns`, `total_cost_usd`
+  and the `usage` block (`input_tokens`, `cache_read_tokens`, `cache_create_tokens`, `output_tokens`) from that answer,
+  `local_tools_ms` is `max(0, duration_ms - duration_api_ms)` when both exist, and `null` stands for a value the answer
+  lacks. When the output is not JSON, `parse_error` is true and `duration_ms` is the local timer of the call.
+- `risk_score`: squad has no numeric risk score; it is the count of risk triggers that fired: criteria not MET, plus 1
+  for a medium size risk, plus 1 when a sensitive path or both fix rounds asked for a review of a low risk change. It
+  is 0 unless `spec.ship.merge` or `spec.ship.review` is on, since the risk is only worked out then.
+- `retries` is the number of fix-round worker calls; `diff_gate_failures` lists each finding of the diff gates (and the
+  red-green failure) over all attempts.
+
+`squad telemetry <project> [--last <n>]` reads the file and prints, over the last `n` lines (all by default): the
+runs by outcome, the median and p90 of `total_wall_ms`, each phase's median, p90 and share of the total time (largest
+share first), the slowest checks by median, and per call stage the medians of duration, API time, tool time, turns and
+tokens. Medians and p90 are nearest-rank. A line that is not a telemetry record is skipped and counted.
+
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 
 1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from

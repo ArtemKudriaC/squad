@@ -78,6 +78,8 @@ fn a_good_squad_yaml_parses() {
             ship_sections: false,
             ship_merge: false,
             worktree_repo: false,
+            telemetry: false,
+            telemetry_file: String::new(),
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits {
                 starts_per_week: 30.0,
