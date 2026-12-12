@@ -14,6 +14,7 @@ pub struct Config {
     pub test_command: Vec<String>,
     pub test_fix_rounds: u32,
     pub test_steps: bool,
+    pub test_diff_gates: bool,
     pub ship_sections: bool,
     pub ship_merge: bool,
     pub worktree_repo: bool,
@@ -268,6 +269,7 @@ impl Default for Config {
             test_command: Vec::new(),
             test_fix_rounds: 0,
             test_steps: false,
+            test_diff_gates: false,
             ship_sections: false,
             worktree_repo: false,
             ship_merge: false,
@@ -1109,6 +1111,7 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                                 }
                             }
                         }
+                        "diffGates" => cfg.test_diff_gates = flag(v, no, "spec.test.diffGates")?,
                         _ => return fail(no, format!("unknown key spec.test.{k}")),
                     }
                 }
@@ -1346,6 +1349,14 @@ pub fn merge_rules(yaml: Yaml, text: &str) -> Result<Option<MergeRules>, ConfigE
         }
     }
     Ok(Some(r))
+}
+
+fn flag(v: Node, no: usize, at: &str) -> Result<bool, ConfigError> {
+    match bare(v, no, at)?.as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        t => fail(no, format!("{at} is {t}, not true or false")),
+    }
 }
 
 fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {

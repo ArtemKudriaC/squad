@@ -36,6 +36,7 @@ pub mod secrets;
 pub mod services;
 pub mod setup;
 pub mod ship;
+pub mod strict;
 pub mod update;
 pub mod yaml;
 
