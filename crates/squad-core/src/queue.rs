@@ -931,6 +931,20 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Vec::new()
         };
         start_order(&mut q);
+        // The usage limit is the account's, not one card's: once a card of p meets it, no card of p starts before
+        // the reset, so a queue of siblings does not meet the same limit one after another.
+        let stamp = iso(now);
+        let limit_held = q
+            .iter()
+            .filter_map(|e| {
+                let rec = self.record(p, &e.key);
+                let until = text(&rec, "until").to_string();
+                (text(&rec, "hold") == "limit"
+                    && text(&rec, "status") == "queued"
+                    && until > stamp)
+                    .then(|| (until, e.key.clone()))
+            })
+            .max();
         let (mut keep, mut steps) = (Vec::new(), Vec::new());
         for mut e in q {
             let rec = self.record(p, &e.key);
@@ -968,6 +982,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 && until > iso(now).as_str()
             {
                 Some(("limit", format!("the usage limit holds it until {until}")))
+            } else if let Some((until, by)) = limit_held.as_ref().filter(|_| status == "queued") {
+                Some((
+                    "limit",
+                    format!("the usage limit {by} met holds {p} until {until}"),
+                ))
             } else if status == "queued"
                 && text(&rec, "hold") == "ask"
                 && self.ask_state(text(&rec, "ask")).ok() == Some(AskState::Open)

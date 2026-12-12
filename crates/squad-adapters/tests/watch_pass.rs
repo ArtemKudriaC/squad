@@ -521,3 +521,45 @@ fn an_unwritable_watch_log_still_starts_the_watcher_and_returns_its_pid() {
     assert_eq!(left, "a file, not a folder");
     assert_eq!(fs::read_dir(ops.state.join("p")).unwrap().count(), 2);
 }
+
+#[test]
+fn a_usage_limit_on_one_card_holds_every_queued_card_of_the_project_until_the_reset() {
+    let w = World::new("limit-project");
+    w.card("a", "");
+    w.card("b", "");
+    w.record(
+        "a",
+        r#"{"key": "a", "repo": "r", "status": "queued", "hold": "limit", "until": "2025-12-02T22:00:00Z", "reason": "the usage limit before any work; it starts again after 2025-12-02T22:00:00Z", "queued_at": "2025-12-02T00:00:00Z"}"#,
+    );
+    w.record(
+        "b",
+        r#"{"key": "b", "repo": "r", "status": "queued", "queued_at": "2025-12-02T00:01:00Z"}"#,
+    );
+
+    let out = w.tick();
+
+    assert!(w.launch.0.borrow().is_empty(), "no card starts before the reset: {out:?}");
+    assert!(
+        out.iter().any(|l| l.starts_with("waiting b: limit:") && l.contains("2025-12-02T22:00:00Z")),
+        "{out:?}"
+    );
+    let rec = parse(&w.read("p/workers/b.json")).unwrap();
+    assert_eq!(rec.get("hold").and_then(Value::as_str), Some("limit"));
+}
+
+#[test]
+fn a_usage_limit_that_has_reset_holds_no_other_card() {
+    let w = World::new("limit-reset");
+    w.card("b", "");
+    w.card("a", "");
+    w.record(
+        "a",
+        r#"{"key": "a", "repo": "r", "status": "queued", "hold": "limit", "until": "2025-12-01T00:00:00Z", "queued_at": "2025-12-02T00:00:00Z"}"#,
+    );
+    w.record(
+        "b",
+        r#"{"key": "b", "repo": "r", "status": "queued", "queued_at": "2025-12-02T00:01:00Z"}"#,
+    );
+    let out = w.tick();
+    assert!(w.launch.0.borrow().contains(&"b".to_string()), "{out:?}");
+}

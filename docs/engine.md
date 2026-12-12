@@ -511,7 +511,7 @@ judged on its own, so a blocked card never holds the cards behind it. The first 
 |---|---|---|
 | `waits_owner` | an `after:` card is `cancelled` or `needs_owner`: `after <key> is <status>`, one `state` event on the card's thread; it stays there while that card stays so, and starts once that card merges | none: Python held it on `after` for ever |
 | `after` | an `after:` card has not merged | `after` |
-| `limit` | the record's `hold` is `limit` and its `until` is still ahead | `limit` |
+| `limit` | the record's `hold` is `limit` and its `until` is still ahead; or another queued card of the project is held so: `the usage limit <key> met holds <p> until <until>` | `limit` |
 | `touches` | a running card of the same repo, in any project, shares a `touches:` path | `touches` |
 | `week` | the project started `starts.perWeek` other card runs in the last 7 days (squad.yaml; no key, no cap); a `kind: fix-main` card is exempt: `<n> of <cap> card runs started in the last 7 days` | new |
 | `slots` | the project runs its cap (`workers.max`: squad.yaml, else `<p>/model.json` `workers`, default 3; [config.md](config.md)) | `slots` |

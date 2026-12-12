@@ -346,7 +346,8 @@ then priority, then `queued_at`). Exactly one of `--top`, `--before`, `--after` 
   `position` counts from 1; `rank` is the stored order (from 0). `blocker.kind` is the queue entry's state
   (`new` in the example; the code also uses `waits_owner`, `week` and `limit`; not verified as complete) and
   `blocker.text` says why it waits. A card held by the plan's usage limit has kind `limit` and text `the usage limit
-  holds it until <time>`.
+  holds it until <time>`; every other queued card of that project waits with kind `limit` and text `the usage limit
+  <key> met holds <project> until <time>`.
 - Exit codes: 0 moved; 1 refused, one stderr line `squad: queue move: <why>` and the file untouched: `unknown project
   <p>`, `<key> is not in <p>'s queue` (also for a `--before`/`--after` key), `<key> cannot move next to itself`;
   2 a usage error (none or several of the three flags, a missing key), stderr
