@@ -6,8 +6,14 @@ use std::process::{Command, Output};
 const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIGx3ZVh2bGZxUWJrSmZ5T1lXcUtBZ2hNd0pKcmhQ";
 
 fn world(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("squad-remote-{}-{name}", std::process::id()));
+    let base = PathBuf::from("/tmp").canonicalize().unwrap();
+    let d = base.join(format!("squad-remote-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
+    assert!(d.ancestors().all(|a| !a.join(".claude/squad").exists()));
+    let bin = outside(&d);
+    let _ = fs::remove_dir_all(&bin);
+    fs::create_dir_all(&bin).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_squad"), bin.join("squad")).unwrap();
     fs::create_dir_all(d.join(".claude/squad/p")).unwrap();
     fs::write(d.join(".claude/squad/p/SQUAD.md"), "# p\n").unwrap();
     let o = run(
@@ -18,6 +24,10 @@ fn world(name: &str) -> PathBuf {
     );
     assert!(o.status.success(), "{}", text(&o.stderr));
     d
+}
+
+fn outside(home: &Path) -> PathBuf {
+    PathBuf::from(format!("{}-bin", home.display()))
 }
 
 fn run(home: &Path, args: &[&str], stdin: &[u8], extra: &[&str]) -> Output {
@@ -34,8 +44,9 @@ fn run(home: &Path, args: &[&str], stdin: &[u8], extra: &[&str]) -> Output {
         .arg(format!("HOME={}", home.display()))
         .arg("SQUAD_NOW=2026-12-03T12:00:00Z")
         .args(extra)
-        .arg(env!("CARGO_BIN_EXE_squad"))
+        .arg(outside(home).join("squad"))
         .args(args)
+        .current_dir(outside(home))
         .env_clear()
         .env("T", &t)
         .env("PATH", "/usr/bin:/bin")

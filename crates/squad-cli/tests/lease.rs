@@ -1,7 +1,7 @@
 use squad_core::json::{parse, Value};
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 fn tmp(name: &str) -> PathBuf {
@@ -116,8 +116,18 @@ fn squad_lease_without_a_project_prints_its_usage() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-fn squad_in(cwd: &PathBuf, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_squad"))
+fn isolated(name: &str) -> PathBuf {
+    let base = PathBuf::from("/tmp").canonicalize().unwrap();
+    let d = base.join(format!("squad-cli-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("bin")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_squad"), d.join("bin/squad")).unwrap();
+    assert!(d.ancestors().all(|a| !a.join(".claude/squad").exists()));
+    d
+}
+
+fn squad_in(root: &Path, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(root.join("bin/squad"))
         .args(args)
         .current_dir(cwd)
         .env_remove("SQUAD_ROOT")
@@ -128,16 +138,16 @@ fn squad_in(cwd: &PathBuf, args: &[&str]) -> Output {
 
 #[test]
 fn without_squad_root_the_state_dir_is_found_above_the_cwd_or_the_run_fails_loudly() {
-    let root = tmp("walk");
+    let root = isolated("walk");
     let deep = root.join("repo/sub/dir");
     fs::create_dir_all(&deep).unwrap();
-    let out = squad_in(&deep, &["lease", "p1", "k1"]);
+    let out = squad_in(&root, &deep, &["lease", "p1", "k1"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8(out.stderr)
         .unwrap()
         .contains("set SQUAD_ROOT"));
     fs::create_dir_all(root.join("repo/.claude/squad/p1")).unwrap();
-    let out = squad_in(&deep, &["lease", "p1", "k1"]);
+    let out = squad_in(&root, &deep, &["lease", "p1", "k1"]);
     assert!(out.status.success());
     assert!(root.join("repo/.claude/squad/p1/leases/k1.json").is_file());
     fs::remove_dir_all(&root).unwrap();
