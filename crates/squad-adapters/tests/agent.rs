@@ -345,6 +345,7 @@ fn spec_agent_parses_with_defaults_and_refuses_bad_values() {
             settings: String::new(),
             timeout_minutes: 120.0,
             drop_env: Vec::new(),
+            test_first: false,
         }
     );
     let a = agent(node, &format!("{base}{AGENT}")).unwrap();
@@ -363,6 +364,10 @@ fn spec_agent_parses_with_defaults_and_refuses_bad_values() {
             "spec.agent.timeoutMinutes is soon, not a number above 0",
         ),
         ("    model: x\n", "unknown key spec.agent.model"),
+        (
+            "    testFirst: yes\n",
+            "spec.agent.testFirst is yes, not true or false",
+        ),
         (
             "    dropEnv: [OK, not-a-name]\n",
             "spec.agent.dropEnv: not-a-name is not an environment variable name",

@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Built-in worker prompt, test first (`spec.agent.testFirst: true` in squad.yaml, default `false`): adds one line asking for a test that fails for the card's reason before the change, run until it passes, and no other new tests; left out for `docs` and `ops` cards; the prompt is unchanged when off.
 - Built-in pipeline repo checks (`spec.test.steps: repo` in squad.yaml, default off): after the worker exits squad runs the `verify:` steps of the project's repo file in the worktree, applies its `protected:` and `immutable:` globs, writes one verdict criterion per step, and gives only the failed steps back to the worker in fix rounds; a missing repo file is `met-with-unverified`; setting it with `spec.test.command` is a validation error.
 - Built-in pipeline pull request body in four sections (`spec.ship.body: sections` in squad.yaml, default `default` keeps today's body): What and why (the worker's own summary block, else the card's title and behaviour), How to check, Risks / what to watch, Details; assembled by squad with no extra model call.
 - Built-in pipeline fix rounds (`spec.test.fixRounds` in squad.yaml, 0 to 2, default 0): when the test command fails, squad resumes the worker's session with the command and the last 80 lines of its output, then runs the test again; `fix_rounds` is written to the worker record and `verdict.json`.

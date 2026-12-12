@@ -282,3 +282,58 @@ fn a_card_with_windows_line_ends_reads_as_plain_ones() {
     assert_eq!(wc.body, BODY);
     assert_eq!(wc.untouched, ["db/**", "docs/old.md"]);
 }
+
+const TEST_FIRST: &str = "Before you change the code, write or pick one test that fails for the reason the card describes, run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless the card asks.";
+
+fn rendered(config_tail: &str, extra: &[(&str, &str)]) -> String {
+    let e = engine();
+    e.store
+        .put("app/applied/squad.yaml", format!("{CONFIG}{config_tail}"));
+    let mut fields = FIELDS.to_vec();
+    fields.extend_from_slice(extra);
+    with(&e, &card(&fields, BODY));
+    prompt(&e, "app", "c1", &read(&e, "app", "c1").unwrap())
+}
+
+#[test]
+fn test_first_on_adds_the_line_once_after_the_quiet_builds_line() {
+    let out = rendered("  agent:\n    testFirst: true\n", &[]);
+    assert_eq!(out.matches(TEST_FIRST).count(), 1, "{out}");
+    let lines: Vec<&str> = out.lines().collect();
+    let q = lines
+        .iter()
+        .position(|l| l.contains("run only the tests"))
+        .unwrap();
+    assert_eq!(lines[q + 1], format!("- {TEST_FIRST}"), "{out}");
+}
+
+#[test]
+fn test_first_off_or_absent_leaves_the_prompt_byte_identical() {
+    let plain = rendered("", &[]);
+    assert_eq!(rendered("  agent:\n    testFirst: false\n", &[]), plain);
+    assert_eq!(rendered("  agent:\n    timeoutMinutes: 5\n", &[]), plain);
+    assert!(!plain.contains("fails for the reason"), "{plain}");
+}
+
+#[test]
+fn test_first_leaves_a_docs_or_ops_card_alone() {
+    let on = "  agent:\n    testFirst: true\n";
+    let plain = rendered("", &[]);
+    for extra in [("category", "docs"), ("category", "ops"), ("kind", "docs")] {
+        assert_eq!(rendered(on, &[extra]), rendered("", &[extra]), "{extra:?}");
+    }
+    assert!(rendered(on, &[("category", "bugfix")]).contains(TEST_FIRST));
+    assert!(!plain.contains(TEST_FIRST));
+}
+
+#[test]
+fn a_non_boolean_test_first_is_refused_with_its_line() {
+    let text = format!("{CONFIG}  agent:\n    testFirst: maybe\n");
+    let err = squad_core::config::parse(node, &text).unwrap_err();
+    assert_eq!(err.line, 8, "{err}");
+    assert!(
+        err.to_string()
+            .contains("spec.agent.testFirst is maybe, not true or false"),
+        "{err}"
+    );
+}

@@ -33,7 +33,7 @@ pub const KNOWN: [&str; 15] = [
 const CATEGORIES: [&str; 6] = ["bugfix", "feature", "refactor", "test", "docs", "ops"];
 const MODEL_ALIASES: [&str; 3] = ["haiku", "sonnet", "opus"];
 
-pub const BUILTIN_TEMPLATES: [(&str, &str); 4] = [
+pub const BUILTIN_TEMPLATES: [(&str, &str); 5] = [
     (
         "worker.md",
         "{title}
@@ -52,6 +52,7 @@ card: {project}/{key}, repo {repo}
 - The owner's notes on this task: {wiki}
 - The look to match: {refs}
 - {quiet_builds}
+- {test_first}
 - {ship}
 ",
     ),
@@ -64,7 +65,14 @@ card: {project}/{key}, repo {repo}
         "quiet-builds.md",
         "While you work, run only the tests of the code you touch, and print only failures and the exit code.",
     ),
+    (
+        "test-first.md",
+        "Before you change the code, write or pick one test that fails for the reason the card describes, run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless the card asks.",
+    ),
 ];
+
+/// A card of these categories or kinds gets no test-first line (`spec.agent.testFirst`).
+const NO_TEST_FIRST: [&str; 2] = ["docs", "ops"];
 
 /// Markers around the owner summary the worker ends its final message with (`spec.ship.body: sections`).
 pub const SUMMARY_BEGIN: &str = "SQUAD SUMMARY BEGIN";
@@ -237,13 +245,26 @@ pub fn prompt<S: Store, C: Clock>(e: &Engine<S, C>, p: &str, key: &str, wc: &Wor
             _ => return None,
         })
     };
+    let test_first = e
+        .applied(p)
+        .ok()
+        .flatten()
+        .and_then(|(text, _)| squad_core::config::agent(e.yaml, &text).ok())
+        .is_some_and(|a| a.test_first)
+        && !["category", "kind"]
+            .iter()
+            .any(|k| NO_TEST_FIRST.contains(&get(k).as_str()));
     let texts: Vec<(&str, String)> = [
         ("unattended", "unattended.md"),
         ("ship", "ship.md"),
         ("quiet_builds", "quiet-builds.md"),
+        ("test_first", "test-first.md"),
     ]
     .into_iter()
-    .map(|(name, file)| (name, fill(&template(file), &card_field)))
+    .map(|(name, file)| match (name, test_first) {
+        ("test_first", false) => (name, String::new()),
+        _ => (name, fill(&template(file), &card_field)),
+    })
     .collect();
     let field = |name: &str| match texts.iter().find(|(n, _)| *n == name) {
         Some((_, t)) => Some(t.clone()),
