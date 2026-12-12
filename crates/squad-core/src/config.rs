@@ -16,6 +16,7 @@ pub struct Config {
     pub test_steps: bool,
     pub ship_sections: bool,
     pub ship_merge: bool,
+    pub worktree_repo: bool,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
@@ -268,6 +269,7 @@ impl Default for Config {
             test_fix_rounds: 0,
             test_steps: false,
             ship_sections: false,
+            worktree_repo: false,
             ship_merge: false,
             secrets: Vec::new(),
             rust: false,
@@ -1137,6 +1139,13 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                         }
                         _ => return fail(no, format!("unknown key spec.ship.{k}")),
                     }
+                }
+            }
+            "worktree" => {
+                cfg.worktree_repo = match bare(v, no, "spec.worktree")?.as_str() {
+                    "root" => false,
+                    "repo" => true,
+                    t => return fail(no, format!("spec.worktree is {t}, not root or repo")),
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,

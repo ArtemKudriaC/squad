@@ -12,6 +12,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Built-in pipeline works in the card's repo (`spec.worktree: repo` in squad.yaml, default `root` keeps the project root): when the card's `repo:` (or the only `spec.repos` entry) is a sibling folder of the project root, the worktree, worker, checks, commit, push, pull request and merge check all run in that repo, run files stay under the project root, and a repo with no checkout ends the card `failed` naming the path.
 - `squad chief memory --forget-id <id>` drops a note by a stable id (16 hex digits, derived from the note's text), and `squad chief memory --json` adds `notes: [{id, text}]` beside the unchanged `memory` list, so an app no longer removes the wrong note when a chief turn shifts the line numbers.
 - Built-in pipeline merge by rules (`spec.ship.merge: rules` in squad.yaml, default `off` keeps open-and-wait): squad works out the run's risk by code (`high` when a criterion is not met, `low` for a fully met change of at most 200 lines in 10 files, else `medium`), records `risk` and `risk_why` in the worker record and `SHIPPED.json` and in the pull request body, then applies the repo file's `merge:` rules (owners, hold, max_risk, CI) and merges when they all pass.
 - Built-in worker prompt, test first (`spec.agent.testFirst: true` in squad.yaml, default `false`): adds one line asking for a test that fails for the card's reason before the change, run until it passes, and no other new tests; left out for `docs` and `ops` cards; the prompt is unchanged when off.

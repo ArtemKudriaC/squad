@@ -51,6 +51,7 @@ fn defaults_are_the_recorded_values() {
             test_steps: false,
             ship_sections: false,
             ship_merge: false,
+            worktree_repo: false,
             secrets: vec![],
             limits: Limits::default(),
             pass_command: Vec::new(),

@@ -78,6 +78,7 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
             test_steps: false,
             ship_sections: false,
             ship_merge: false,
+            worktree_repo: false,
             secrets: vec![("TOKEN".into(), "keychain:p-token".into())],
             rust: true,
             pass_command: Vec::new(),
