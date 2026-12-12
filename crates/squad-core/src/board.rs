@@ -592,7 +592,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         let role = who.split('-').next().unwrap_or("");
         if t == "-" && matches!(role, "lead" | "coordinator") {
-            return Err(lead_thread(ops, "squad post <p> <thread> \"<text>\" in the thread the task named; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>."));
+            let to = match self.lead_file(p) {
+                Some(id) => format!("answer the owner in the lead chat: squad post <p> {id} \"<text>\""),
+                None => "find the lead chat with squad lead-chat <p>, then answer the owner there: squad post <p> <lead chat> \"<text>\"".to_string(),
+            };
+            return Err(lead_thread(
+                ops,
+                &format!("{to}; a card's talk goes in the card's thread; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>."),
+            ));
         }
         if matches!(role, "lead" | "coordinator")
             && said.chars().count() > 140
@@ -772,6 +779,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
     pub fn resolve(&self, p: &str, t: &str, ops: &dyn Ops) -> Result<Value, Exit> {
         self.need_project(p)?;
         let t = self.thread_arg(p, t, false, ops)?;
+        let role = ops.actor();
+        if matches!(role.split('-').next(), Some("lead" | "coordinator"))
+            && self.lead_file(p).as_deref() == Some(t.as_str())
+        {
+            return Err(Exit("squad: resolve: the lead chat stays open".into()));
+        }
         if self.is_card(p, &t) {
             return Err(Exit(format!(
                 "squad: {t} is a card's thread; it ends with an outcome: bin/squad end {p} {t} \

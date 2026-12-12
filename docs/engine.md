@@ -1064,6 +1064,11 @@ read only, with the cursor `last`; with `squad chief history` and `squad inbox <
 machine the texts it would otherwise read from files. They live in `crates/squad-adapters/src/history.rs`; the secret
 scrub is `secrets::scrub`, shared with intake.
 
+`squad lead-chat <p> [--json]` (`journal.rs`: `lead_thread`, `lead_thread_peek`) names the project's lead chat in
+`<p>/lead-thread`: the oldest unresolved non-card thread (by `created`, then id) or `lead`, written once under the file's
+lock; it is the only writer. `squad tell` appends a `message` event with `tell: <inbox name>` to that thread only when the
+file exists, a lead or coordinator cannot resolve it, and `squad snapshot --json` reports the id without writing.
+
 A thread id is known when it is a lowercase slug with a journal or card, or when it is made of ASCII letters, digits
 and `-` (an old tell-stamp name such as `20261210T110339-16776`) and `<p>/threads/<id>.events.jsonl` is exactly one of the
 names the folder lists (`Engine::known_thread`). A lead or coordinator cannot open a thread with `squad post <p> -`: only
