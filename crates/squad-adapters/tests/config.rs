@@ -55,6 +55,8 @@ fn defaults_are_the_recorded_values() {
             ship_sections: false,
             ship_merge: false,
             worktree_repo: false,
+            telemetry: false,
+            telemetry_file: String::new(),
             secrets: vec![],
             limits: Limits::default(),
             pass_command: Vec::new(),

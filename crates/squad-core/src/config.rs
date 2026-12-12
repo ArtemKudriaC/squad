@@ -20,6 +20,8 @@ pub struct Config {
     pub ship_merge: bool,
     pub ship_review: bool,
     pub worktree_repo: bool,
+    pub telemetry: bool,
+    pub telemetry_file: String,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
@@ -275,6 +277,8 @@ impl Default for Config {
             test_red_green: false,
             ship_sections: false,
             worktree_repo: false,
+            telemetry: false,
+            telemetry_file: String::new(),
             ship_merge: false,
             ship_review: false,
             secrets: Vec::new(),
@@ -1164,6 +1168,20 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                     "root" => false,
                     "repo" => true,
                     t => return fail(no, format!("spec.worktree is {t}, not root or repo")),
+                }
+            }
+            "telemetry" => {
+                for (no, k, v) in fields(v, no, "spec.telemetry")? {
+                    match k.as_str() {
+                        "enabled" => cfg.telemetry = flag(v, no, "spec.telemetry.enabled")?,
+                        "file" => {
+                            cfg.telemetry_file = bare(v, no, "spec.telemetry.file")?;
+                            if cfg.telemetry_file.is_empty() {
+                                return fail(no, "spec.telemetry.file is empty");
+                            }
+                        }
+                        _ => return fail(no, format!("unknown key spec.telemetry.{k}")),
+                    }
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,

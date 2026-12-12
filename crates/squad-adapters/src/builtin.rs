@@ -2,6 +2,7 @@ use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::evidence::{self, RepoChecks, TIMED_OUT};
 use crate::forge::{cli_at, origin_of};
 use crate::ship::{hold_globs, merge_check, needs_review, risk_by_code, Run};
+use crate::telemetry::{self, Tel};
 use crate::{card_prompt, jail, review, strict, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
@@ -9,11 +10,13 @@ use squad_core::json::{dumps, Value};
 use squad_core::ports::{AgentEvent, AgentRunner, AgentSpec, Usage, Workspace};
 use squad_core::result::by_verdict;
 use squad_core::{iso, Engine, Store};
+use std::cell::{Cell, RefCell};
 use std::env;
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::time::Instant;
 
 const NO_FORGE: &str =
     "ship stopped: neither gh nor glab is on PATH; install one, then run the card again";
@@ -31,6 +34,8 @@ struct Worker<'a> {
     dispatch: String,
     task: String,
     resume: Option<(String, PathBuf)>,
+    tel: RefCell<Tel>,
+    written: Cell<bool>,
 }
 
 pub fn print_prompt(root: &Path, p: &str, key: &str) -> ExitCode {
@@ -52,6 +57,7 @@ pub fn print_prompt(root: &Path, p: &str, key: &str) -> ExitCode {
 }
 
 pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
+    let tel = RefCell::new(Tel::default());
     let dispatch = env::var("SQUAD_DISPATCH").unwrap_or_default();
     let stamp = match dispatch.as_str() {
         "" => format!("{}", wall_now() as u64),
@@ -82,10 +88,14 @@ pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
         dispatch,
         task,
         resume,
+        tel,
+        written: Cell::new(false),
     };
+    let _finally = telemetry::Finally(|| w.telemetry("failed"));
     let (status, mut fields) = w
         .go()
         .unwrap_or_else(|why| ("failed", vec![("reason", Value::Str(why))]));
+    w.telemetry(status);
     fields.push(("pid", Value::Null));
     if status != "queued" {
         fields.push(("finished", Value::str(&iso(wall_now()))));
@@ -108,6 +118,19 @@ pub fn work(root: &Path, p: &str, key: &str) -> ExitCode {
 }
 
 impl Worker<'_> {
+    fn telemetry(&self, status: &str) {
+        let Ok(cfg) = self.engine.config(self.p) else {
+            return;
+        };
+        let Ok(tel) = self.tel.try_borrow() else {
+            return;
+        };
+        if cfg.telemetry && status != "queued" && !self.written.replace(true) {
+            let line = tel.line(&self.task, self.p, self.key, status, &iso(wall_now()));
+            telemetry::append(&telemetry::path(self.root, self.p, &cfg), &line);
+        }
+    }
+
     fn record(&self, status: Option<&str>, fields: Vec<(&str, Value)>) -> Result<(), String> {
         let path = format!("{}/workers/{}.json", self.p, self.key);
         let store = &self.engine.store;
@@ -135,6 +158,7 @@ impl Worker<'_> {
         let card = Card::parse(&self.engine.text_of(&card_file))
             .ok_or_else(|| format!("no card {card_file} with front matter"))?;
         let cfg = self.engine.config(p).map_err(|e| e.to_string())?;
+        self.tel.borrow_mut().repo = card_repo(&card, &cfg).unwrap_or_default();
         let src = self.checkout(&card, &cfg)?;
         let (jc, a) = match self.engine.applied(p).map_err(|e| e.to_string())? {
             Some((text, _)) => (
@@ -285,6 +309,8 @@ impl Worker<'_> {
             (wall_now(), String::new(), Usage::default(), Ok(()));
         let resume = self.resume.as_ref().map(|(sid, _)| sid.as_str());
         let before = agent::tree_state(wt);
+        let began = Instant::now();
+        self.tel.borrow_mut().setup_end();
         let exit = runner.run(&spec, &ws, resume, &mut |e| match e {
             AgentEvent::Started { session } => {
                 noted = self.record(
@@ -299,6 +325,7 @@ impl Worker<'_> {
             AgentEvent::Cost(u) => usage = u,
             AgentEvent::Progress { .. } => {}
         });
+        self.tel.borrow_mut().agent_initial(began, &text);
         noted?;
         let exit = exit?;
         let cost = agent::cost_record((wall_now() - t0) / 60.0, &usage);
@@ -352,8 +379,12 @@ impl Worker<'_> {
 
         git(wt, &["add", "-A"])?;
         let judge = || {
+            let began = Instant::now();
             let mut judged = self.judge(src, wt, run, test_command, &test, checks.as_ref())?;
+            self.tel.borrow_mut().checks_done(began);
+            let began = Instant::now();
             self.strict(src, wt, run, card, cfg, &mut judged)?;
+            self.tel.borrow_mut().add(telemetry::DIFF_GATES, began);
             Ok::<Judged, String>(judged)
         };
         let mut judged = judge()?;
@@ -372,11 +403,13 @@ impl Worker<'_> {
             };
             let mut more = Usage::default();
             let mut said = String::new();
+            let began = Instant::now();
             let again = runner.run(&fix, &ws, Some(&exit.session), &mut |e| match e {
                 AgentEvent::Cost(u) => more = u,
                 AgentEvent::Text(t) => said = t,
                 _ => {}
             });
+            self.tel.borrow_mut().agent_retry(began, &said);
             summary = summary_block(&said).or(summary);
             spent = Usage {
                 tokens_in: spent.tokens_in + more.tokens_in,
@@ -412,6 +445,7 @@ impl Worker<'_> {
         let mut criteria = vec![change];
         criteria.append(&mut judged.criteria);
         let mut verdict = self.verdict(criteria, judged.unverified);
+        self.tel.borrow_mut().judged(&verdict);
         if cfg.test_fix_rounds > 0 {
             verdict.set("fix_rounds", Value::int(rounds.into()));
         }
@@ -432,7 +466,9 @@ impl Worker<'_> {
         }
         let scored = (cfg.ship_merge || cfg.ship_review).then(|| {
             let (lines, files) = changed_size(wt);
-            risk_by_code(&verdict, lines, files)
+            let scored = risk_by_code(&verdict, lines, files);
+            self.tel.borrow_mut().scored(&verdict, scored.0);
+            scored
         });
         let risk = scored.clone().filter(|_| cfg.ship_merge);
         let review = match (&scored, cfg.ship_review) {
@@ -441,6 +477,7 @@ impl Worker<'_> {
             }
             _ => None,
         };
+        let began = Instant::now();
         let sections = cfg.ship_sections.then(|| {
             let stat = git(wt, &["show", "--stat", "--format=", "HEAD"]).unwrap_or_default();
             pr_sections(&Pr {
@@ -468,7 +505,9 @@ impl Worker<'_> {
         if let Some(block) = &review {
             body = format!("{body}\n\n{block}\n");
         }
-        self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)))
+        let end = self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)));
+        self.tel.borrow_mut().add(telemetry::PUBLISH, began);
+        end
     }
 
     fn strict(
@@ -518,6 +557,7 @@ impl Worker<'_> {
                     "no new suppression, no tool config change, no removed assertion",
                 )),
                 false => {
+                    self.tel.borrow_mut().gate_failures.extend(found.clone());
                     judged
                         .criteria
                         .push(criterion("gate:diff", "UNMET", &found.join("\n")));
@@ -559,6 +599,10 @@ impl Worker<'_> {
             )),
             strict::RedGreen::Passes(cmd) => {
                 let message = strict::passes_on_base(&files, &cmd);
+                let names = files.join(", ");
+                self.tel.borrow_mut().gate_failures.push(format!(
+                    "gate:redgreen: the new tests pass on the base commit: {names}"
+                ));
                 judged
                     .criteria
                     .push(criterion("gate:redgreen", "UNMET", &message));
@@ -611,6 +655,12 @@ impl Worker<'_> {
             self.record(None, vec![("review", Value::str("not needed"))])?;
             return Ok(None);
         };
+        {
+            let mut tel = self.tel.borrow_mut();
+            tel.review_triggered = true;
+            tel.risk_score += i64::from(scored.0 == "low");
+        }
+        let began = Instant::now();
         let outcome = base.and_then(|b| {
             let diff = git(wt, &["diff", &format!("{b}..HEAD")])?;
             let card_text = self
@@ -635,16 +685,24 @@ impl Worker<'_> {
                 ..spec.clone()
             };
             let mut said = String::new();
-            let exit = reviewer.run(&ask, ws, None, &mut |e| {
+            let asked = Instant::now();
+            let ran = reviewer.run(&ask, ws, None, &mut |e| {
                 if let AgentEvent::Text(t) = e {
                     said = t
                 }
-            })?;
+            });
+            self.tel.borrow_mut().call("review", asked, &said);
+            let exit = ran?;
             match exit.exit {
                 0 => review::findings(&said, &files),
                 n => Err(format!("claude {}", ended(Some(n)))),
             }
         });
+        {
+            let mut tel = self.tel.borrow_mut();
+            tel.add(telemetry::AI_REVIEW, began);
+            tel.review_issues = outcome.as_ref().map_or(0, |f| f.len() as i64);
+        }
         let ran = outcome.as_ref().map_or("failed", |_| "ran");
         self.record(
             None,
@@ -711,7 +769,11 @@ impl Worker<'_> {
         let (repo, checks) = match checks {
             None => {
                 let log = run.join("test.log");
-                let (status, why) = run_test(command, wt, &log);
+                let began = Instant::now();
+                let (status, why, exit) = run_test(command, wt, &log);
+                if let Some(exit) = exit {
+                    self.tel.borrow_mut().check("test", began, exit);
+                }
                 let red = (status == "UNMET")
                     .then(|| fix_message(shown, &fs::read_to_string(&log).unwrap_or_default()));
                 let unverified = (status == "not-verified")
@@ -739,7 +801,9 @@ impl Worker<'_> {
         let (mut criteria, mut red) = (Vec::new(), Vec::new());
         for s in &checks.steps {
             let log = logs.join(format!("{}.log", s.name));
+            let began = Instant::now();
             let r = evidence::step(&s.run, wt, &log, s.timeout_s)?;
+            self.tel.borrow_mut().check(&s.name, began, r.exit);
             let text = fs::read_to_string(&log).unwrap_or_default();
             if r.exit == 0 {
                 criteria.push(criterion(&s.name, "MET", &format!("`{}` exited 0", s.run)));
@@ -1099,9 +1163,13 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     run_out(Command::new("git").args(args).current_dir(dir))
 }
 
-fn run_test(cmd: &[String], wt: &Path, log: &Path) -> (&'static str, String) {
+fn run_test(cmd: &[String], wt: &Path, log: &Path) -> (&'static str, String, Option<i32>) {
     let Some(prog) = cmd.first() else {
-        return ("not-verified", "no spec.test.command in squad.yaml".into());
+        return (
+            "not-verified",
+            "no spec.test.command in squad.yaml".into(),
+            None,
+        );
     };
     let shown = cmd.join(" ");
     let prog = match prog.contains('/') {
@@ -1120,12 +1188,13 @@ fn run_test(cmd: &[String], wt: &Path, log: &Path) -> (&'static str, String) {
     });
     let last = tail(&fs::read_to_string(log).unwrap_or_default());
     match status {
-        Ok(s) if s.success() => ("MET", format!("`{shown}` exited 0")),
+        Ok(s) if s.success() => ("MET", format!("`{shown}` exited 0"), Some(0)),
         Ok(s) => (
             "UNMET",
             format!("`{shown}` {}; its last lines:\n{last}", ended(s.code())),
+            Some(s.code().unwrap_or(-1)),
         ),
-        Err(e) => ("UNMET", format!("`{shown}` did not start: {e}")),
+        Err(e) => ("UNMET", format!("`{shown}` did not start: {e}"), Some(-1)),
     }
 }
 
