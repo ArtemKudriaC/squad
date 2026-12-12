@@ -104,10 +104,7 @@ fn mid_turn_shows_the_steps_and_is_not_done() {
         v.get("started").unwrap().as_str(),
         Some("2026-12-12T10:00:00Z")
     );
-    assert_eq!(
-        steps(&v),
-        ["Running cargo test --workspace", "Reading main.rs"]
-    );
+    assert_eq!(steps(&v), ["Running cargo test", "Reading main.rs"]);
     assert_eq!(
         v.get("text").unwrap().as_str(),
         Some("Looking.\n\nLooking.")
@@ -179,13 +176,13 @@ fn step_lines_are_short_and_plain() {
             ),
         ],
     );
-    let want = format!("Running {}", "x".repeat(80));
+    let want = format!("Running {}", "x".repeat(72));
     assert_eq!(
         steps(&live(&root)),
         [
             want.as_str(),
             "Editing lib.rs",
-            "Searching fn main",
+            "Searching the code",
             "Searching the web",
             "Opening example.org",
             "Asking a helper",
@@ -305,5 +302,198 @@ fn the_remote_allow_list_forwards_it_and_the_catalog_lists_it() {
     let root = world("cat", &[]);
     let o = squad(&root, &["commands", "--json"]);
     assert!(String::from_utf8_lossy(&o.stdout).contains("\"lead-live\""));
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn file_of(root: &Path) -> PathBuf {
+    root.join(format!(".claude/projects/x/{SID}.jsonl"))
+}
+
+fn age(root: &Path, secs: u64) {
+    let f = fs::File::options()
+        .append(true)
+        .open(file_of(root))
+        .unwrap();
+    f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs))
+        .unwrap();
+}
+
+#[test]
+fn a_tail_with_no_parsable_entry_does_not_panic() {
+    let root = world("huge", &["x".repeat(600_000)]);
+    let v = live(&root);
+    assert_eq!(v.get("session").unwrap().as_str(), Some(SID));
+    assert_eq!(v.get("turn"), Some(&Value::Null));
+    assert_eq!(v.get("started"), Some(&Value::Null));
+    assert!(steps(&v).is_empty());
+    assert!(!done(&v));
+    age(&root, 3600);
+    assert!(done(&live(&root)));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn step_lines_hide_raw_arguments_and_secret_file_names() {
+    let root = world(
+        "plainsteps",
+        &[
+            user("u1", "2026-12-12T10:00:00Z", "go"),
+            tool(
+                "2026-12-12T10:00:01Z",
+                "Bash",
+                "{\"command\":\"squad status p\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:02Z",
+                "Bash",
+                "{\"command\":\"export FOO=bar\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:03Z",
+                "Bash",
+                "{\"command\":\"curl -H x\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:04Z",
+                "Bash",
+                "{\"command\":\"TOKEN=abc make\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:05Z",
+                "Read",
+                "{\"file_path\":\"/h/.env.local\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:06Z",
+                "Edit",
+                "{\"file_path\":\"/h/.ssh/id_ed25519\"}",
+            ),
+            tool(
+                "2026-12-12T10:00:07Z",
+                "Read",
+                "{\"file_path\":\"/h/ca.pem\"}",
+            ),
+            tool("2026-12-12T10:00:08Z", "Glob", "{\"pattern\":\"**/*.rs\"}"),
+        ],
+    );
+    assert_eq!(
+        steps(&live(&root)),
+        [
+            "Running squad status",
+            "Running export",
+            "Running curl",
+            "Running a command",
+            "Reading a file",
+            "Editing a file",
+            "Reading a file",
+            "Searching the code",
+        ]
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_stale_or_interrupted_turn_is_done() {
+    let root = world(
+        "stale",
+        &[
+            user("u1", "2026-12-12T10:00:00Z", "go"),
+            tool(
+                "2026-12-12T10:00:02Z",
+                "Read",
+                "{\"file_path\":\"/a/b.rs\"}",
+            ),
+        ],
+    );
+    assert!(!done(&live(&root)));
+    age(&root, 700);
+    assert!(done(&live(&root)));
+    let _ = fs::remove_dir_all(&root);
+    let root = world(
+        "interrupted",
+        &[
+            user("u1", "2026-12-12T10:00:00Z", "go"),
+            tool(
+                "2026-12-12T10:00:02Z",
+                "Read",
+                "{\"file_path\":\"/a/b.rs\"}",
+            ),
+            user(
+                "u2",
+                "2026-12-12T10:00:03Z",
+                "[Request interrupted by user for tool use]",
+            ),
+        ],
+    );
+    let v = live(&root);
+    assert_eq!(v.get("turn").unwrap().as_str(), Some("u1"));
+    assert_eq!(steps(&v), ["Reading b.rs"]);
+    assert!(done(&v));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn notifications_and_summaries_do_not_start_a_turn() {
+    let compact = "{\"type\":\"user\",\"uuid\":\"c1\",\"timestamp\":\"2026-12-12T10:00:09Z\",\"isCompactSummary\":true,\"message\":{\"role\":\"user\",\"content\":\"summary\"}}".to_string();
+    let root = world(
+        "notes",
+        &[
+            user("u1", "2026-12-12T10:00:00Z", "go"),
+            tool(
+                "2026-12-12T10:00:02Z",
+                "Read",
+                "{\"file_path\":\"/a/b.rs\"}",
+            ),
+            user(
+                "n1",
+                "2026-12-12T10:00:03Z",
+                "<task-notification>done</task-notification>",
+            ),
+            user(
+                "n2",
+                "2026-12-12T10:00:04Z",
+                "<system-reminder>x</system-reminder>",
+            ),
+            user("n3", "2026-12-12T10:00:05Z", "Caveat: the messages below"),
+            compact,
+        ],
+    );
+    let v = live(&root);
+    assert_eq!(v.get("turn").unwrap().as_str(), Some("u1"));
+    assert_eq!(steps(&v), ["Reading b.rs"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_transcript_is_found_by_exact_stem_or_one_full_id_never_a_short_prefix() {
+    let root = world("lookup", &[user("u1", "2026-12-12T10:00:00Z", "go")]);
+    let id = root.join(".claude/squad/p/lead.id");
+    fs::write(&id, "5e55e55e\n").unwrap();
+    assert_eq!(live(&root).get("session").unwrap().as_str(), Some(SID));
+    fs::write(&id, "5e\n").unwrap();
+    assert_eq!(live(&root).get("session"), Some(&Value::Null));
+    fs::write(&id, "5e55e55e\n").unwrap();
+    let other = "5e55e55e-1111-4000-8000-0000000000cc";
+    fs::write(root.join(format!(".claude/projects/x/{other}.jsonl")), "").unwrap();
+    assert_eq!(live(&root).get("session"), Some(&Value::Null));
+    fs::write(&id, format!("{other}\n")).unwrap();
+    assert_eq!(live(&root).get("session").unwrap().as_str(), Some(other));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_cut_tail_with_no_user_entry_has_no_turn_and_no_start() {
+    let mut lines = Vec::new();
+    for i in 0..800 {
+        lines.push(answer(
+            &format!("2026-12-12T08:{:02}:00Z", i % 60),
+            &"p".repeat(1000),
+        ));
+    }
+    let root = world("cutnouser", &lines);
+    let v = live(&root);
+    assert_eq!(v.get("turn"), Some(&Value::Null));
+    assert_eq!(v.get("started"), Some(&Value::Null));
+    assert!(done(&v));
     let _ = fs::remove_dir_all(&root);
 }

@@ -1,14 +1,19 @@
-use crate::lead::transcript_path;
+use crate::board::mtime;
+use crate::lead::transcript_exact;
 use crate::secrets::scrub;
 use squad_core::json::{parse, Value};
 use squad_core::{slug, Clock, Engine, Store};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const TAIL_BYTES: u64 = 512 * 1024;
 const MAX_STEPS: usize = 50;
 const MAX_TEXT: usize = 8000;
+const MAX_STEP: usize = 80;
+const STALE_SECS: f64 = 600.0;
+const NOT_A_TURN: [&str; 3] = ["<task-notification>", "<system-reminder>", "Caveat:"];
 
 fn tail(path: &Path) -> Option<(String, bool)> {
     let mut f = File::open(path).ok()?;
@@ -47,12 +52,50 @@ fn flag(v: &Value, k: &str) -> bool {
     v.get(k).is_some_and(Value::truthy)
 }
 
+fn first_text(entry: &Value) -> String {
+    blocks(entry)
+        .iter()
+        .find(|x| kind(x) == "text")
+        .and_then(|x| x.get("text").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
+}
+
 fn real_user(entry: &Value) -> bool {
     let b = blocks(entry);
+    let t = first_text(entry);
+    let t = t.trim_start();
     kind(entry) == "user"
         && !flag(entry, "isMeta")
+        && !flag(entry, "isCompactSummary")
+        && !interrupted(entry)
         && b.iter().any(|x| kind(x) == "text")
         && b.iter().all(|x| kind(x) != "tool_result")
+        && !NOT_A_TURN.iter().any(|p| t.starts_with(p))
+}
+
+fn interrupted(entry: &Value) -> bool {
+    kind(entry) == "user"
+        && first_text(entry)
+            .trim_start()
+            .starts_with("[Request interrupted")
+}
+
+fn secret_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.starts_with(".env")
+        || [".pem", ".key", ".p12"].iter().any(|e| n.ends_with(e))
+        || ["id_rsa", "id_ed25519", "credential", "secret", "token"]
+            .iter()
+            .any(|w| n.contains(w))
+}
+
+fn file_name(path: &str) -> &str {
+    let n = base(path);
+    if secret_name(n) {
+        "a file"
+    } else {
+        n
+    }
 }
 
 fn base(path: &str) -> &str {
@@ -74,21 +117,31 @@ fn step(tool: &Value) -> String {
             let said = words
                 .windows(2)
                 .find(|w| base(w[0]) == "squad" && matches!(w[1], "post" | "ask"));
-            match said {
-                Some(w) if w[1] == "post" => "Posting the reply".into(),
-                Some(_) => "Asking the owner".into(),
-                None => {
-                    let line = cmd.lines().next().unwrap_or("");
-                    format!("Running {}", line.chars().take(80).collect::<String>())
+            let line: Vec<&str> = cmd
+                .lines()
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            let plain = |w: &str| !w.is_empty() && w.bytes().all(|c| c.is_ascii_lowercase());
+            match (said, line.first()) {
+                (Some(w), _) if w[1] == "post" => "Posting the reply".into(),
+                (Some(_), _) => "Asking the owner".into(),
+                (None, Some(f)) if !f.contains(['=', '"', '\'', '`']) => {
+                    match line.get(1).filter(|w| plain(w)) {
+                        Some(second) => format!("Running {} {second}", base(f)),
+                        None => format!("Running {}", base(f)),
+                    }
                 }
+                _ => "Running a command".into(),
             }
         }
-        "Read" => format!("Reading {}", base(input(tool, &["file_path", "path"]))),
+        "Read" => format!("Reading {}", file_name(input(tool, &["file_path", "path"]))),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!(
             "Editing {}",
-            base(input(tool, &["file_path", "path", "notebook_path"]))
+            file_name(input(tool, &["file_path", "path", "notebook_path"]))
         ),
-        "Grep" | "Glob" => format!("Searching {}", input(tool, &["pattern"])),
+        "Grep" | "Glob" => "Searching the code".into(),
         "WebSearch" => "Searching the web".into(),
         "WebFetch" => {
             let url = input(tool, &["url"]);
@@ -119,10 +172,16 @@ fn finished(entry: &Value) -> bool {
     kind(entry) == "assistant"
         && blocks(entry).iter().all(|x| kind(x) != "tool_use")
         && match entry.get("message").and_then(|m| m.get("stop_reason")) {
-            Some(Value::Str(s)) => s != "tool_use",
+            Some(Value::Str(s)) => {
+                matches!(s.as_str(), "end_turn" | "stop_sequence") || s != "tool_use"
+            }
             Some(_) => false,
             None => true,
         }
+}
+
+fn capped(step: &str) -> String {
+    scrub(step).chars().take(MAX_STEP).collect()
 }
 
 fn stamp(x: &Value) -> String {
@@ -140,7 +199,7 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
     }
     let sid = e.text_of(&format!("{p}/lead.id")).trim().to_string();
     let found = (!sid.is_empty())
-        .then(|| transcript_path(&sid))
+        .then(|| transcript_exact(&sid))
         .flatten()
         .and_then(|path| Some((tail(&path)?, path)));
     let Some(((raw, cut), path)) = found else {
@@ -150,6 +209,10 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let stale = now - mtime(&path) > STALE_SECS;
     let parsed: Vec<Value> = raw.lines().filter_map(|l| parse(l).ok()).collect();
     let entries: Vec<&Value> = parsed
         .iter()
@@ -166,6 +229,12 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
         }
     };
     let turn = &entries[from..];
+    let Some(&first) = turn.first() else {
+        let mut v = empty(p);
+        v.set("session", Value::Str(session));
+        v.set("done", Value::Bool(stale));
+        return Ok(v);
+    };
     let mut steps = Vec::new();
     let mut said = Vec::new();
     for x in turn.iter().filter(|x| kind(x) == "assistant") {
@@ -173,7 +242,7 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
             match kind(&b) {
                 "tool_use" => steps.push(Value::Obj(vec![
                     ("ts".into(), Value::Str(stamp(x))),
-                    ("text".into(), Value::Str(scrub(&step(&b)))),
+                    ("text".into(), Value::Str(capped(&step(&b)))),
                 ])),
                 "text" => {
                     let t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
@@ -190,19 +259,21 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
     let text = scrub(&said.join("\n\n"));
     let drop = text.chars().count().saturating_sub(MAX_TEXT);
     let text: String = text.chars().skip(drop).collect();
-    let first = turn[0];
     let turn_id = at.map(|_| {
         first
             .get("uuid")
             .and_then(Value::as_str)
             .map_or_else(|| stamp(first), str::to_string)
     });
-    let done = turn.last().is_none_or(|x| finished(x));
+    let done = stale || turn.last().is_none_or(|x| finished(x) || interrupted(x));
     Ok(Value::Obj(vec![
         ("project".into(), Value::str(p)),
         ("session".into(), Value::Str(session)),
         ("turn".into(), turn_id.map_or(Value::Null, Value::Str)),
-        ("started".into(), Value::Str(stamp(first))),
+        (
+            "started".into(),
+            at.map_or(Value::Null, |_| Value::Str(stamp(first))),
+        ),
         ("steps".into(), Value::Arr(steps)),
         ("text".into(), Value::Str(text)),
         ("done".into(), Value::Bool(done)),

@@ -479,10 +479,13 @@ fn claude() -> String {
         .unwrap_or_else(|| "claude".into())
 }
 
-pub(crate) fn transcript_path(sid: &str) -> Option<PathBuf> {
-    let projects = home()?.join(".claude/projects");
-    let mut found: Vec<(f64, PathBuf)> = fs::read_dir(projects)
-        .ok()?
+fn transcripts(sid: &str) -> Vec<(f64, PathBuf)> {
+    let found = home()
+        .map(|h| h.join(".claude/projects"))
+        .and_then(|d| fs::read_dir(d).ok());
+    let mut found: Vec<(f64, PathBuf)> = found
+        .into_iter()
+        .flatten()
         .flatten()
         .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
         .filter_map(|f| {
@@ -493,7 +496,29 @@ pub(crate) fn transcript_path(sid: &str) -> Option<PathBuf> {
         })
         .collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.pop().map(|(_, path)| path)
+    found
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn transcript_path(sid: &str) -> Option<PathBuf> {
+    transcripts(sid).pop().map(|(_, path)| path)
+}
+
+pub(crate) fn transcript_exact(sid: &str) -> Option<PathBuf> {
+    let found = transcripts(sid);
+    let same: Vec<&(f64, PathBuf)> = found.iter().filter(|(_, p)| stem(p) == sid).collect();
+    if let Some((_, path)) = same.last() {
+        return Some(path.clone());
+    }
+    let full: Vec<&(f64, PathBuf)> = found.iter().filter(|(_, p)| stem(p).len() == 36).collect();
+    let names: std::collections::BTreeSet<String> = full.iter().map(|(_, p)| stem(p)).collect();
+    let one = sid.len() >= 8 && names.len() == 1;
+    one.then(|| full[full.len() - 1].1.clone())
 }
 
 fn transcript_id(sid: &str) -> Option<String> {
