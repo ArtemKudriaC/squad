@@ -128,8 +128,13 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     if cfg.test_steps {
         out.push(("test.steps".into(), Value::str("repo")));
     }
-    if cfg.test_diff_gates {
-        out.push(("test.diffGates".into(), Value::Bool(true)));
+    for (on, key) in [
+        (cfg.test_diff_gates, "test.diffGates"),
+        (cfg.test_red_green, "test.redGreen"),
+    ] {
+        if on {
+            out.push((key.into(), Value::Bool(true)));
+        }
     }
     if cfg.ship_sections {
         out.push(("ship.body".into(), Value::str("sections")));

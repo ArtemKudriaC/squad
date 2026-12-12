@@ -56,6 +56,8 @@ pub struct Setup<'a> {
     pub resumed: &'a str,
     pub test: &'a str,
     pub options: &'a str,
+    pub repo_file: Option<&'a str>,
+    pub card_extra: &'a str,
 }
 
 pub fn fixture(c: &Setup) -> Fx {
@@ -91,9 +93,13 @@ pub fn fixture(c: &Setup) -> Fx {
         format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {}\n{}  worker:\n    jail: off\n", c.test, c.options),
     )
     .unwrap();
+    if let Some(text) = c.repo_file {
+        fs::create_dir_all(state.join("repos")).unwrap();
+        fs::write(state.join("repos/fx.yaml"), text).unwrap();
+    }
     fs::write(
         state.join("cards/add-done.md"),
-        "---\ntitle: Add done.txt at the repo root\nrepo: fx\n---\nAdd a file done.txt at the repo root.\n",
+        format!("---\ntitle: Add done.txt at the repo root\nrepo: fx\n{}---\nAdd a file done.txt at the repo root.\n", c.card_extra),
     )
     .unwrap();
     fs::write(root.join("README.md"), "fixture\n").unwrap();
@@ -113,6 +119,8 @@ pub fn base<'a>(name: &'a str) -> Setup<'a> {
         resumed: "echo ok > fixed.txt",
         test: PASSES,
         options: "    fixRounds: 2\n",
+        repo_file: None,
+        card_extra: "",
     }
 }
 

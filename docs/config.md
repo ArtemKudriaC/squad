@@ -478,9 +478,12 @@ spec:
     command: [sh, -c, "make test"]
     fixRounds: 2
     diffGates: true                 # default false
+    redGreen: true                  # default false
 ```
 
-A bad value is an error with its line, for example `squad.yaml:11: spec.test.diffGates is maybe, not true or false`. `squad plan` lists the key when it is on (`test.diffGates`).
+A bad value is an error with its line, for example `squad.yaml:11: spec.test.diffGates is maybe, not true or false`
+or `spec.test.redGreen is 1, not true or false`. `squad plan` lists each key that is on (`test.diffGates`,
+`test.redGreen`).
 
 **`spec.test.diffGates: true`** runs after the worker's change and after the test command or repo steps, on the
 lines `git diff -U0` shows against the commit the worktree was made from. Only added lines and changed files count;
@@ -509,6 +512,30 @@ names the file, the line when known, and what to undo:
 A test file is a path the core's test rule matches (a `test`, `tests`, `__tests__`, `spec` or `e2e` folder, a
 `.test.` or `.spec.` name, `test_*.py`, `*_test.py`, `*_test.go`, `*Test.swift`), a `*_test.rs` file, or a Java or
 Kotlin file named `Test*`, `*Test`, `*Tests` or `*IT`.
+
+**`spec.test.redGreen: true`** checks that the new tests can fail. When the diff adds or changes test files and every
+check is green, squad makes a temporary detached worktree at the base commit, copies the worker's test files into it
+(the other files stay as the base has them) and runs the repo file's `test_files:` command there, then removes the
+worktree whatever happens. Top-level folders git ignores in the worker's worktree (such as `node_modules` or
+`target`) are linked into it so the base run has its dependencies. Any non-zero exit on the base is red and counts,
+a compile or import error included; a timeout proves nothing and is `not-verified`. Exit 0 on the base fails the
+gate (`gate:redgreen` UNMET) and the worker gets, in a fix round: `The new tests pass on the base commit without your
+change: they do not reproduce the problem or check the new logic.` with the file names and the command. The command
+is the repo file's `test_files:` key, with `{files}` replaced by the changed test files, each single-quoted:
+
+```yaml repo-file
+verify:
+  - name: unit
+    run: npx jest
+test_files: npx jest --runTestsByPath {files}
+```
+
+A `test_files:` without `{files}` is an error with its line and fails the card before any worktree is made. Test
+files for this gate are the test files above with a source extension (`js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts`,
+`cts`, `py`, `go`, `rs`, `java`, `kt`, `swift`, `rb`); a deleted one is left out. With no `test_files:` command the
+gate does not run: the `gate:redgreen` criterion is `not-verified` and the verdict `met-with-unverified`. A card with
+`category: refactor` (or `kind: refactor`) skips the gate; so does a diff with no test files. A passing run adds a
+`gate:redgreen` MET criterion.
 
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 

@@ -15,6 +15,7 @@ pub struct Config {
     pub test_fix_rounds: u32,
     pub test_steps: bool,
     pub test_diff_gates: bool,
+    pub test_red_green: bool,
     pub ship_sections: bool,
     pub ship_merge: bool,
     pub worktree_repo: bool,
@@ -270,6 +271,7 @@ impl Default for Config {
             test_fix_rounds: 0,
             test_steps: false,
             test_diff_gates: false,
+            test_red_green: false,
             ship_sections: false,
             worktree_repo: false,
             ship_merge: false,
@@ -1112,6 +1114,7 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                             }
                         }
                         "diffGates" => cfg.test_diff_gates = flag(v, no, "spec.test.diffGates")?,
+                        "redGreen" => cfg.test_red_green = flag(v, no, "spec.test.redGreen")?,
                         _ => return fail(no, format!("unknown key spec.test.{k}")),
                     }
                 }
@@ -1356,6 +1359,24 @@ fn flag(v: Node, no: usize, at: &str) -> Result<bool, ConfigError> {
         "true" => Ok(true),
         "false" => Ok(false),
         t => fail(no, format!("{at} is {t}, not true or false")),
+    }
+}
+
+/// The repo file's `test_files:` command, run with `{files}` replaced by the changed test files; `None` when absent.
+pub fn test_files_command(yaml: Yaml, text: &str) -> Result<Option<String>, ConfigError> {
+    let Some((no, v)) = fields(checked(yaml, text)?, 1, "the document")?
+        .into_iter()
+        .find_map(|(no, k, v)| (k == "test_files").then_some((no, v)))
+    else {
+        return Ok(None);
+    };
+    let cmd = filled(v, no, "test_files")?;
+    match cmd.contains("{files}") {
+        true => Ok(Some(cmd)),
+        false => fail(
+            no,
+            "test_files must contain {files}, the place for the test file names",
+        ),
     }
 }
 
@@ -2179,5 +2200,24 @@ mod verify_steps_tests {
             let e = merge_rules(doc, text).unwrap_err();
             assert_eq!((e.line, e.msg.as_str()), (line, msg), "{text}");
         }
+    }
+    #[test]
+    fn test_files_command_needs_the_files_placeholder_and_is_optional() {
+        assert_eq!(
+            test_files_command(doc, "verify:\n  - name: a\n    run: x\n"),
+            Ok(None)
+        );
+        assert_eq!(
+            test_files_command(doc, "test_files: npx jest {files}\n"),
+            Ok(Some("npx jest {files}".to_string()))
+        );
+        let e = test_files_command(doc, "verify: []\ntest_files: npx jest\n").unwrap_err();
+        assert_eq!(
+            (e.line, e.msg.as_str()),
+            (
+                2,
+                "test_files must contain {files}, the place for the test file names"
+            )
+        );
     }
 }
