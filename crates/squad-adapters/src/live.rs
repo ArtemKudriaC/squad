@@ -120,7 +120,17 @@ fn step(tool: &Value) -> String {
     let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
     match name {
         "Bash" => {
-            let cmd = input(tool, &["command"]).trim();
+            let mut cmd = input(tool, &["command"]).trim();
+            while cmd.split_whitespace().next() == Some("cd") {
+                match cmd
+                    .find("&&")
+                    .map(|i| (i, 2))
+                    .or(cmd.find(';').map(|i| (i, 1)))
+                {
+                    Some((i, n)) => cmd = cmd[i + n..].trim(),
+                    None => break,
+                }
+            }
             let words: Vec<&str> = cmd.split_whitespace().collect();
             let said = words
                 .windows(2)
@@ -243,6 +253,7 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
         v.set("done", Value::Bool(stale));
         return Ok(v);
     };
+    let canary = format!("[lead:{p}]");
     let mut steps: Vec<Value> = Vec::new();
     let mut said = Vec::new();
     let mut posted = Vec::new();
@@ -269,7 +280,9 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
                     }
                 }
                 "text" => {
-                    let t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                    let t = b.get("text").and_then(Value::as_str).unwrap_or("");
+                    let t = t.replace(&canary, "");
+                    let t = t.trim();
                     if !t.is_empty() {
                         said.push(t.to_string());
                     }

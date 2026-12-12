@@ -530,7 +530,11 @@ fn a_woken_lead_shows_only_the_last_wake_without_posted_text_or_internal_tools()
                 "Bash",
                 "{\"command\":\"cd /a && ls\"}",
             ),
-            bare("2026-12-12T10:00:04Z", "Bash", "{\"command\":\"cd /b\"}"),
+            bare(
+                "2026-12-12T10:00:04Z",
+                "Bash",
+                "{\"command\":\"cd /b ; ls\"}",
+            ),
             bare(
                 "2026-12-12T10:00:05Z",
                 "Edit",
@@ -558,12 +562,38 @@ fn a_woken_lead_shows_only_the_last_wake_without_posted_text_or_internal_tools()
     );
     assert_eq!(
         steps(&v),
-        ["Running cd", "Editing new.rs", "Posting the reply"]
+        ["Running ls", "Editing new.rs", "Posting the reply"]
     );
     assert_eq!(
         v.get("text").unwrap().as_str(),
         Some("Working on the next one")
     );
     assert!(!done(&v));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_lead_marker_is_removed_and_a_cd_prefix_is_skipped() {
+    let root = world(
+        "canary",
+        &[
+            user("u1", "2026-12-12T10:00:00Z", "go"),
+            bare(
+                "2026-12-12T10:00:01Z",
+                "Bash",
+                "{\"command\":\"cd /x && bin/squad post p t1 hi\"}",
+            ),
+            bare(
+                "2026-12-12T10:00:02Z",
+                "Bash",
+                "{\"command\":\"cd /x; cargo test\"}",
+            ),
+            answer("2026-12-12T10:00:03Z", "[lead:p]"),
+            answer("2026-12-12T10:00:04Z", "[lead:p] Done here. [lead:p]"),
+        ],
+    );
+    let v = live(&root);
+    assert_eq!(steps(&v), ["Posting the reply", "Running cargo test"]);
+    assert_eq!(v.get("text").unwrap().as_str(), Some("Done here."));
     let _ = fs::remove_dir_all(&root);
 }
