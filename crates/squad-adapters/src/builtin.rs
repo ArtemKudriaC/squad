@@ -2,7 +2,7 @@ use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::evidence::{self, RepoChecks, TIMED_OUT};
 use crate::forge::{cli_at, origin_of};
 use crate::ship::{merge_check, risk_by_code, Run};
-use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use crate::{card_prompt, jail, strict, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
 use squad_core::json::{dumps, parse, Value};
@@ -350,7 +350,11 @@ impl Worker<'_> {
         }
 
         git(wt, &["add", "-A"])?;
-        let judge = || self.judge(src, wt, run, test_command, &test, checks.as_ref());
+        let judge = || {
+            let mut judged = self.judge(src, wt, run, test_command, &test, checks.as_ref())?;
+            self.strict(src, wt, card, cfg, &mut judged)?;
+            Ok::<Judged, String>(judged)
+        };
         let mut judged = judge()?;
         let mut summary = summary_block(&text);
         let (mut rounds, mut spent) = (0u32, usage.clone());
@@ -454,6 +458,62 @@ impl Worker<'_> {
             ),
         };
         self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)))
+    }
+
+    fn strict(
+        &self,
+        src: &Path,
+        wt: &Path,
+        card: &Card,
+        cfg: &squad_core::config::Config,
+        judged: &mut Judged,
+    ) -> Result<(), String> {
+        if !cfg.test_diff_gates {
+            return Ok(());
+        }
+        let base = evidence::base_of(src, wt)?;
+        let patch = git(
+            wt,
+            &[
+                "-c",
+                "core.quotepath=off",
+                "diff",
+                "-U0",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-renames",
+                &base,
+            ],
+        )?;
+        let diffs = strict::parse_diff(&patch);
+        if cfg.test_diff_gates {
+            let touches: Vec<String> = card
+                .get("touches")
+                .unwrap_or("")
+                .split(',')
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .collect();
+            let allow = strict::Allow {
+                touches: &touches,
+                removes: card_flag(card, "removes"),
+            };
+            let found = strict::gates(&diffs, &allow);
+            match found.is_empty() {
+                true => judged.criteria.push(criterion(
+                    "gate:diff",
+                    "MET",
+                    "no new suppression, no tool config change, no removed assertion",
+                )),
+                false => {
+                    judged
+                        .criteria
+                        .push(criterion("gate:diff", "UNMET", &found.join("\n")));
+                    more_red(judged, strict::gate_message(&found));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn checkout(&self, card: &Card, cfg: &squad_core::config::Config) -> Result<PathBuf, String> {
@@ -730,6 +790,17 @@ fn card_repo(card: &Card, cfg: &squad_core::config::Config) -> Option<String> {
         (None, [only]) => Some(only.clone()),
         _ => None,
     }
+}
+
+fn card_flag(card: &Card, key: &str) -> bool {
+    matches!(card.get(key), Some("true" | "yes"))
+}
+
+fn more_red(judged: &mut Judged, message: String) {
+    judged.red = Some(match judged.red.take() {
+        Some(red) => format!("{red}\n\n{message}"),
+        None => message,
+    });
 }
 
 fn changed_size(wt: &Path) -> (u64, u64) {

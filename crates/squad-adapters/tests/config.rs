@@ -49,6 +49,7 @@ fn defaults_are_the_recorded_values() {
             test_command: vec![],
             test_fix_rounds: 0,
             test_steps: false,
+            test_diff_gates: false,
             ship_sections: false,
             ship_merge: false,
             worktree_repo: false,

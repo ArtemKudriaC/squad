@@ -462,6 +462,54 @@ merges), the verdict, `owners`, `hold`, `max_risk`, CI, then the merge. `SHIPPED
 closes a merged card as it does any merged pull request. A checkout with no `origin/HEAD` merges nothing, because the
 changed paths cannot be checked.
 
+### Strict gates, red then green, and one risk review (built-in pipeline)
+
+Optional checks, each off by default. With none of the keys set the pipeline behaves as before.
+
+```yaml builtin-strict
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: blog
+spec:
+  pipeline: builtin
+  repos: [blog]
+  test:
+    command: [sh, -c, "make test"]
+    fixRounds: 2
+    diffGates: true                 # default false
+```
+
+A bad value is an error with its line, for example `squad.yaml:11: spec.test.diffGates is maybe, not true or false`. `squad plan` lists the key when it is on (`test.diffGates`).
+
+**`spec.test.diffGates: true`** runs after the worker's change and after the test command or repo steps, on the
+lines `git diff -U0` shows against the commit the worktree was made from. Only added lines and changed files count;
+a line already in the repo never fires. A failure is a `gate:diff` UNMET criterion and its message goes back to the
+worker in a fix round (the same two rounds as any failed check, together with a failed check's message). Each item
+names the file, the line when known, and what to undo:
+
+- a new suppression on an added line: `eslint-disable`, `@ts-ignore`, `@ts-expect-error`, `noqa`, `type: ignore`,
+  `nolint`; and a new disabled or focused test: `.skip(`, `.only(`, `xit(`, `xdescribe(` (JS and TS files),
+  `pytest.mark.skip` (Python), `t.Skip` (Go), `#[ignore` (Rust), `@Disabled` and `@Ignore` (Java and Kotlin). A name
+  must start at a word boundary (`exit(` is not `xit(`). A directive the same file also loses on a removed line is
+  not new (an edited line that keeps its directive). Markdown and text files are not searched.
+- a change to a linter, type-checker or test-runner config file, matched by file name: `.eslintrc*`,
+  `eslint.config.*`, `.prettierrc*`, `prettier.config.*`, `biome.json*`, `tsconfig*.json`, `jest.config.*`,
+  `vitest.config.*`, `vitest.workspace.*`, `playwright.config.*`, `karma.conf.*`, `.mocharc*`, `.stylelintrc*`,
+  `pytest.ini`, `setup.cfg`, `tox.ini`, `.flake8`, `mypy.ini`, `.pylintrc`, `ruff.toml`, `conftest.py`,
+  `pyproject.toml` (the whole file, because a `-U0` diff does not say which section changed), `.golangci.*`,
+  `clippy.toml`, `rustfmt.toml`. The card allows it by listing the file in its `touches:` (the exact path, or a glob
+  whose last segment is not only wildcards, so `src/**` or `**` does not allow it but `tsconfig*.json` does).
+- removed or commented-out assertions in a test file: the removed lines of the file that hold an assertion (a word
+  starting `assert`, or `expect`) or declare a test case (`it(`, `test(`, `#[test`, `@Test`, `func Test`,
+  `def test_`, `fn test_`) outnumber the added non-comment lines of the same file that do. A deleted test file counts
+  as all its lines removed; a renamed test file counts as a deletion. A card that removes functionality sets
+  `removes: true` in its front matter and this rule is skipped.
+
+A test file is a path the core's test rule matches (a `test`, `tests`, `__tests__`, `spec` or `e2e` folder, a
+`.test.` or `.spec.` name, `test_*.py`, `*_test.py`, `*_test.go`, `*Test.swift`), a `*_test.rs` file, or a Java or
+Kotlin file named `Test*`, `*Test`, `*Tests` or `*IT`.
+
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 
 1. makes a git worktree of the checkout at `runs/<task_id>/worktree` on a new branch `squad/<task_id>` from
