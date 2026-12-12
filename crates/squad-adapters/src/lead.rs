@@ -479,21 +479,26 @@ fn claude() -> String {
         .unwrap_or_else(|| "claude".into())
 }
 
-fn transcript_id(sid: &str) -> Option<String> {
+pub(crate) fn transcript_path(sid: &str) -> Option<PathBuf> {
     let projects = home()?.join(".claude/projects");
-    let mut found: Vec<(f64, String)> = fs::read_dir(projects)
+    let mut found: Vec<(f64, PathBuf)> = fs::read_dir(projects)
         .ok()?
         .flatten()
         .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
         .filter_map(|f| {
             let name = f.file_name().to_string_lossy().into_owned();
-            let stem = name.strip_suffix(".jsonl")?.to_string();
+            let stem = name.strip_suffix(".jsonl")?;
             stem.starts_with(sid)
-                .then(|| (board::mtime(&f.path()), stem))
+                .then(|| (board::mtime(&f.path()), f.path()))
         })
         .collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.pop().map(|(_, stem)| stem)
+    found.pop().map(|(_, path)| path)
+}
+
+fn transcript_id(sid: &str) -> Option<String> {
+    let path = transcript_path(sid)?;
+    Some(path.file_stem()?.to_string_lossy().into_owned())
 }
 
 const WAKE: &str = "You are squad-{p}, woken from sleep: you slept with no work and an event arrived; this session holds your earlier conversation. Run `bin/squad inbox {p}` and `bin/squad status {p}`, act on what is new, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";

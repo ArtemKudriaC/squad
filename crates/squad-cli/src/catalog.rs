@@ -149,6 +149,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "The events of one thread or card",
     ),
     (
+        "lead-live",
+        "<project> [--json]",
+        "The lead's current turn as steps and the reply so far, read from its transcript",
+    ),
+    (
         "chief history",
         "[--since <n>] [--json]",
         "The chief's conversation and its drafts",

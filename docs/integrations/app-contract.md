@@ -16,7 +16,7 @@ a line says "not verified".
 4. [The project queue: `squad queue move`](#the-project-queue-squad-queue-move)
 5. [Cards](#cards)
 6. [The lead](#the-lead): `start`, `stop`, `model`, `now`, `tell`, `inbox`
-7. [Threads](#threads): `history`, `post`, `read`, `unread`, `react`, `resolve`, `settle`, `snooze`, `schedule`
+7. [Threads](#threads): `history`, `lead-live`, `post`, `read`, `unread`, `react`, `resolve`, `settle`, `snooze`, `schedule`
 8. [Asks and decisions](#asks-and-decisions): `ask`, `answer`, `decide`, `ship`
 9. [Projects and channels](#projects-and-channels): `rename`, `archive`, `unarchive`, group chats
 10. [Talk to the chief](#talk-to-the-chief): `ask`, `send`, `history`, `status`, `goals`, `memory`, `wake`
@@ -564,6 +564,37 @@ in the output is scrubbed of secrets, not only `text`. `--json` prints one line:
 - Exit 0; 1 with one stderr line: `squad: no thread <t> in #<p>` or `squad: no project <p>: start it with ...`;
   2 with `usage: squad history <project> <thread> [--since <n>] [--json]` for a missing or extra argument or a `--since`
   that is not a whole number.
+
+### `squad lead-live <project> [--json]`
+
+The lead's current turn, so an app can show its steps and its reply as they appear instead of one answer at the end.
+Read only, allowed for an agent caller, forwarded in remote mode. squad reads the last 512 KB of the lead's Claude Code
+transcript (found from `lead.id`) and takes the turn that starts at the newest real user message (a message with
+text, not a tool result). `--json` prints one line:
+
+```json
+{"project": "p", "session": "5e55e55e-0000-4000-8000-0000000000bb", "turn": "u1", "started": "2026-12-12T10:00:00Z", "steps": [{"ts": "2026-12-12T10:00:02Z", "text": "Running cargo test --workspace"}, {"ts": "2026-12-12T10:00:10Z", "text": "Reading main.rs"}], "text": "Looking.", "done": false}
+```
+
+- `steps` has one plain line per tool the lead called, the last 50: `Running <first 80 characters of the command>`,
+  `Reading <file>`, `Editing <file>`, `Searching <pattern>`, `Searching the web`, `Opening <host>`,
+  `Asking a helper`, `Using <tool>`; `squad post` is `Posting the reply` and `squad ask` is `Asking the owner`.
+  `ts` is the time of the message that holds the call.
+- `text` is the lead's reply so far: every text block of the turn, joined by a blank line, the last 8000 characters.
+  The transcript is written once per message, not per token, so `text` and `steps` grow message by message.
+- `turn` is the `uuid` of the user message that opened the turn (its time when it has none), `started` its time. A
+  different `turn` means a new turn began.
+- `done` is `true` when the turn's last message is the lead's final answer, `false` while it is calling tools or
+  waiting for a tool result.
+- Secret-looking tokens are replaced by `[secret removed]`, as in `history`.
+- No lead, no `lead.id` or no transcript: `{"project": "p", "session": null, "turn": null, "started": null, "steps": [], "text": "", "done": true}`.
+  A transcript with no user message yet gives the same with `session` set.
+- Polling: call it every 1 to 2 seconds while a turn is open (`done` is `false`, or right after sending the lead a
+  message) and stop when `done` is `true`. It reads at most 512 KB, so this is cheap.
+- Without `--json` it prints the steps one per line, then the text. Exit 0; 1 with `squad: no project <p>: ...`; 2 with
+  `usage: squad lead-live <project> [--json]` for a missing or extra argument.
+- The one-turn coordinator (`claude -p`) is not included: squad does not record its transcript, only a session in
+  `coordinator.json` that the lead commands use to stop it.
 
 ### `squad post <project> <thread|-> <text...> [--attach <file>]...`
 
@@ -1154,6 +1185,7 @@ refused, so the server never reads a file the client named.
 | `commands` | none |
 | `inbox` | none |
 | `history` | none |
+| `lead-live` | none |
 | `queue` | none |
 | `answer` | none |
 | `ask` | none |
