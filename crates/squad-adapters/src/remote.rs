@@ -23,6 +23,7 @@ const fn plain(words: &'static [&'static str]) -> Allowed {
 pub const ALLOWED: &[Allowed] = &[
     plain(&["status"]),
     plain(&["snapshot"]),
+    plain(&["lead-chat"]),
     plain(&["needs-you"]),
     plain(&["show"]),
     plain(&["sources"]),

@@ -161,6 +161,24 @@ reads `workers[].status` instead). Exit 1 with `usage: bin/squad status <project
 
 See [Snapshot: the first paint](#snapshot-the-first-paint).
 
+`squad snapshot --json` also puts `"lead_thread": "<id>"` (or `null`) on each project row: the lead chat
+`squad lead-chat` would name, read only (no recorded case pins the snapshot).
+
+### `squad lead-chat <project> [--json]`
+
+The project's one lead chat: a thread the owner and the lead talk in. The file `<project>/lead-thread` (plain text, one
+thread id) names it, and this command is the only thing that writes it: the first call adopts the project's oldest
+unresolved thread that is not a card's (sorted by `created`, then id), or else picks the id `lead`; the file is all it
+creates (the thread's own journal appears with its first event). Later calls only read. Text prints the id; `--json`
+prints `{"project": "app", "thread": "lead", "created": true}` (`created` is false when the file already existed).
+The owner and an agent may call it; it is on the remote allow-list. Exit 1 for an unknown project, 2 for bad arguments.
+
+- `squad tell` also appends a `message` event with `"tell": "<inbox file name>"` (actor the caller, text the line) to the
+  lead chat, but only when `<project>/lead-thread` exists; its output is unchanged, and without the file it works as before.
+- A lead or coordinator may not resolve the lead chat (`squad: resolve: the lead chat stays open`, exit 1); the owner may.
+  `post <p> -` from a lead refuses with a FIX line that names the lead chat id (or says to run `squad lead-chat <p>`).
+- Any thread named in the file is a known thread, so `post`, `history` and `ask --thread` accept it before its first event.
+
 ### `squad queue [--json]`: the owner's decision queue
 
 The things waiting for the owner across all projects: merge requests to approve, reviews, rule proposals, stuck cards,
@@ -1185,6 +1203,7 @@ refused, so the server never reads a file the client named.
 |---|---|
 | `status` | none |
 | `snapshot` | none |
+| `lead-chat` | none |
 | `needs-you` | none |
 | `show` | none |
 | `sources` | none |

@@ -1821,6 +1821,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.store
             .write(&format!("{p}/inbox/{name}"), format!("{said}\n").as_bytes())?;
         let rel = ops.shown(&format!("{p}/inbox/{name}"));
+        if let Some(thread) = self.lead_file(p) {
+            let who = ops.actor();
+            self.reopen_if_resolved(p, &thread, &who)?;
+            self.event(
+                p,
+                &thread,
+                "message",
+                &who,
+                Value::str(said),
+                vec![("tell", Value::str(&name))],
+            )?;
+        }
         // ponytail: an agent's tell never counts as the owner's words; the owner's turn in its transcript is not read.
         if !ops.agent() {
             let row = Value::Obj(vec![
