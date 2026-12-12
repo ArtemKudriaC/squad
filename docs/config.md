@@ -685,6 +685,8 @@ spec:
     timeoutMinutes: 120                # a number above 0; past it the agent's process group is killed; default 120
     dropEnv: [DEPLOY_TOKEN, CLOUD_KEY] # variables removed from the agent's environment; default none
     testFirst: false                   # true adds one line to the worker prompt: a failing test first; default false
+    env:                               # environment variables the agent gets from spec.secrets; default none
+      GEMINI_API_KEY: GEMINI           # variable name: a name under spec.secrets
 ```
 
 - **Command.** `claude -p <prompt> --session-id <new id> --permission-mode <mode> --output-format json`, plus
@@ -706,6 +708,31 @@ spec:
 - **Cost.** `runs/<task_id>/cost.json` and the record's `cost` hold `minutes` (wall clock, one decimal) and
   `tokens_in`, `tokens_out`, `cache_read`, `cache_write` from the JSON result's `usage`; 0 when the output has none.
 - **Environment.** The agent inherits the worker's environment without the `dropEnv` names, under the jail below.
+- **Secrets as variables.** `spec.agent.env` maps an environment variable name to a name in `spec.secrets`:
+
+  ```yaml agent-env
+  spec:
+    secrets:
+      GEMINI: [env:SERMON_GEMINI_API_KEY, keychain:squad-sermon-gemini]
+    agent:
+      env:
+        GEMINI_API_KEY: GEMINI
+  ```
+
+  At the start of every worker call squad resolves each secret with the same resolver as `spec.sources` (the first
+  reference that has a value wins: `env:NAME` reads squad's environment, `keychain:NAME` runs
+  `security find-generic-password -s NAME -w`) and sets the value in the agent's environment only; squad's own
+  environment and the reviewer's are untouched. `squad validate` refuses a variable name that is not
+  `[A-Z_][A-Z0-9_]*`, a value that is not a name in `spec.secrets` (a literal is never accepted), a name set twice, and a
+  variable that is also in `dropEnv`, each with its line. A secret that does not resolve does not stop the card: the
+  worker starts without that variable and one line per variable goes to the top of `claude.log` and to the card's
+  events, naming the variable and the secret, never a value:
+  `secret GEMINI for GEMINI_API_KEY did not resolve: add it with security add-generic-password -s squad-sermon-gemini -a sermon -w`
+  (`-a` is the project; a secret with only an `env:` reference says `set SERMON_GEMINI_API_KEY in the environment squad
+  runs in`). A value shorter than 8 characters is not passed; the line says so. The value is written to no file squad
+  makes (record, events, verdict, SHIPPED.json, run notes, prompt); when the agent exits, squad replaces every
+  occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`. What the agent itself writes to the
+  worktree is the agent's.
 - **Test first.** `testFirst: true` adds one line to the card prompt (`squad work <project> <key> --print-prompt` shows it), after the
   quiet-builds line: "Before you change the code, write or pick one test that fails for the reason the card describes,
   run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless
@@ -715,7 +742,9 @@ spec:
   the key absent or `false` the prompt is the same as before. Any value but `true` or `false` is a `squad validate`
   error with its line number.
 
-`spec.agent` is checked by `squad validate` but not shown by `squad show` or `squad config`.
+`spec.agent` is checked by `squad validate` and compared by `squad plan` and `squad apply`. `squad show <project> --json`
+adds `{"agent": {"env": {"GEMINI_API_KEY": "GEMINI"}}}` when `env` is set (variable to secret name, never a value); `squad config` does
+not list it.
 
 ## spec.worker.jail and spec.worker.hide: the built-in worker's jail
 

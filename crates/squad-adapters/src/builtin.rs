@@ -286,11 +286,25 @@ impl Worker<'_> {
             }
             None => squad_core::config::Agent::default(),
         };
+        let (env, notes) = agent_env(cfg, &a, self.p);
+        for note in &notes {
+            eprintln!("{note}");
+            let _ = self.engine.journal_event(
+                self.p,
+                self.key,
+                "note",
+                "squad",
+                Value::str(note),
+                Vec::new(),
+            );
+        }
         let mut runner = ClaudeCode {
             permission_mode: a.permission_mode.clone(),
             settings: a.settings.clone(),
             timeout_minutes: a.timeout_minutes,
             drop_env: a.drop_env.clone(),
+            env,
+            notes,
             effort: env::var("SQUAD_EFFORT").ok(),
             log: run.join("claude.log"),
             jail,
@@ -671,6 +685,8 @@ impl Worker<'_> {
                 settings: runner.settings.clone(),
                 timeout_minutes: review::TIMEOUT_MINUTES,
                 drop_env: runner.drop_env.clone(),
+                env: Vec::new(),
+                notes: Vec::new(),
                 effort: runner.effort.clone(),
                 log: run.join("review.log"),
                 jail: runner.jail.clone(),
@@ -983,6 +999,45 @@ impl Worker<'_> {
         fields.push(("reason", Value::Str(reason)));
         Ok(("waits_owner", fields))
     }
+}
+
+const MIN_SECRET: usize = 8;
+
+fn agent_env(
+    cfg: &squad_core::config::Config,
+    a: &squad_core::config::Agent,
+    project: &str,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut env, mut notes) = (Vec::new(), Vec::new());
+    for (var, secret) in &a.env {
+        let refs = cfg
+            .secrets
+            .iter()
+            .find(|(name, _)| name == secret)
+            .map_or("", |(_, r)| r.as_str());
+        match squad_core::config::resolve_secret(refs, &crate::intake::secret_value) {
+            Some((_, v)) if v.chars().count() >= MIN_SECRET => env.push((var.clone(), v)),
+            Some(_) => notes.push(format!(
+                "secret {secret} for {var} is shorter than {MIN_SECRET} characters, so it is not passed to the worker"
+            )),
+            None => {
+                let hint = match squad_core::config::secret_refs(refs)
+                    .iter()
+                    .find_map(|r| r.strip_prefix("keychain:"))
+                {
+                    Some(name) => {
+                        format!("add it with security add-generic-password -s {name} -a {project} -w")
+                    }
+                    None => format!(
+                        "set {} in the environment squad runs in",
+                        refs.trim_start_matches("env:")
+                    ),
+                };
+                notes.push(format!("secret {secret} for {var} did not resolve: {hint}"));
+            }
+        }
+    }
+    (env, notes)
 }
 
 fn card_repo(card: &Card, cfg: &squad_core::config::Config) -> Option<String> {

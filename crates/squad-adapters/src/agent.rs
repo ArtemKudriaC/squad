@@ -2,7 +2,7 @@ use squad_core::json::{parse, py_float, Value};
 use squad_core::ports::{AgentEvent, AgentExit, AgentRunner, AgentSpec, Usage, Workspace};
 use squad_core::{epoch, iso};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -21,6 +21,8 @@ pub struct ClaudeCode {
     pub settings: String,
     pub timeout_minutes: f64,
     pub drop_env: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub notes: Vec<String>,
     pub effort: Option<String>,
     pub log: PathBuf,
     pub jail: Vec<String>,
@@ -38,6 +40,24 @@ pub fn state_paths(home: &std::path::Path, drop_env: &[String]) -> Vec<PathBuf> 
         .filter(|_| !drop_env.iter().any(|k| k == "CLAUDE_CONFIG_DIR"));
     let dir = kept.map_or_else(|| home.join(".claude"), PathBuf::from);
     vec![dir, home.join(".claude.json")]
+}
+
+pub const REMOVED: &str = "[secret removed]";
+
+impl ClaudeCode {
+    fn scrub(&self) {
+        if self.env.is_empty() {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(&self.log) else {
+            return;
+        };
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        for (_, value) in &self.env {
+            text = text.replace(value.as_str(), REMOVED);
+        }
+        let _ = std::fs::write(&self.log, text);
+    }
 }
 
 impl AgentRunner for ClaudeCode {
@@ -94,9 +114,14 @@ impl AgentRunner for ClaudeCode {
         for k in &self.drop_env {
             cmd.env_remove(k);
         }
-        let out = File::create(&self.log).map_err(|e| format!("{}: {e}", self.log.display()))?;
+        let mut out =
+            File::create(&self.log).map_err(|e| format!("{}: {e}", self.log.display()))?;
+        for note in &self.notes {
+            let _ = writeln!(out, "{note}");
+        }
         let err = out.try_clone().map_err(|e| e.to_string())?;
         cmd.envs(ws.env.iter().map(|(k, v)| (k, v)))
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .current_dir(&ws.id)
             .stdin(match self.readonly {
                 Some(_) => Stdio::piped(),
@@ -138,6 +163,7 @@ impl AgentRunner for ClaudeCode {
                     group(&child);
                     let _ = child.kill();
                     let _ = child.wait();
+                    self.scrub();
                     return Err(match stopped {
                         Err(e) => format!("claude: {e}"),
                         _ => format!(
@@ -148,6 +174,7 @@ impl AgentRunner for ClaudeCode {
                 }
             }
         };
+        self.scrub();
         let mut text = String::new();
         let _ = File::open(&self.log).and_then(|mut f| f.read_to_string(&mut text));
         if let Some(u) = usage(&text) {

@@ -100,3 +100,40 @@ fn plan_and_apply_see_worker_jail_hide_and_records() {
     assert_eq!(out(&squad(&root, &["plan", "p"])), "no change\n");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn show_lists_the_env_names_and_validate_names_the_bad_line() {
+    let root = tmp("env");
+    let body = "  repos: [p]\n  secrets:\n    GEMINI: [env:P_GEMINI_KEY, keychain:squad-p-gemini]\n  agent:\n    env:\n      GEMINI_API_KEY: GEMINI\n";
+    spec(&root, body);
+    let plan = out(&squad(&root, &["plan", "p"]));
+    assert!(
+        plan.contains("agent.env.GEMINI_API_KEY (none) -> GEMINI\n"),
+        "{plan}"
+    );
+    assert!(squad(&root, &["apply", "p"]).status.success());
+    let shown = out(&squad(&root, &["show", "p", "--json"]));
+    let shown = squad_core::json::parse(&shown).unwrap();
+    let env = shown.get("agent").and_then(|a| a.get("env")).unwrap();
+    assert_eq!(
+        env.get("GEMINI_API_KEY")
+            .and_then(squad_core::json::Value::as_str),
+        Some("GEMINI")
+    );
+    assert!(!squad_core::json::dumps(&shown, None).contains("P_GEMINI_KEY"));
+
+    spec(
+        &root,
+        &body.replace("GEMINI_API_KEY: GEMINI", "GEMINI_API_KEY: OTHER"),
+    );
+    let o = squad(&root, &["validate", "p"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains(
+            "squad.yaml:11: spec.agent.env.GEMINI_API_KEY is OTHER, not a name in spec.secrets"
+        ),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let _ = fs::remove_dir_all(&root);
+}

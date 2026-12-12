@@ -252,6 +252,9 @@ pub fn agent_values(a: &config::Agent) -> Vec<(String, Value)> {
     if a.test_first {
         out.push(("agent.testFirst".into(), Value::Bool(true)));
     }
+    for (var, secret) in &a.env {
+        out.push((format!("agent.env.{var}"), Value::str(secret)));
+    }
     out
 }
 
@@ -356,8 +359,25 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn shown(&self, p: &str) -> Result<Value, ConfigError> {
-        let cfg = self.applied(p)?.map(|(_, cfg)| cfg).unwrap_or_default();
-        Ok(show(&cfg))
+        let applied = self.applied(p)?;
+        let mut out = show(
+            &applied
+                .as_ref()
+                .map(|(_, cfg)| cfg.clone())
+                .unwrap_or_default(),
+        );
+        let env = match &applied {
+            Some((text, _)) => config::agent(self.yaml, text)?.env,
+            None => Vec::new(),
+        };
+        if !env.is_empty() {
+            let names = env
+                .iter()
+                .map(|(var, secret)| (var.clone(), Value::str(secret)))
+                .collect();
+            out.set("agent", Value::Obj(vec![("env".into(), Value::Obj(names))]));
+        }
+        Ok(out)
     }
 
     pub fn plan(&self, p: &str) -> Result<Plan, ConfigError> {
