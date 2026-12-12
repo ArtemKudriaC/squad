@@ -931,8 +931,9 @@ to Claude Code when the card passes these checks, and the card's title and body 
   `<key>.md needs its definition of done first: <fields>`); a `category`, `effort`, `model` or `model_rule` outside
   the drain's values; a `repo` not in the applied `spec.repos` (`<repo> is not in the project's repos: (<list>)`).
 - **Path lists:** `touches` and `untouched` split on commas, trimmed, empties dropped.
-- **Templates:** `<project>/prompts/worker.md` is the prompt; `unattended.md`, `ship.md` and `quiet-builds.md` fill
-  its `{unattended}`, `{ship}` and `{quiet_builds}`. A missing or empty file falls back to the short built-in text
+- **Templates:** `<project>/prompts/worker.md` is the prompt; `unattended.md`, `ship.md`, `quiet-builds.md` and
+  `test-first.md` fill its `{unattended}`, `{ship}`, `{quiet_builds}` and `{test_first}` (the last only with
+  `spec.agent.testFirst: true`, see config.md). A missing or empty file falls back to the short built-in text
   (`card_prompt::BUILTIN_TEMPLATES`). Each `{name}` (lowercase and `_`) is a card field, or `{project}`, `{key}`,
   `{body}` (the trimmed card body), `{author}` (default `squad`) and `{done_condition}` (default
   `<behaviour> These pass: <tests>. Evidence: <evidence>. Not verified: <not_verified>.`). A line naming an empty or

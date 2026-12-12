@@ -28,6 +28,7 @@ pub struct Agent {
     pub settings: String,
     pub timeout_minutes: f64,
     pub drop_env: Vec<String>,
+    pub test_first: bool,
 }
 
 impl Default for Agent {
@@ -37,6 +38,7 @@ impl Default for Agent {
             settings: String::new(),
             timeout_minutes: 120.0,
             drop_env: Vec::new(),
+            test_first: false,
         }
     }
 }
@@ -1351,6 +1353,13 @@ fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
                         no,
                         format!("{at}: {bad} is not an environment variable name"),
                     );
+                }
+            }
+            "testFirst" => {
+                a.test_first = match bare(v, no, &at)?.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    t => return fail(no, format!("{at} is {t}, not true or false")),
                 }
             }
             _ => return fail(no, format!("unknown key {at}")),
