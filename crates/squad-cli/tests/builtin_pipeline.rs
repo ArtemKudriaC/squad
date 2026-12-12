@@ -16,6 +16,14 @@ struct Fx {
     bin: PathBuf,
 }
 
+impl Drop for Fx {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
 fn sh(dir: &Path, cmd: &str) {
     let o = Command::new("/bin/sh")
         .args(["-c", cmd])
@@ -119,13 +127,27 @@ fn run_card_and_stop_the_watcher(fx: &Fx) -> Value {
     let out = ok(&squad(fx, &["run", "fx", "add-done"]));
     assert!(out.starts_with("started add-done (fx)"), "{out}");
     let wf = fx.root.join(".claude/squad/fx/workers/add-done.json");
-    let t = Instant::now();
     let read = || parse(&fs::read_to_string(&wf).unwrap_or_default()).unwrap_or(Value::Null);
-    while s(&read(), "status") == "running" && t.elapsed() < Duration::from_secs(60) {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let settle = || {
+        let t = Instant::now();
+        while s(&read(), "status") == "running" && t.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    settle();
     if let Ok(pid) = fs::read_to_string(fx.root.join(".claude/squad/fx/watch.pid")) {
-        let _ = Command::new("/bin/kill").arg(pid.trim()).status();
+        let pid = pid.trim();
+        let _ = Command::new("/bin/kill").arg(pid).status();
+        let t = Instant::now();
+        while Command::new("/bin/kill")
+            .args(["-0", pid])
+            .output()
+            .is_ok_and(|o| o.status.success())
+            && t.elapsed() < Duration::from_secs(10)
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        settle();
     }
     read()
 }
