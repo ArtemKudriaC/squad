@@ -457,6 +457,7 @@ fn an_agent_cannot_set_goals_or_edit_the_memory() {
         vec!["chief", "goals", "new", "goal"],
         vec!["chief", "goals", "--clear"],
         vec!["chief", "memory", "--forget", "1"],
+        vec!["chief", "memory", "--forget-id", "0000000000000000"],
         vec!["chief", "memory", "--clear"],
     ] {
         let o = as_agent(&root, &args);
@@ -814,4 +815,129 @@ fn the_chief_folder_and_its_files_are_private() {
     ] {
         assert_eq!(mode(f), 0o600, "{f}");
     }
+}
+
+fn notes(root: &Path) -> Vec<(String, String)> {
+    let m = parse(out(&squad(root, &["chief", "memory", "--json"])).trim()).unwrap();
+    let Some(Value::Arr(a)) = m.get("notes") else {
+        panic!("no notes");
+    };
+    let Some(Value::Arr(plain)) = m.get("memory") else {
+        panic!("no memory");
+    };
+    assert_eq!(a.len(), plain.len());
+    a.iter()
+        .map(|n| (field(n, "id"), field(n, "text")))
+        .collect()
+}
+
+fn id_of(list: &[(String, String)], word: &str) -> String {
+    list.iter()
+        .find(|(_, t)| t.ends_with(word))
+        .map(|(i, _)| i.clone())
+        .unwrap()
+}
+
+#[test]
+fn every_note_has_a_stable_id_that_survives_a_rewrite() {
+    let root = world("note-ids");
+    reply(&root, r#"{"answer": "ok", "remember": ["a", "b", "c"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let first = notes(&root);
+    assert_eq!(first.len(), 3);
+    let mut ids: Vec<&String> = first.iter().map(|(i, _)| i).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+    assert!(first
+        .iter()
+        .all(|(i, _)| i.len() == 16 && i.bytes().all(|c| c.is_ascii_hexdigit())));
+    let (b, c) = (id_of(&first, " b"), id_of(&first, " c"));
+    let (code, _, se) = owner(
+        &root,
+        &["chief", "memory", "--forget-id", &id_of(&first, " a")],
+    );
+    assert_eq!(code, "0", "{se}");
+    reply(&root, r#"{"answer": "ok", "remember": ["d"]}"#);
+    out(&squad(&root, &["chief", "ask", "q2"]));
+    let after = notes(&root);
+    assert_eq!(after.len(), 3);
+    assert_eq!(id_of(&after, " b"), b);
+    assert_eq!(id_of(&after, " c"), c);
+}
+
+#[test]
+fn forget_id_removes_the_chosen_note_after_a_chief_turn_shifted_the_lines() {
+    let root = world("note-race");
+    reply(&root, r#"{"answer": "ok", "remember": ["a", "b", "c"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let read = notes(&root);
+    let b = id_of(&read, " b");
+    fs::write(
+        root.join(".claude/squad/chief/memory.md"),
+        format!(
+            "- 2026-12-11 t0 new\n{}\n",
+            state(&root, "chief/memory.md").trim_end()
+        ),
+    )
+    .unwrap();
+    let (code, so, se) = owner(&root, &["chief", "memory", "--forget-id", &b, "--json"]);
+    assert_eq!(code, "0", "{se}");
+    let v = parse(so.trim()).unwrap();
+    assert!(matches!(v.get("notes"), Some(Value::Arr(a)) if a.len() == 3));
+    assert_eq!(
+        state(&root, "chief/memory.md"),
+        "- 2026-12-11 t0 new\n- 2026-12-11 t1 a\n- 2026-12-11 t1 c\n"
+    );
+}
+
+#[test]
+fn an_unknown_note_id_exits_one_with_one_line_and_changes_nothing() {
+    let root = world("note-unknown");
+    reply(&root, r#"{"answer": "ok", "remember": ["a", "b"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let before = state(&root, "chief/memory.md");
+    let (code, _, se) = owner(
+        &root,
+        &["chief", "memory", "--forget-id", "deadbeefdeadbeef"],
+    );
+    assert_eq!(code, "1");
+    assert_eq!(
+        se.trim(),
+        "squad: chief: no memory note with id deadbeefdeadbeef"
+    );
+    assert_eq!(state(&root, "chief/memory.md"), before);
+}
+
+#[test]
+fn an_agent_gets_the_forget_refusal_for_forget_id_and_forget_n_still_works() {
+    let root = world("note-agent");
+    reply(&root, r#"{"answer": "ok", "remember": ["a", "b"]}"#);
+    out(&squad(&root, &["chief", "ask", "q"]));
+    let list = notes(&root);
+    let before = state(&root, "chief/memory.md");
+    let by_id = as_agent(&root, &["chief", "memory", "--forget-id", &list[0].0]);
+    let by_n = as_agent(&root, &["chief", "memory", "--forget", "1"]);
+    assert_eq!(by_id.status.code(), Some(1));
+    assert_eq!(by_id.stderr, by_n.stderr);
+    assert_eq!(state(&root, "chief/memory.md"), before);
+    let (code, _, se) = owner(&root, &["chief", "memory", "--forget", "1"]);
+    assert_eq!(code, "0", "{se}");
+    assert_eq!(state(&root, "chief/memory.md"), "- 2026-12-11 t1 b\n");
+}
+
+#[test]
+fn identical_note_lines_share_an_id_and_forgetting_it_removes_the_first_one() {
+    let root = world("note-dupes");
+    fs::create_dir_all(root.join(".claude/squad/chief")).unwrap();
+    fs::write(
+        root.join(".claude/squad/chief/memory.md"),
+        "- x\n- y\n- x\n",
+    )
+    .unwrap();
+    let list = notes(&root);
+    assert_eq!(list[0].0, list[2].0);
+    let (code, _, se) = owner(&root, &["chief", "memory", "--forget-id", &list[0].0]);
+    assert_eq!(code, "0", "{se}");
+    assert_eq!(state(&root, "chief/memory.md"), "- y\n- x\n");
 }

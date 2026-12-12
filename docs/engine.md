@@ -275,7 +275,8 @@ An experiment, small on purpose; it may be removed. All of it is plain files in 
 - **Memory**: `chief/memory.md`, one line per note, `- 2026-12-11 <text>`. The agent's reply may add
   `"remember": ["<one line>", ...]`: at most 3 per reply, each cut at 300 characters, control characters dropped and
   white space collapsed to one line. squad appends them. The file keeps the newest 60 lines; the oldest drop (no
-  consolidation pass). `squad chief memory [--json]` prints it with 1-based numbers; `--forget <n>` and `--clear` are
+  consolidation pass). `squad chief memory [--json]` prints it with 1-based numbers; `--forget <n>`, `--forget-id <id>` (the note's
+  content id, 16 hex digits, stable when other notes change) and `--clear` are
   owner only. Only an owner's `ask` turn writes memory: the `remember` lines of a `wake` turn are dropped. Each line
   carries the id of the turn that wrote it, `- 2026-12-11 t3 <text>` (older lines without an id are still read).
 - **The prompt** shows goals and memory in a block marked as the chief's own notes, lower authority than the owner's
