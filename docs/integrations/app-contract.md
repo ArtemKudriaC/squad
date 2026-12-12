@@ -655,7 +655,7 @@ A message squad posts for the owner at a time. `<when>` is `in <n>m|h|d`, `every
 
 ## Asks and decisions
 
-### `squad ask <project> <question...> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]`
+### `squad ask <project> <question...> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]`
 
 A lead (or a script) asks the owner something. The app does not call it; it shows the result in `needs-you`. Prints the
 ask line and exits 0:
@@ -665,7 +665,19 @@ ask line and exits 0:
  "options": ["yes", "no"], "default": "yes", "link": "https://example.com/x", "status": "open"}
 ```
 
-Exit 1: `ask: no project <p> or an empty question`, `<flag> needs a value`. Exit 2 with fewer than two words
+`--thread <t>` puts the question in that thread as well. The feed line then carries `"thread": "<t>"` (the field is
+absent without the flag), and one event is appended to the thread after the feed line: type `message`, `actor` the
+caller (`lead-<p>`, `owner`, ...), `text` the question, `mentions: ["owner"]` and
+`ask: {"id": "q1", "options": ["yes", "no"], "default": "yes"}`. An old app shows the text; a new one draws the options as
+buttons and answers with `squad answer <id> <text>`. `squad answer` on such an item also appends a `message` event from
+`owner` to the thread with the answer as `text` and `answers: "<id>"`.
+
+```json
+{"n": 4, "ts": "2026-12-03T12:00:00Z", "thread": "t1", "actor": "lead-app", "type": "message", "text": "Ship the low one?",
+ "mentions": ["owner"], "ask": {"id": "q1", "options": ["yes", "no"], "default": "yes"}}
+```
+
+Exit 1: `ask: no project <p> or an empty question`, `ask: no thread <t> in #<p>` (nothing is written), `<flag> needs a value`. Exit 2 with fewer than two words
 (`usage: squad ask <project> <question> ...`). Write: appends to `needs-you.jsonl`.
 
 ### `squad answer <feed-id> <text...> [--via cli|cockpit|chief]`
@@ -681,7 +693,8 @@ surface recorded.
 - Exit codes: 0 done; 1 `answer: <id> is already answered` or `answer: no feed item <id>`; 2 an empty text
   (`usage: squad answer <feed-id> <text> [--via cli|cockpit|chief]`) or a `--via` outside the three
   (`answer: --via is cli, cockpit or chief`).
-- Write: appends a status line to `needs-you.jsonl` (the ask leaves `squad needs-you`), and writes the inbox file.
+- Write: appends a status line to `needs-you.jsonl` (the ask leaves `squad needs-you`), and writes the inbox file. When
+  the ask has a `thread`, it also appends the owner's `message` event with `answers: "<id>"` to that thread.
 
 ### `squad decide <id> approve|reject|rework|defer [<feedback...>] [--request-id <key>]`
 

@@ -137,12 +137,18 @@ threads yet, so Cockpit reads them as absent until those cards land.
 Every lead writes its owner questions to one file, `needs-you.jsonl` in the state root. The owner, Agent Cockpit and
 the chief read it there. No daemon or chief has to run: `squad needs-you` reads the files.
 
-`squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]`
+`squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]`
 appends one line under `needs-you.jsonl.lock` and prints it:
 `{"id", "ts", "project", "card", "session", "question", "options", "default", "link", "status": "open"}`.
 The id is `q<n>`, one more than the highest `q` id in the file; it never changes. An unknown project or an empty
 question exits 1 and writes nothing, as does a flag with no value. A last line with no newline (a crash mid-write) gets one first, so the new line
 stays whole.
+
+`--thread <t>` names a known thread (the rule under `squad history`): the line gets `"thread": "<t>"` (only then), and
+after it one `message` event goes into the thread from the caller (`Ops::actor()`), with `mentions: ["owner"]` and
+`ask: {"id", "options", "default"}` so an app can draw buttons. An unknown thread exits 1 with `squad: ask: no thread <t>
+in #<p>` and writes nothing. `squad answer` on that item appends the owner's answer to the thread as a `message` with
+`answers: "<id>"`.
 
 A status change is a new line with the same id and a `status` (`answered`, `resolved`); the last line per id sets it.
 So a closed question drops out of the list and stays in the file. `squad answer` writes the `answered` line.

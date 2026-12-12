@@ -88,6 +88,7 @@ fn ask_appends_one_line_with_every_field_under_the_feed_lock() {
             options: vec!["merge".into(), "wait".into()],
             default: "wait".into(),
             link: "https://forge/mr/1".into(),
+            ..Ask::default()
         })
         .unwrap();
     let want = r#"{"id": "q1", "ts": "2025-12-04T00:00:00Z", "project": "p", "card": "c1", "session": "s-1", "question": "merge now or wait?", "options": ["merge", "wait"], "default": "wait", "link": "https://forge/mr/1", "status": "open"}"#;

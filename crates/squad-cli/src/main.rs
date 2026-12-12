@@ -960,6 +960,14 @@ fn state_engine() -> Result<(Engine<FileStore, SystemClock>, PathBuf), ExitCode>
     Ok((engine, root))
 }
 
+fn caller(root: &Path) -> String {
+    let ops = SystemOps {
+        root: root.to_path_buf(),
+        state: root.join(STATE_DIR),
+    };
+    ops.actor()
+}
+
 fn ask(a: &[String]) -> ExitCode {
     let mut q = Ask::default();
     let mut words = Vec::new();
@@ -970,6 +978,7 @@ fn ask(a: &[String]) -> ExitCode {
             "--session" => &mut q.session,
             "--default" => &mut q.default,
             "--link" => &mut q.link,
+            "--thread" => &mut q.thread,
             "--option" => {
                 q.options.push(String::new());
                 q.options.last_mut().unwrap()
@@ -985,15 +994,16 @@ fn ask(a: &[String]) -> ExitCode {
         *slot = v.clone();
     }
     if words.len() < 2 {
-        eprintln!("usage: squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]");
+        eprintln!("usage: squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]");
         return ExitCode::from(2);
     }
     q.project = words[0].to_string();
     q.question = words[1..].join(" ");
-    let (engine, _) = match state_engine() {
+    let (engine, root) = match state_engine() {
         Ok(e) => e,
         Err(code) => return code,
     };
+    q.actor = caller(&root);
     match engine.ask(&q) {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(Exit(format!("squad: ask: {e}"))),
