@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 pub const TIMED_OUT: i32 = 124;
 pub const DID_NOT_START: i32 = 127;
 
-struct Ran {
-    exit: i32,
-    timed_out: bool,
-    secs: f64,
+pub(crate) struct Ran {
+    pub exit: i32,
+    pub timed_out: bool,
+    pub secs: f64,
 }
 
 pub fn run(root: &Path, p: &str, task: &str, repo: Option<&str>) -> ExitCode {
@@ -49,38 +49,28 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
     if repo.is_empty() || repo.contains('/') || repo.starts_with('.') {
         return Err(format!("repo {repo:?} is not a plain name"));
     }
-    let file = root
-        .join(STATE_DIR)
-        .join(p)
-        .join("repos")
-        .join(format!("{repo}.yaml"));
+    let file = repo_file(root, p, &repo);
     let text = fs::read_to_string(&file).map_err(|e| {
         format!(
             "no {}: its `verify:` list names the repo's checks ({e})",
             file.display()
         )
     })?;
-    let steps = config::verify_steps(crate::yaml::node, &text)
-        .map_err(|e| e.in_file(file.display().to_string()).to_string())?;
+    let RepoChecks {
+        steps,
+        protected,
+        immutable,
+    } = parse_repo(&file, &text)?;
     if steps.is_empty() {
         return Err(format!("{} lists no `verify:` steps", file.display()));
     }
-    let globs = |key: &str| {
-        config::path_globs(crate::yaml::node, &text, key)
-            .map_err(|e| e.in_file(file.display().to_string()).to_string())
-    };
-    let (protected, immutable) = (globs("protected")?, globs("immutable")?);
 
     let run = root.join(engine.pipeline(p).runs).join(task);
     let wt = run.join("worktree");
     if !wt.join(".git").exists() {
         return Err(format!("no worktree at {}", wt.display()));
     }
-    let main = match git(root, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
-        Ok(sha) => sha,
-        Err(_) => git(root, &["rev-parse", "HEAD"])?,
-    };
-    let base = git(&wt, &["merge-base", "HEAD", &main])?;
+    let base = base_of(root, &wt)?;
     let head = git(&wt, &["rev-parse", "HEAD"])?;
     let porcelain = git(&wt, &["status", "--porcelain"])?;
     let diff_stat = git(&wt, &["diff", "--stat", &base])?;
@@ -104,35 +94,7 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
         .split([',', ' ', '\t'])
         .filter(|f| !f.is_empty())
         .collect();
-    let rules = format!("repos/{repo}.yaml");
-    let (mut failed, mut flagged) = (Vec::new(), Vec::new());
-    for (status, path) in statuses(&wt, &base)? {
-        let hit = |globs: &[String]| {
-            globs
-                .iter()
-                .find(|g| record_path(&path, std::slice::from_ref(g)))
-                .cloned()
-        };
-        if let Some(g) = hit(&protected) {
-            let detail = format!(
-                "`{path}` matches protected `{g}` in {rules}: a run never edits the CI, deploy or verify \
-                 config that judges it; revert it (git checkout {base} -- {path})"
-            );
-            failed.push(("protected", path.clone(), detail));
-        }
-        if let Some(g) = hit(&immutable).filter(|_| status != "A") {
-            let how = if status == "D" { "deleted" } else { "modified" };
-            let detail = format!(
-                "`{path}` matches immutable `{g}` in {rules} and exists at base, but was {how}: add a new file instead"
-            );
-            failed.push(("immutable", path.clone(), detail));
-        }
-        if status != "A" && (test_path(&path) || files.contains(&path.as_str())) {
-            if let Some(detail) = weakened(&wt, &base, &status, &path)? {
-                flagged.push(("tests", path.clone(), detail));
-            }
-        }
-    }
+    let (failed, flagged) = control_files(&wt, &base, &protected, &immutable, &repo, &files)?;
     let gate_lines: Vec<String> = [("FAILED", &failed), ("FLAG", &flagged)]
         .iter()
         .flat_map(|(said, gs)| gs.iter().map(move |(g, _, d)| format!("- {said} {g}: {d}")))
@@ -222,6 +184,83 @@ fn bundle(root: &Path, p: &str, task: &str, repo: Option<&str>) -> Result<String
     );
     fs::write(run.join("EVIDENCE.md"), md).map_err(|e| format!("EVIDENCE.md: {e}"))?;
     Ok(format!("{} written", json.display()))
+}
+
+/// The repo file `<state>/<p>/repos/<repo>.yaml`.
+pub(crate) fn repo_file(root: &Path, p: &str, repo: &str) -> std::path::PathBuf {
+    root.join(STATE_DIR)
+        .join(p)
+        .join("repos")
+        .join(format!("{repo}.yaml"))
+}
+
+pub(crate) struct RepoChecks {
+    pub steps: Vec<VerifyStep>,
+    pub protected: Vec<String>,
+    pub immutable: Vec<String>,
+}
+
+/// A repo file's `verify:` steps and its `protected:` and `immutable:` globs.
+pub(crate) fn parse_repo(file: &Path, text: &str) -> Result<RepoChecks, String> {
+    let at = |e: config::ConfigError| e.in_file(file.display().to_string()).to_string();
+    let globs = |key: &str| config::path_globs(crate::yaml::node, text, key).map_err(at);
+    Ok(RepoChecks {
+        steps: config::verify_steps(crate::yaml::node, text).map_err(at)?,
+        protected: globs("protected")?,
+        immutable: globs("immutable")?,
+    })
+}
+
+/// The commit a run's tree branched from: the merge-base with `origin/HEAD`, else the checkout's `HEAD`.
+pub(crate) fn base_of(root: &Path, wt: &Path) -> Result<String, String> {
+    let main = match git(root, &["rev-parse", "--verify", "-q", "origin/HEAD"]) {
+        Ok(sha) => sha,
+        Err(_) => git(root, &["rev-parse", "HEAD"])?,
+    };
+    git(wt, &["merge-base", "HEAD", &main])
+}
+
+pub(crate) type Found = Vec<(&'static str, String, String)>;
+
+/// What the tree changed against the base that a run must not touch: `(failed, flagged)` gate findings.
+pub(crate) fn control_files(
+    wt: &Path,
+    base: &str,
+    protected: &[String],
+    immutable: &[String],
+    repo: &str,
+    files: &[&str],
+) -> Result<(Found, Found), String> {
+    let rules = format!("repos/{repo}.yaml");
+    let (mut failed, mut flagged) = (Vec::new(), Vec::new());
+    for (status, path) in statuses(wt, base)? {
+        let hit = |globs: &[String]| {
+            globs
+                .iter()
+                .find(|g| record_path(&path, std::slice::from_ref(g)))
+                .cloned()
+        };
+        if let Some(g) = hit(protected) {
+            let detail = format!(
+                "`{path}` matches protected `{g}` in {rules}: a run never edits the CI, deploy or verify \
+                 config that judges it; revert it (git checkout {base} -- {path})"
+            );
+            failed.push(("protected", path.clone(), detail));
+        }
+        if let Some(g) = hit(immutable).filter(|_| status != "A") {
+            let how = if status == "D" { "deleted" } else { "modified" };
+            let detail = format!(
+                "`{path}` matches immutable `{g}` in {rules} and exists at base, but was {how}: add a new file instead"
+            );
+            failed.push(("immutable", path.clone(), detail));
+        }
+        if status != "A" && (test_path(&path) || files.contains(&path.as_str())) {
+            if let Some(detail) = weakened(wt, base, &status, &path)? {
+                flagged.push(("tests", path.clone(), detail));
+            }
+        }
+    }
+    Ok((failed, flagged))
 }
 
 fn check_run(
@@ -456,7 +495,7 @@ fn section(md: &str, name: &str) -> String {
         .join("\n")
 }
 
-fn step(cmd: &str, dir: &Path, log: &Path, limit_s: u64) -> Result<Ran, String> {
+pub(crate) fn step(cmd: &str, dir: &Path, log: &Path, limit_s: u64) -> Result<Ran, String> {
     let out = File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut c = match cfg!(target_os = "macos") {

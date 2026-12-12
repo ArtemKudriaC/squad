@@ -12,6 +12,8 @@ squad reads it to decide whether a run may ship. The check is `squad_core::schem
 | `not_verified` | list of texts | optional |
 | `fix_rounds` | number | optional; the built-in pipeline writes it when `spec.test.fixRounds` is above 0: the fix rounds that ran |
 
+The built-in pipeline with `spec.test.steps: repo` writes one criterion per `verify:` step, named like the step, and `gate:protected` or `gate:immutable` for a control file the worker touched ([config](../config.md#pipeline-builtin-a-repo-with-no-other-tooling)).
+
 Any other field is allowed and kept.
 
 - `met` and `met-with-unverified` let the run ship; `unmet` does not.

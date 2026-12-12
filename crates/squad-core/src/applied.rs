@@ -125,6 +125,9 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
             Value::int(cfg.test_fix_rounds.into()),
         ));
     }
+    if cfg.test_steps {
+        out.push(("test.steps".into(), Value::str("repo")));
+    }
     if cfg.ship_sections {
         out.push(("ship.body".into(), Value::str("sections")));
     }

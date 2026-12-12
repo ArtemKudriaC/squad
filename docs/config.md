@@ -362,6 +362,31 @@ spec:
 to 2; any other value is an error with its line, for example
 `squad.yaml:10: spec.test.fixRounds is 3, not a whole number from 0 to 2`. At 0 (the default) nothing changes.
 
+`spec.test.steps: repo` swaps the one command for the repo file's checks ([Per-repo checks](#per-repo-checks-the-built-in-workers-repo-file)):
+
+```yaml builtin-steps
+apiVersion: squad/v1
+kind: Squad
+metadata:
+  name: blog
+spec:
+  pipeline: builtin
+  repos: [blog]
+  test:
+    steps: repo                     # the only value; default off: spec.test.command, or no test
+    fixRounds: 2
+```
+
+With `steps: repo`, after the worker exits squad runs the `verify:` steps of `<state>/<project>/repos/<repo>.yaml`
+(the card's `repo:`) in the worktree, in order, each as `squad evidence` runs it, its output in
+`runs/<task_id>/verify/<name>.log`; and it applies `protected:` and `immutable:` to what the worker changed.
+`spec.test.steps` and `spec.test.command` are two ways to test, so setting both is an error with its line, for
+example `squad.yaml:9: spec.test.steps: repo and spec.test.command are two ways to test; set one`; any other value
+is `spec.test.steps is <value>, not repo`. A missing repo file or an empty `verify:` list does not stop the card:
+the verdict is `met-with-unverified`, its `verify` criterion `not-verified` and its reason names the file. A repo
+file that does not parse fails the card before the worker starts. `fixRounds` works as below, with one change: the
+message names only the failed steps (see 4).
+
 `spec.ship.body` sets the pull request body. `default` (the default) is the card text and one line. `sections`
 assembles four parts with no extra model call: `## What and why`, `## How to check`, `## Risks / what to watch` and
 `## Details`. The card prompt then asks the worker to end its final message with a block of 2 to 3 plain sentences
@@ -387,9 +412,15 @@ rounds used and the `git diff --stat` summary. Any other value is an error with 
    `test.log`; then stages and runs the command again, at most `fixRounds` times. The rounds used are `fix_rounds`
    in the worker record and in `verdict.json`; the tokens of every turn add up in `cost.json`. If a resume fails, the
    rounds stop and the verdict is written from the last test run;
+   With `spec.test.steps: repo` the message is `The repo's checks failed after your change.`, then for each FAILED
+   step only (a green step is left out) its name, its command, how it ended and the last lines of its log; all
+   failed steps together stay near 100 lines (80 for one, fewer each for more), cut by code. Then every step runs
+   again;
 5. writes `runs/<task_id>/verdict.json` ([squad.verdict/v1](schemas/verdict.v1.md)) with two criteria: `change`
    (the worker changed a file) and `test` (the command exited 0; when it fails, `why` holds its last 20 lines). With
-   no `spec.test.command` the test is `not-verified` and the verdict `met-with-unverified`;
+   no `spec.test.command` the test is `not-verified` and the verdict `met-with-unverified`. With
+   `spec.test.steps: repo` there is one criterion per step in place of `test` (named like the step, `why` its
+   command and last 20 lines when UNMET) and one `gate:protected` or `gate:immutable` UNMET criterion per finding;
 6. commits the staged change on the branch; when the verdict passes, pushes the branch to `origin`, opens a pull
    request with `gh pr create`, else `glab mr create`, and writes `runs/<task_id>/SHIPPED.json`
    ([squad.shipped/v1](schemas/shipped.v1.md));
