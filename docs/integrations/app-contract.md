@@ -544,7 +544,10 @@ usage line, not 2.
 
 ### `squad history <project> <thread> [--since <n>] [--json]`
 
-The events of one thread. `<thread>` is a thread id or a card key (a card's own thread). Read only, allowed for an
+The events of one thread. `<thread>` is a thread id or a card key (a card's own thread). A thread id is lowercase letters, digits and `-`;
+an older squad also named a thread after a tell file stamp (`20261210T110339-16776`), and such an id with capitals is
+known when `<p>/threads/<id>.events.jsonl` is exactly one of the folder's file names (the same rule for `post`, `read`,
+`react`, `resolve` and `ask --thread`). Read only, allowed for an
 agent caller, forwarded in remote mode, so an agent on a paired device can read the server's threads. Every text value
 in the output is scrubbed of secrets, not only `text`. `--json` prints one line:
 

@@ -537,3 +537,28 @@ fn through_the_forward_the_output_is_byte_for_byte_the_servers_own() {
     );
     assert!(agent.status.success(), "{}", text(&agent.stderr));
 }
+
+#[test]
+fn an_old_stamp_named_thread_is_known_by_its_exact_file_name() {
+    let r = world("stamp");
+    threads(&r);
+    put(
+        &r,
+        "p/threads/20261210T110339-16776.events.jsonl",
+        &event(1, "old").replace("\"t1\"", "\"20261210T110339-16776\""),
+    );
+    let o = squad(&r, &["history", "p", "20261210T110339-16776", "--json"]);
+    let v = json(&o);
+    assert_eq!(items(&v, "events").len(), 1);
+    let o = squad(&r, &["post", "p", "20261210T110339-16776", "more"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let o = squad(&r, &["history", "p", "20261210T110339-16776", "--json"]);
+    assert_eq!(items(&json(&o), "events").len(), 2);
+    for bad in ["../x", "a/b", "A.B", "20261210T110339-99999", "K1", "T1"] {
+        let o = squad(&r, &["history", "p", bad, "--json"]);
+        assert_eq!(o.status.code(), Some(1), "{bad}");
+        assert_eq!(text(&o.stderr), format!("squad: no thread {bad} in #p\n"));
+        let o = squad(&r, &["post", "p", bad, "x"]);
+        assert_eq!(o.status.code(), Some(1), "{bad}");
+    }
+}

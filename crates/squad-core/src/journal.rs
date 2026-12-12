@@ -193,6 +193,22 @@ impl<S: Store, C: Clock> Engine<S, C> {
         slug(k, 81) && self.exists(&format!("{p}/cards/{k}.md"))
     }
 
+    pub fn known_thread(&self, p: &str, t: &str) -> bool {
+        if slug(t, 81) {
+            return self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md"));
+        }
+        let b = t.as_bytes();
+        let plain = !b.is_empty()
+            && b.len() <= 81
+            && b[0].is_ascii_alphanumeric()
+            && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-');
+        plain
+            && self
+                .store
+                .list(&format!("{p}/threads"))
+                .is_ok_and(|names| names.iter().any(|n| *n == format!("{t}.events.jsonl")))
+    }
+
     pub fn journal(&self, p: &str, t: &str) -> String {
         let t = self.thread(p, t);
         let card = format!("{p}/cards/{t}");
