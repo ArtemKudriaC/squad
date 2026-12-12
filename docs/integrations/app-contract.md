@@ -594,22 +594,26 @@ transcript (found from `lead.id` by exact file name, or by a prefix of at least 
 text, not a tool result). `--json` prints one line:
 
 ```json
-{"project": "p", "session": "5e55e55e-0000-4000-8000-0000000000bb", "turn": "u1", "started": "2026-12-12T10:00:00Z", "steps": [{"ts": "2026-12-12T10:00:02Z", "text": "Running cargo test --workspace"}, {"ts": "2026-12-12T10:00:10Z", "text": "Reading main.rs"}], "text": "Looking.", "done": false}
+{"project": "p", "session": "5e55e55e-0000-4000-8000-0000000000bb", "turn": "u1", "started": "2026-12-12T10:00:00Z", "steps": [{"ts": "2026-12-12T10:00:02Z", "text": "Running cargo test"}, {"ts": "2026-12-12T10:00:10Z", "text": "Reading main.rs"}], "text": "Looking.", "done": false}
 ```
 
 - `steps` has one plain line per tool the lead called, the last 50, each at most 80 characters: `Running <command word>`
   (plus a second word only when it is a plain lowercase word, so `Running cargo test`), `Reading <file name>`,
   `Editing <file name>` (`a file` when the name looks secret), `Searching the code`, `Searching the web`,
   `Opening <host>`, `Asking a helper`, `Using <tool>`; `squad post` is `Posting the reply` and `squad ask` is
-  `Asking the owner`. `ts` is the time of the message that holds the call.
-- `text` is the lead's reply so far: every text block of the turn, joined by a blank line, the last 8000 characters.
+  `Asking the owner`. `ts` is the time of the message that holds the call. Internal tools (`Monitor`, `TaskOutput`,
+  `TaskStop`, `ToolSearch`, `TodoWrite`, `Skill`, `mcp__ccd_*`) are left out and a line equal to the one before it is shown once.
+- `text` is the lead's reply so far: every text block of the turn, joined by a blank line, the last 8000 characters, without a block the lead already
+  sent with `squad post` or `squad ask` in the same turn (its text is inside that command).
   The transcript is written once per message, not per token, so `text` and `steps` grow message by message.
 - `turn` is the `uuid` of the user message that opened the turn (its time when it has none), `started` its time. A
   different `turn` means a new turn began.
 - `done` is `true` when the turn's last message is the lead's final answer, when the turn ends in a
   `[Request interrupted` line, or when the transcript has not changed for 10 minutes; `false` while it is calling
-  tools or waiting for a tool result. Task notifications, system reminders, `Caveat:` lines and compact summaries
-  never start a turn.
+  tools or waiting for a tool result. A turn starts at the newest user message that is not a tool result, a
+  `[Request interrupted` line, a `Stop hook feedback:` line (it continues the turn), a `Caveat:` line or a compact
+  summary. A lead started with `--bg` is woken by a `<task-notification>` or `<system-reminder>` message, and that
+  starts a turn.
 - Secret-looking tokens are replaced by `[secret removed]`, as in `history`.
 - No lead, no `lead.id` or no transcript: `{"project": "p", "session": null, "turn": null, "started": null, "steps": [], "text": "", "done": true}`.
   A transcript with no user message yet gives the same with `session` set.

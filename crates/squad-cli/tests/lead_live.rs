@@ -168,7 +168,7 @@ fn step_lines_are_short_and_plain() {
                 "{\"url\":\"https://example.org/a/b\"}",
             ),
             tool("2026-12-12T10:00:06Z", "Agent", "{}"),
-            tool("2026-12-12T10:00:07Z", "Monitor", "{}"),
+            tool("2026-12-12T10:00:07Z", "Custom", "{}"),
             tool(
                 "2026-12-12T10:00:08Z",
                 "Bash",
@@ -186,7 +186,7 @@ fn step_lines_are_short_and_plain() {
             "Searching the web",
             "Opening example.org",
             "Asking a helper",
-            "Using Monitor",
+            "Using Custom",
             "Asking the owner",
         ]
     );
@@ -433,7 +433,7 @@ fn a_stale_or_interrupted_turn_is_done() {
 }
 
 #[test]
-fn notifications_and_summaries_do_not_start_a_turn() {
+fn caveats_and_summaries_do_not_start_a_turn() {
     let compact = "{\"type\":\"user\",\"uuid\":\"c1\",\"timestamp\":\"2026-12-12T10:00:09Z\",\"isCompactSummary\":true,\"message\":{\"role\":\"user\",\"content\":\"summary\"}}".to_string();
     let root = world(
         "notes",
@@ -444,17 +444,8 @@ fn notifications_and_summaries_do_not_start_a_turn() {
                 "Read",
                 "{\"file_path\":\"/a/b.rs\"}",
             ),
-            user(
-                "n1",
-                "2026-12-12T10:00:03Z",
-                "<task-notification>done</task-notification>",
-            ),
-            user(
-                "n2",
-                "2026-12-12T10:00:04Z",
-                "<system-reminder>x</system-reminder>",
-            ),
             user("n3", "2026-12-12T10:00:05Z", "Caveat: the messages below"),
+            user("n4", "2026-12-12T10:00:06Z", "Stop hook feedback: x"),
             compact,
         ],
     );
@@ -495,5 +486,84 @@ fn a_cut_tail_with_no_user_entry_has_no_turn_and_no_start() {
     assert_eq!(v.get("turn"), Some(&Value::Null));
     assert_eq!(v.get("started"), Some(&Value::Null));
     assert!(done(&v));
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn bare(ts: &str, name: &str, input: &str) -> String {
+    format!("{{\"type\":\"assistant\",\"uuid\":\"b{ts}\",\"timestamp\":\"{ts}\",\"message\":{{\"role\":\"assistant\",\"stop_reason\":\"tool_use\",\"content\":[{{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"{name}\",\"input\":{input}}}]}}}}")
+}
+
+#[test]
+fn a_woken_lead_shows_only_the_last_wake_without_posted_text_or_internal_tools() {
+    let wake = "<task-notification><task-id>b1</task-id></task-notification>";
+    let root = world(
+        "wakes",
+        &[
+            user(
+                "u0",
+                "2026-12-12T08:00:00Z",
+                "You are squad-p, read SQUAD.md",
+            ),
+            bare("2026-12-12T08:00:01Z", "Bash", "{\"command\":\"cd /a\"}"),
+            answer("2026-12-12T08:00:02Z", "Old reply"),
+            user("n1", "2026-12-12T09:00:00Z", wake),
+            bare(
+                "2026-12-12T09:00:01Z",
+                "Read",
+                "{\"file_path\":\"/a/old.md\"}",
+            ),
+            bare(
+                "2026-12-12T09:00:02Z",
+                "Bash",
+                "{\"command\":\"bin/squad post p t1 first reply\"}",
+            ),
+            answer("2026-12-12T09:00:03Z", "first reply"),
+            user("n2", "2026-12-12T10:00:00Z", wake),
+            bare("2026-12-12T10:00:01Z", "Monitor", "{}"),
+            bare(
+                "2026-12-12T10:00:02Z",
+                "mcp__ccd_session__mark_chapter",
+                "{}",
+            ),
+            bare(
+                "2026-12-12T10:00:03Z",
+                "Bash",
+                "{\"command\":\"cd /a && ls\"}",
+            ),
+            bare("2026-12-12T10:00:04Z", "Bash", "{\"command\":\"cd /b\"}"),
+            bare(
+                "2026-12-12T10:00:05Z",
+                "Edit",
+                "{\"file_path\":\"/a/new.rs\"}",
+            ),
+            bare(
+                "2026-12-12T10:00:06Z",
+                "Bash",
+                "{\"command\":\"bin/squad post p t1 Hello owner, all good\"}",
+            ),
+            answer("2026-12-12T10:00:07Z", "Hello owner, all good"),
+            answer("2026-12-12T10:00:08Z", "Working on the next one"),
+            user(
+                "h1",
+                "2026-12-12T10:00:09Z",
+                "Stop hook feedback: keep going",
+            ),
+        ],
+    );
+    let v = live(&root);
+    assert_eq!(v.get("turn").unwrap().as_str(), Some("n2"));
+    assert_eq!(
+        v.get("started").unwrap().as_str(),
+        Some("2026-12-12T10:00:00Z")
+    );
+    assert_eq!(
+        steps(&v),
+        ["Running cd", "Editing new.rs", "Posting the reply"]
+    );
+    assert_eq!(
+        v.get("text").unwrap().as_str(),
+        Some("Working on the next one")
+    );
+    assert!(!done(&v));
     let _ = fs::remove_dir_all(&root);
 }
