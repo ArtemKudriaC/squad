@@ -128,13 +128,17 @@ impl Worker<'_> {
         denied::read_rules(&text)
     }
 
-    fn allowed(&self, run: &Path) -> Vec<String> {
-        let once = fs::read_to_string(run.join(ONCE_FILE)).unwrap_or_default();
-        denied::union(self.project_rules(), &denied::read_rules(&once))
+    fn stored(&self, field: &str) -> Vec<String> {
+        let path = format!("{}/workers/{}.json", self.p, self.key);
+        strings(fence::read(&self.engine.store, &path).get(field))
     }
 
-    fn settings_file(&self, base: &str, wt: &Path, run: &Path) -> Result<String, String> {
-        let rules = self.allowed(run);
+    fn allowed(&self) -> Vec<String> {
+        denied::union(self.project_rules(), &self.stored("allow_once"))
+    }
+
+    fn settings_file(&self, base: &str, wt: &Path) -> Result<String, String> {
+        let rules = self.allowed();
         if rules.is_empty() {
             return Ok(base.to_string());
         }
@@ -147,9 +151,17 @@ impl Worker<'_> {
             }
         };
         let merged = denied::merged_settings(&text, &rules)?;
-        let out = run.join("settings.effective.json");
-        fs::write(&out, merged).map_err(|e| format!("{}: {e}", out.display()))?;
-        Ok(out.to_string_lossy().into_owned())
+        let rel = format!("{}/settings/{}.json", self.p, self.key);
+        self.engine
+            .store
+            .write(&rel, merged.as_bytes())
+            .map_err(|e| format!("{rel}: {e}"))?;
+        Ok(self
+            .root
+            .join(STATE_DIR)
+            .join(rel)
+            .to_string_lossy()
+            .into_owned())
     }
 
     fn ask_denials(
@@ -157,14 +169,16 @@ impl Worker<'_> {
         log: &str,
         card: &Card,
         cfg: &squad_core::config::Config,
+        wt: &Path,
         run: &Path,
     ) -> Result<Option<End>, String> {
         let repo = card_repo(card, cfg).unwrap_or_else(|| self.p.to_string());
-        let known = self.allowed(run);
-        let found: Vec<denied::Denied> = denied::from_log(log, &repo)
+        let known = self.allowed();
+        let found: Vec<denied::Denied> = denied::from_log(log, &repo, wt)
             .into_iter()
             .filter(|d| !known.contains(&d.rule))
             .collect();
+        let found = denied::fit(found);
         if found.is_empty() {
             return Ok(None);
         }
@@ -179,6 +193,7 @@ impl Worker<'_> {
                 question: question.clone(),
                 options: denied::OPTIONS.iter().map(|o| o.to_string()).collect(),
                 default: denied::NO.to_string(),
+                kind: squad_core::feed::PERMISSION.to_string(),
                 ..Ask::default()
             })
             .map_err(|e| format!("the ask for a denied action: {e}"))?;
@@ -196,26 +211,38 @@ impl Worker<'_> {
         ]);
         let file = run.join(DENIED_FILE);
         fs::write(&file, dumps(&doc, Some(1))).map_err(|e| format!("{}: {e}", file.display()))?;
-        Ok(Some(asking(id, &question)))
+        Ok(Some(asking(id, &question, &rules, &lines)))
     }
 
     fn settle_denied(&self, run: &Path) -> Result<Option<End>, String> {
-        let file = run.join(DENIED_FILE);
-        let Ok(text) = fs::read_to_string(&file) else {
+        let path = format!("{}/workers/{}.json", self.p, self.key);
+        let rec = fence::read(&self.engine.store, &path);
+        let id = rec
+            .get("ask")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() {
             return Ok(None);
-        };
-        let doc = squad_core::json::parse(&text).map_err(|e| format!("{DENIED_FILE}: {e}"))?;
-        let id = doc.get("ask").and_then(Value::as_str).unwrap_or("");
-        let (rules, lines) = (strings(doc.get("rules")), strings(doc.get("lines")));
-        let said = match self.engine.ask_state(id).map_err(|e| e.to_string())? {
-            AskState::Open => return Ok(Some(asking(id, &denied::question(&lines)))),
+        }
+        let (rules, lines) = (self.stored("ask_rules"), self.stored("ask_lines"));
+        let said = match self.engine.ask_state(&id).map_err(|e| e.to_string())? {
+            AskState::Open => {
+                return Ok(Some(asking(&id, &denied::question(&lines), &rules, &lines)))
+            }
             AskState::Answered(said) => denied::answer(&said),
             AskState::Closed(_) | AskState::Missing => denied::Answer::No(None),
         };
-        let _ = fs::remove_file(&file);
-        self.record(None, vec![("ask", Value::Null)])?;
+        let _ = fs::remove_file(run.join(DENIED_FILE));
+        let mut clear = vec![
+            ("ask", Value::Null),
+            ("ask_rules", Value::Null),
+            ("ask_lines", Value::Null),
+        ];
+        let arr = |a: &[String]| Value::Arr(a.iter().map(|r| Value::str(r)).collect());
         match said {
             denied::Answer::No(more) => {
+                self.record(None, clear)?;
                 let mut why = format!("the owner denied: {}", lines.join("; "));
                 if let Some(words) = more {
                     why += &format!(" (the owner wrote: {words})");
@@ -223,10 +250,10 @@ impl Worker<'_> {
                 Err(why)
             }
             denied::Answer::Once => {
-                let once = fs::read_to_string(run.join(ONCE_FILE)).unwrap_or_default();
-                let all = denied::union(denied::read_rules(&once), &rules);
-                fs::write(run.join(ONCE_FILE), denied::rules_json(&all))
-                    .map_err(|e| format!("{ONCE_FILE}: {e}"))?;
+                let all = denied::union(self.stored("allow_once"), &rules);
+                let _ = fs::write(run.join(ONCE_FILE), denied::rules_json(&all));
+                clear.push(("allow_once", arr(&all)));
+                self.record(None, clear)?;
                 *self.granted.borrow_mut() = lines;
                 Ok(None)
             }
@@ -239,6 +266,7 @@ impl Worker<'_> {
                         denied::rules_json(&all).as_bytes(),
                     )
                     .map_err(|e| format!("{ALLOW_FILE}: {e}"))?;
+                self.record(None, clear)?;
                 *self.granted.borrow_mut() = lines;
                 Ok(None)
             }
@@ -300,10 +328,16 @@ impl Worker<'_> {
         let run = runs.join(&self.task);
         fs::create_dir_all(&run).map_err(|e| format!("{}: {e}", run.display()))?;
         self.record(None, Vec::new())?;
-        if self.resume.is_some() {
-            if let Some(end) = self.settle_denied(&run)? {
-                return Ok(end);
+        match self.resume.is_some() {
+            true => {
+                if let Some(end) = self.settle_denied(&run)? {
+                    return Ok(end);
+                }
             }
+            false if !self.stored("allow_once").is_empty() => {
+                self.record(None, vec![("allow_once", Value::Null)])?
+            }
+            false => {}
         }
 
         let prefix = match &jailer {
@@ -425,7 +459,7 @@ impl Worker<'_> {
             }
             None => squad_core::config::Agent::default(),
         };
-        let settings = self.settings_file(&a.settings, wt, run)?;
+        let settings = self.settings_file(&a.settings, wt)?;
         let (env, notes) = agent_env(cfg, &a, self.p);
         for note in &notes {
             eprintln!("{note}");
@@ -530,11 +564,14 @@ impl Worker<'_> {
             self.record(None, vec![("agent_session", Value::Null)])?;
             return Err(format!("claude {}", ended(Some(exit.exit))));
         }
-        if let Some(end) = self.ask_denials(&text, card, cfg, run)? {
+        if let Some(end) = self.ask_denials(&text, card, cfg, wt, run)? {
             return Ok(end);
         }
 
         git(wt, &["add", "-A"])?;
+        if let Some(var) = leaked(wt, &runner.env) {
+            return Err(format!("the worker wrote a secret ({var}) into the change"));
+        }
         let judge = || {
             let began = Instant::now();
             let mut judged = self.judge(src, wt, run, test_command, &test, checks.as_ref())?;
@@ -579,6 +616,9 @@ impl Worker<'_> {
             }
             rounds += 1;
             git(wt, &["add", "-A"])?;
+            if let Some(var) = leaked(wt, &runner.env) {
+                return Err(format!("the worker wrote a secret ({var}) into the change"));
+            }
             judged = judge()?;
         }
         let mut fields = Vec::new();
@@ -1149,12 +1189,15 @@ const ALLOW_FILE: &str = "worker-allow.json";
 const ONCE_FILE: &str = "allow-once.json";
 const DENIED_FILE: &str = "denied.json";
 
-fn asking(id: &str, question: &str) -> End {
+fn asking(id: &str, question: &str, rules: &[String], lines: &[String]) -> End {
+    let arr = |a: &[String]| Value::Arr(a.iter().map(|r| Value::str(r)).collect());
     (
         "queued",
         vec![
             ("hold", Value::str("ask")),
             ("ask", Value::str(id)),
+            ("ask_rules", arr(rules)),
+            ("ask_lines", arr(lines)),
             ("prior_status", Value::str("queued")),
             ("queued_at", Value::str(&iso(wall_now()))),
             (
@@ -1212,6 +1255,16 @@ fn agent_env(
         }
     }
     (env, notes)
+}
+
+fn leaked(wt: &Path, env: &[(String, String)]) -> Option<String> {
+    if env.is_empty() {
+        return None;
+    }
+    let diff = git(wt, &["diff", "--cached", "--no-color", "--no-ext-diff"]).unwrap_or_default();
+    env.iter()
+        .find(|(_, v)| agent::forms(v).iter().any(|f| diff.contains(f.as_str())))
+        .map(|(var, _)| var.clone())
 }
 
 fn card_repo(card: &Card, cfg: &squad_core::config::Config) -> Option<String> {

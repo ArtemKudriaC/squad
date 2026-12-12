@@ -17,7 +17,11 @@ export -p > "$STUB_LOG/env"
 case "$STUB_MODE" in
   print) echo "the key is $GEMINI_API_KEY"; echo "again $GEMINI_API_KEY" >&2 ;;
 esac
-echo done > done.txt
+case "$*" in *--resume*) echo ok > fixed.txt ;; esac
+case "$STUB_MODE" in
+  leak) echo "$GEMINI_API_KEY" > done.txt ;;
+  *) echo done > done.txt ;;
+esac
 echo '{"type":"result","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}'
 "#;
 
@@ -316,4 +320,79 @@ fn spec_agent_env_is_checked_with_its_line() {
         let err = parse(node, &format!("{base}{tail}")).unwrap_err();
         assert_eq!((err.line, err.msg.as_str()), (line, why), "{tail}");
     }
+}
+
+#[test]
+fn a_secret_in_the_staged_change_fails_the_card_before_any_commit() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("leak", &format!("{SECRETS}{AGENT_ENV}"));
+    std::env::set_var("KEYCHAIN_VALUE", VALUE);
+    let w = work(&fx, "leak");
+    assert_eq!(s(&w, "status"), "failed", "{w:?}");
+    assert_eq!(
+        s(&w, "reason"),
+        "the worker wrote a secret (GEMINI_API_KEY) into the change"
+    );
+    let run = fx.root.join("runs").join(s(&w, "task_id"));
+    assert!(!run.join("verdict.json").exists());
+    assert!(!run.join("SHIPPED.json").exists());
+    let ahead = Command::new("git")
+        .args([
+            "log",
+            "--oneline",
+            &format!("main..squad/{}", s(&w, "task_id")),
+        ])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&ahead.stdout).trim(),
+        "",
+        "a commit was made"
+    );
+    assert!(!events(&fx).contains(VALUE));
+    let text = serde_text(&w);
+    assert!(!text.contains(VALUE));
+}
+
+fn serde_text(v: &Value) -> String {
+    squad_core::json::dumps(v, None)
+}
+
+#[test]
+fn the_unresolved_note_is_written_once_for_an_attempt_that_runs_a_fix_round() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("fixround", &format!("{SECRETS}{AGENT_ENV}"));
+    for f in ["squad.yaml", "applied/squad.yaml"] {
+        let file = fx.root.join(".claude/squad/app").join(f);
+        let yaml = fs::read_to_string(&file).unwrap().replace(
+            "command: [sh, -c, \"test -f done.txt\"]",
+            "command: [sh, -c, \"test -f fixed.txt\"]\n    fixRounds: 1",
+        );
+        fs::write(&file, yaml).unwrap();
+    }
+    let w = work(&fx, "");
+    assert_eq!(s(&w, "status"), "verified", "{w:?}");
+    assert_eq!(w.get("fix_rounds").and_then(Value::as_f64), Some(1.0));
+    let line = "secret GEMINI for GEMINI_API_KEY did not resolve";
+    assert_eq!(events(&fx).matches(line).count(), 1, "{}", events(&fx));
+}
+
+#[test]
+fn spec_agent_settings_that_is_not_json_is_refused_at_validate_time() {
+    let base = "apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: app\nspec:\n  repos: [app]\n";
+    let node = squad_adapters::yaml::node;
+    let good = format!("{base}  agent:\n    settings: '{{\"a\": 1}}'\n");
+    assert!(parse(node, &good).is_ok());
+    let path = format!("{base}  agent:\n    settings: .claude/worker.json\n");
+    assert!(parse(node, &path).is_ok());
+    let bad = format!("{base}  agent:\n    settings: '{{\"a\": '\n");
+    let err = parse(node, &bad).unwrap_err();
+    assert_eq!(
+        (err.line, err.msg.as_str()),
+        (
+            8,
+            "spec.agent.settings starts with { but is not a JSON object"
+        )
+    );
 }

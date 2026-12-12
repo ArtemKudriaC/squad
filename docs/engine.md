@@ -885,7 +885,7 @@ the agent's environment only; after the agent exits every occurrence of their va
 `[secret removed]` (`ClaudeCode.env`, `ClaudeCode.notes`). And the worker reads `permission_denials` from the final
 JSON in the log (`squad_adapters::denied`): a denial that is not yet allowed becomes one owner ask on the card
 (`Engine::ask`, options `Allow once`, `Always for this project`, `No`), the record turns `queued` with `hold: ask` and
-`ask: <id>` (session and worktree kept), and the tick holds it with the blocker `ask` while `Engine::ask_state(<id>)`
+`ask: <id>`, `ask_rules` and `ask_lines` (session and worktree kept; the worker never reads a rule back from the run folder), and the tick holds it with the blocker `ask` while `Engine::ask_state(<id>)`
 is `Open`. Once the ask is answered the tick starts the card as for any retry, and `squad work` reads the answer from
 the feed before it resumes the session, or ends the card `failed` on `No`. config.md has the rules and files.
 

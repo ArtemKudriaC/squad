@@ -184,9 +184,16 @@ fn the_tick_holds_a_card_that_waits_for_an_answer_and_resumes_it_when_answered()
         needs.contains("options: Allow once | Always for this project | No (default: No)"),
         "{needs}"
     );
-    assert!(needs.contains("Run npm run in fx"), "{needs}");
+    assert!(needs.contains("Allow: Bash(npm run:*) in fx"), "{needs}");
 
-    ok(&squad(&fx, &["answer", "q1", "Always for this project"]));
+    let engine = squad_core::Engine {
+        store: squad_adapters::FileStore::new(fx.root.join(".claude/squad")),
+        clock: squad_adapters::SystemClock,
+        yaml: squad_adapters::yaml::node,
+    };
+    engine
+        .answer_as("q1", "Always for this project", "cli", false)
+        .unwrap();
     let started = ok(&squad(&fx, &["tick", "fx"]));
     assert_eq!(started.trim(), "started add-done", "{started}");
     let w = settle(&fx);

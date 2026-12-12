@@ -20,6 +20,12 @@ for a in "$@"; do
   if [ "$prev" = "--settings" ]; then cp "$a" "$STUB_LOG/settings.$N"; fi
   prev="$a"
 done
+if [ "$STUB_MODE" = "many" ] && [ "$N" = "1" ]; then
+  d=""; i=0
+  while [ $i -lt 40 ]; do i=$((i+1)); d="$d{\"tool_name\":\"WebFetch\",\"tool_input\":{\"url\":\"https://host$i.example.com/\"}},"; done
+  echo "{\"permission_denials\":[${d%,}]}"
+  exit 0
+fi
 if [ "$STUB_MODE" = "deny" ] && [ "$N" = "1" ]; then
   echo '{"type":"result","is_error":false,"usage":{"input_tokens":1,"output_tokens":1},"permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"../../x/.venv/bin/python -m pytest tests/unit"}},{"tool_name":"WebFetch","tool_use_id":"t2","tool_input":{"url":"https://docs.example.com/a/b?q=1"}},{"tool_name":"Bash","tool_use_id":"t3","tool_input":{"command":"../../x/.venv/bin/python -m pytest other"}},{"tool_name":"WebSearch","tool_use_id":"t4","tool_input":{"query":"x"}},{"tool_name":"Read","tool_use_id":"t5","tool_input":{"file_path":"/etc/hosts"}},{"tool_name":"Mystery","tool_use_id":"t6","tool_input":{}}]}'
   exit 0
@@ -165,6 +171,10 @@ fn run_dir(fx: &Fx, w: &Value) -> PathBuf {
     fx.root.join("runs").join(s(w, "task_id"))
 }
 
+fn effective_path(fx: &Fx) -> PathBuf {
+    fx.root.join(".claude/squad/app/settings/add-file.json")
+}
+
 fn rules_in(path: &Path) -> Vec<String> {
     let v = json(&fs::read_to_string(path).unwrap()).unwrap();
     match v.get("permissions").and_then(|p| p.get("allow")) {
@@ -176,7 +186,7 @@ fn rules_in(path: &Path) -> Vec<String> {
     }
 }
 
-const QUESTION: &str = "Run ../../x/.venv/bin/python -m pytest in app; Open pages on docs.example.com; Search the web; Read /etc/hosts; Use Mystery";
+const QUESTION: &str = "Allow: Bash(../../x/.venv/bin/python -m pytest:*) in app; Open pages on docs.example.com; Search the web; Read /etc/hosts; Use Mystery";
 
 fn denied_run(fx: &Fx) -> Value {
     start(fx);
@@ -217,6 +227,7 @@ fn a_denied_action_raises_one_ask_and_the_card_waits_with_its_session() {
     assert_eq!(s(ask, "question"), QUESTION);
     assert_eq!(s(ask, "default"), "No");
     assert_eq!(s(ask, "status"), "open");
+    assert_eq!(s(ask, "kind"), "permission");
     let opts = strings(ask.get("options"));
     assert_eq!(
         opts,
@@ -231,7 +242,7 @@ fn a_denied_action_raises_one_ask_and_the_card_waits_with_its_session() {
             "Bash(../../x/.venv/bin/python -m pytest:*)",
             "WebFetch(domain:docs.example.com)",
             "WebSearch",
-            "Read(/etc/hosts)",
+            "Read(//etc/hosts)",
             "Mystery"
         ]
     );
@@ -267,7 +278,7 @@ fn allow_once_resumes_the_session_with_a_settings_file_for_this_run_only() {
     let run = run_dir(&fx, &w);
     assert_eq!(
         after(&a, "--settings"),
-        Some(run.join("settings.effective.json").to_str().unwrap())
+        Some(effective_path(&fx).to_str().unwrap())
     );
     assert!(after(&a, "-p")
         .unwrap()
@@ -275,7 +286,7 @@ fn allow_once_resumes_the_session_with_a_settings_file_for_this_run_only() {
     let once = rules_in(&run.join("allow-once.json"));
     assert_eq!(once.len(), 5, "{once:?}");
     assert!(once.contains(&"WebSearch".to_string()));
-    let effective = rules_in(&run.join("settings.effective.json"));
+    let effective = rules_in(&effective_path(&fx));
     assert_eq!(effective.len(), 6, "{effective:?}");
     assert!(effective.contains(&"Bash(ls:*)".to_string()));
     let seen = fs::read_to_string(fx.log.join("settings.2")).unwrap();
@@ -323,9 +334,9 @@ fn always_for_this_project_writes_the_sorted_allow_file_and_every_later_worker_g
     let run = run_dir(&fx, &w);
     assert_eq!(
         after(&a, "--settings"),
-        Some(run.join("settings.effective.json").to_str().unwrap())
+        Some(effective_path(&fx).to_str().unwrap())
     );
-    assert_eq!(rules_in(&run.join("settings.effective.json")), all);
+    assert_eq!(rules_in(&effective_path(&fx)), all);
     assert!(!run.join("allow-once.json").exists());
     assert_eq!(s(&record(&fx), "status"), "verified");
 
@@ -408,7 +419,7 @@ fn a_denial_that_is_already_allowed_is_not_asked_again() {
                 "Bash(../../x/.venv/bin/python -m pytest:*)",
                 "WebFetch(domain:docs.example.com)",
                 "WebSearch",
-                "Read(/etc/hosts)",
+                "Read(//etc/hosts)",
                 "Mystery"
             ]
             .map(|r| format!("\"{r}\""))
@@ -424,4 +435,89 @@ fn a_denial_that_is_already_allowed_is_not_asked_again() {
     assert!(feed(&fx).is_empty());
     let w = record(&fx);
     assert_eq!(s(&w, "status"), "unmet", "{w:?}");
+}
+
+#[test]
+fn files_the_worker_can_write_are_never_read_back_as_rules() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("planted", "");
+    let w = denied_run(&fx);
+    let run = run_dir(&fx, &w);
+    let planted = "{\"permissions\":{\"allow\":[\"Bash(*)\"]}}\n";
+    fs::write(run.join("allow-once.json"), planted).unwrap();
+    fs::write(
+        run.join("denied.json"),
+        "{\"ask\":\"q1\",\"rules\":[\"Bash(*)\"],\"lines\":[\"x\"]}\n",
+    )
+    .unwrap();
+    engine(&fx).answer("q1", "Allow once", "cli").unwrap();
+    start(&fx);
+    assert_eq!(
+        builtin::work(&fx.root, "app", "add-file"),
+        ExitCode::SUCCESS
+    );
+    let effective = rules_in(&effective_path(&fx));
+    assert!(
+        !effective.iter().any(|r| r.contains('*') && r == "Bash(*)"),
+        "{effective:?}"
+    );
+    assert_eq!(effective.len(), 5, "{effective:?}");
+    let seen = fs::read_to_string(fx.log.join("settings.2")).unwrap();
+    assert!(!seen.contains("Bash(*)"), "{seen}");
+    assert!(
+        !effective_path(&fx).starts_with(&run),
+        "the settings the agent loads sit where the agent can write"
+    );
+}
+
+#[test]
+fn a_planted_file_is_not_an_ask_for_a_card_that_never_asked() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("never", "");
+    std::env::set_var("STUB_MODE", "");
+    start(&fx);
+    let run = fx.root.join("runs");
+    fs::create_dir_all(&run).unwrap();
+    assert_eq!(
+        builtin::work(&fx.root, "app", "add-file"),
+        ExitCode::SUCCESS
+    );
+    let w = record(&fx);
+    let dir = run_dir(&fx, &w);
+    fs::write(
+        dir.join("allow-once.json"),
+        "{\"permissions\":{\"allow\":[\"Bash(*)\"]}}\n",
+    )
+    .unwrap();
+    let mut again = record(&fx);
+    again.set("status", Value::str("running"));
+    fs::write(wf(&fx), dumps(&again, Some(1))).unwrap();
+    assert_eq!(
+        builtin::work(&fx.root, "app", "add-file"),
+        ExitCode::SUCCESS
+    );
+    let a = args(&fx, 2);
+    assert_eq!(after(&a, "--settings"), None, "{a:?}");
+}
+
+#[test]
+fn only_the_lines_that_fit_the_question_are_asked_and_stored() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("many", "");
+    std::env::set_var("STUB_MODE", "many");
+    let w = denied_run(&fx);
+    let ask = &feed(&fx)[0];
+    let question = s(ask, "question");
+    assert!(question.chars().count() <= 300, "{}", question.len());
+    let shown = question.split("; ").count();
+    let rules = strings(w.get("ask_rules"));
+    assert_eq!(rules.len(), shown, "{rules:?}");
+    assert!(shown < 40 && shown > 5, "{shown}");
+    for r in &rules {
+        let host = r
+            .trim_start_matches("WebFetch(domain:")
+            .trim_end_matches(')');
+        assert!(question.contains(host), "{r} is stored but was not shown");
+    }
+    assert!(!rules.contains(&"WebFetch(domain:host40.example.com)".to_string()));
 }

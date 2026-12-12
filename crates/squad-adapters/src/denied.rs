@@ -1,14 +1,12 @@
 use squad_core::json::{dumps, parse, Value};
+use std::fs;
+use std::path::{Component, Path};
 
 pub const ONCE: &str = "Allow once";
 pub const ALWAYS: &str = "Always for this project";
 pub const NO: &str = "No";
 pub const OPTIONS: [&str; 3] = [ONCE, ALWAYS, NO];
 const QUESTION_CHARS: usize = 300;
-const RUNNERS: [&str; 13] = [
-    "python", "python3", "npm", "npx", "uv", "poetry", "cargo", "go", "node", "git", "make",
-    "bash", "sh",
-];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Denied {
@@ -33,17 +31,77 @@ pub fn answer(said: &str) -> Answer {
     }
 }
 
-fn bash_words(cmd: &str) -> String {
-    let w: Vec<&str> = cmd.split_whitespace().collect();
-    let Some(first) = w.first() else {
-        return String::new();
+const METAS: [&str; 12] = [
+    ";", "&", "|", "`", "(", ")", "${", "\n", "\r", ">", "<", "\\",
+];
+const RUNNING: [&str; 15] = [
+    "env", "xargs", "find", "sh", "bash", "zsh", "sudo", "nohup", "timeout", "nice", "exec",
+    "eval", "command", "time", "watch",
+];
+const RUNNERS: [&str; 8] = [
+    "npm", "cargo", "go", "git", "make", "poetry", "pnpm", "yarn",
+];
+const BAD_IN_RULE: [char; 7] = ['(', ')', ',', '*', '?', '[', ']'];
+
+enum Bash {
+    Prefix(String),
+    Exact(String),
+    Reject,
+}
+
+fn plain_module(m: &str) -> bool {
+    !m.is_empty()
+        && m.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+}
+
+fn script_in(wt: &Path, word: &str) -> bool {
+    let path = Path::new(word);
+    let clean = !word.starts_with('-')
+        && path.is_relative()
+        && !path.components().any(|c| matches!(c, Component::ParentDir));
+    let (Ok(root), Ok(file)) = (fs::canonicalize(wt), fs::canonicalize(wt.join(word))) else {
+        return false;
+    };
+    clean && file.is_file() && file.starts_with(root)
+}
+
+fn bash(cmd: &str, wt: &Path) -> Bash {
+    let cmd = cmd.trim();
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    let Some(first) = words.first() else {
+        return Bash::Reject;
     };
     let base = first.rsplit('/').next().unwrap_or(first);
-    let runner = RUNNERS.contains(&base);
-    match (runner, w.get(1), w.get(2)) {
-        (true, Some(&"-m"), Some(module)) => format!("{first} -m {module}"),
-        (true, Some(second), _) => format!("{first} {second}"),
-        _ => first.to_string(),
+    let compound = METAS.iter().any(|m| cmd.contains(m));
+    let runs_code = RUNNING.contains(&base) || matches!(words.get(1), Some(&"-c" | &"-e"));
+    let interpreter = match base {
+        b if b.starts_with("python") => Some(1),
+        "node" | "ruby" | "perl" | "npx" => Some(1),
+        "uv" if words.get(1) == Some(&"run") => Some(2),
+        _ => None,
+    };
+    let exact = compound || runs_code;
+    let prefix = match (exact, interpreter) {
+        (true, _) => None,
+        (false, Some(skip)) => match (words.get(skip), words.get(skip + 1)) {
+            (Some(&"-m"), Some(m)) if base.starts_with("python") && plain_module(m) => {
+                Some(words[..=skip + 1].join(" "))
+            }
+            (Some(script), _) if script_in(wt, script) => Some(words[..=skip].join(" ")),
+            _ => None,
+        },
+        (false, None) if RUNNERS.contains(&base) => {
+            Some(words.iter().take(2).copied().collect::<Vec<_>>().join(" "))
+        }
+        (false, None) if !first.contains('/') => Some(first.to_string()),
+        (false, None) => None,
+    };
+    let text = prefix.clone().unwrap_or_else(|| cmd.to_string());
+    match (text.contains(BAD_IN_RULE), prefix) {
+        (true, _) => Bash::Reject,
+        (false, Some(p)) => Bash::Prefix(p),
+        (false, None) => Bash::Exact(text),
     }
 }
 
@@ -54,47 +112,62 @@ fn host_of(url: &str) -> String {
     host.split(':').next().unwrap_or("").to_string()
 }
 
-fn one(tool: &str, input: &Value, repo: &str) -> Denied {
+fn one(tool: &str, input: &Value, repo: &str, wt: &Path) -> Option<Denied> {
     let field = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    let named = !tool.is_empty() && tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     match tool {
-        "Bash" if !field("command").trim().is_empty() => {
-            let words = bash_words(field("command"));
-            Denied {
-                rule: format!("Bash({words}:*)"),
-                line: format!("Run {words} in {repo}"),
-            }
+        _ if !named => None,
+        "Bash" => {
+            let rule = match bash(field("command"), wt) {
+                Bash::Prefix(p) => format!("Bash({p}:*)"),
+                Bash::Exact(c) => format!("Bash({c})"),
+                Bash::Reject => return None,
+            };
+            let line = format!("Allow: {rule} in {repo}");
+            Some(Denied { rule, line })
         }
-        "WebFetch" if !host_of(field("url")).is_empty() => {
+        "WebFetch" => {
             let host = host_of(field("url"));
-            Denied {
+            let ok = !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+            ok.then(|| Denied {
                 rule: format!("WebFetch(domain:{host})"),
                 line: format!("Open pages on {host}"),
-            }
+            })
         }
-        "WebSearch" => Denied {
+        "WebSearch" => Some(Denied {
             rule: "WebSearch".into(),
             line: "Search the web".into(),
-        },
+        }),
         _ => {
             let path = ["file_path", "path", "notebook_path"]
                 .iter()
                 .map(|k| field(k))
                 .find(|p| !p.is_empty());
             match path {
-                Some(p) => Denied {
-                    rule: format!("{tool}({p})"),
-                    line: format!("{tool} {p}"),
-                },
-                None => Denied {
+                Some(p) if p.contains(BAD_IN_RULE) || p.contains(['{', '}']) => None,
+                Some(p) => {
+                    let shown = match p.strip_prefix('/') {
+                        Some(rest) => format!("//{rest}"),
+                        None => p.to_string(),
+                    };
+                    Some(Denied {
+                        rule: format!("{tool}({shown})"),
+                        line: format!("{tool} {p}"),
+                    })
+                }
+                None => Some(Denied {
                     rule: tool.to_string(),
                     line: format!("Use {tool}"),
-                },
+                }),
             }
         }
     }
 }
 
-pub fn from_log(log: &str, repo: &str) -> Vec<Denied> {
+pub fn from_log(log: &str, repo: &str, wt: &Path) -> Vec<Denied> {
     let list = log
         .lines()
         .rev()
@@ -107,20 +180,30 @@ pub fn from_log(log: &str, repo: &str) -> Vec<Denied> {
     let mut out: Vec<Denied> = Vec::new();
     for d in &list {
         let tool = d.get("tool_name").and_then(Value::as_str).unwrap_or("");
-        if tool.is_empty() {
-            continue;
-        }
         let input = d.get("tool_input").cloned().unwrap_or(Value::Null);
-        let found = one(tool, &input, repo);
-        if !out.iter().any(|o| o.rule == found.rule) {
-            out.push(found);
+        if let Some(found) = one(tool, &input, repo, wt) {
+            if !out.iter().any(|o| o.rule == found.rule) {
+                out.push(found);
+            }
+        }
+    }
+    out
+}
+
+pub fn fit(found: Vec<Denied>) -> Vec<Denied> {
+    let mut out: Vec<Denied> = Vec::new();
+    for d in found {
+        let mut lines: Vec<String> = out.iter().map(|o| o.line.clone()).collect();
+        lines.push(d.line.clone());
+        if question(&lines).chars().count() <= QUESTION_CHARS {
+            out.push(d);
         }
     }
     out
 }
 
 pub fn question(lines: &[String]) -> String {
-    lines.join("; ").chars().take(QUESTION_CHARS).collect()
+    lines.join("; ")
 }
 
 pub fn union(mut have: Vec<String>, more: &[String]) -> Vec<String> {

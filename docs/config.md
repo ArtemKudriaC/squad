@@ -731,40 +731,57 @@ spec:
   (`-a` is the project; a secret with only an `env:` reference says `set SERMON_GEMINI_API_KEY in the environment squad
   runs in`). A value shorter than 8 characters is not passed; the line says so. The value is written to no file squad
   makes (record, events, verdict, SHIPPED.json, run notes, prompt); when the agent exits, squad replaces every
-  occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`. What the agent itself writes to the
-  worktree is the agent's.
+  occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`, also its JSON-escaped form and each line
+  of a multi-line value, longest first. Before the commit squad scans the staged change for each value and its escaped
+  forms: a hit ends the card `failed` with `the worker wrote a secret (<VAR>) into the change`, and nothing is
+  committed, pushed or reviewed.
 - **A denied action is an owner ask.** The agent runs headless, so every action its settings do not allow is denied,
   and the final JSON in `claude.log` lists them in `permission_denials`. When the list holds something not yet
   allowed, the card does not end unmet. squad turns each distinct denial into a permission rule and one plain line and
   raises one ask (`squad ask --card <key>`, [app contract](integrations/app-contract.md#squad-ask-project-question--card-key---session-id---option-text---default-text---link-url)):
 
-  | denied | rule | line |
+  | denied | rule | line in the question |
   |---|---|---|
-  | Bash | `Bash(<first word>:*)`; two words when the first is `python`, `python3`, `npm`, `npx`, `uv`, `poetry`, `cargo`, `go`, `node`, `git`, `make`, `bash` or `sh` (a path to one counts, and `-m pytest` counts as one word) | `Run <words> in <repo>` |
+  | a plain Bash command | a prefix rule, `Bash(<first word>:*)`; two words after `npm`, `cargo`, `go`, `git`, `make`, `poetry`, `pnpm`, `yarn`; `python -m <module>` or `python <script inside the worktree>` for an interpreter | `Allow: <the rule> in <repo>` |
+  | any other Bash command | the whole command, `Bash(<full command>)`, no `:*` | `Allow: <the rule> in <repo>` |
   | WebFetch | `WebFetch(domain:<host>)` | `Open pages on <host>` |
   | WebSearch | `WebSearch` | `Search the web` |
-  | a tool with a path | `<Tool>(<path>)` | `<Tool> <path>` |
+  | a tool with a path | `<Tool>(<path>)`, an absolute path as `//<path>` | `<Tool> <path>` |
   | anything else | `<tool_name>` | `Use <tool_name>` |
 
-  A rule that is already in the project's allow file (below), or was allowed once for this run, is skipped; when
-  nothing is left the card ends as before. The ask's question is the lines joined by `; ` (at most 300 characters), its
-  options are exactly `Allow once`, `Always for this project` and `No`, its default is `No`. Example:
-  `Run npm run in blog; Open pages on docs.example.com`. The card goes back to `queued` with `hold: ask` and
-  `ask: <id>`, keeps `agent_session` and its worktree, and `runs/<task_id>/denied.json` keeps the ask id, the rules and
-  the lines. The tick holds it with the blocker `ask: waiting for the owner's answer to <id>` while the ask is open
-  (and `squad watch` keeps looping, so the answer is picked up on the next tick, 60 to 120 seconds). When the ask is
-  answered (`squad answer`, the app's buttons) the tick starts the card and the worker reads the answer first:
-  - `Allow once`: the rules go to `runs/<task_id>/allow-once.json` (`{"permissions":{"allow":[...]}}`, kept sorted
-    and without repeats across rounds) and the agent resumes (`--resume <agent_session>`) with a one-line note of what was allowed.
-  - `Always for this project`: the rules join `<state>/<project>/worker-allow.json` (same shape, sorted, no repeats),
-    then it resumes as above.
+  A Bash command is stored whole, never as a prefix, when it contains `;`, `&`, `|`, a backtick, `(`, `)`, `${`,
+  `>`, `<`, a backslash or a line break, when its command is one that runs other commands (`env`, `xargs`, `find`,
+  `sh`, `bash`, `zsh`, `sudo`, `nohup`, `timeout`, `nice`, `exec`, `eval`, `command`, `time`, `watch`) or has `-c`
+  or `-e` as its next word, or when it is an interpreter (`python`, `node`, `ruby`, `perl`, `npx`, `uv run`) that is
+  not given `-m <module>` or a script file inside the worktree. A denial whose rule would hold `(`, `)`, `,`, a
+  wildcard or `[`, `]`, a path with a glob character, an odd host name, or a tool name that is not letters, digits and
+  `_` is dropped: no ask for it. A rule that is already in the project's allow file (below) or allowed once for this
+  run is skipped; when nothing is left the card ends as before.
+
+  The question is the lines joined by `; `, never cut. squad asks about the lines that fit in 300 characters and
+  stores only those rules; the rest are not stored and come back on the next run if the agent is denied again. The
+  options are exactly `Allow once`, `Always for this project` and `No`, the default is `No`, and the feed line has
+  `kind: permission`. Example: `Allow: Bash(npm run:*) in blog; Open pages on docs.example.com`. The card goes back to
+  `queued` with `hold: ask`, keeps `agent_session` and its worktree, and the worker record keeps `ask` (the id),
+  `ask_rules` and `ask_lines`; nothing is read back from a file in the run folder, because the agent can write
+  there (the state folder is read-only to the jail). `runs/<task_id>/denied.json` and `allow-once.json` are copies
+  for the owner to read. The tick holds the card with the blocker `ask: waiting for the owner's answer to <id>` while
+  the ask is open (and `squad watch` keeps looping, so the answer is picked up on the next tick, 60 to 120 seconds).
+  `squad answer` on this ask is refused for an agent (`squad: answer: only the owner answers a permission ask; an
+  agent may not`, exit 1). When the owner answers, the tick starts the card and the worker reads the answer first:
+  - `Allow once`: the stored rules join the record's `allow_once` (cleared when a new worktree starts) and the agent
+    resumes (`--resume <agent_session>`) with a one-line note of what was allowed.
+  - `Always for this project`: the stored rules join `<state>/<project>/worker-allow.json` (same shape, sorted, no
+    repeats), then it resumes as above.
   - `No`, or any other text: the card ends `failed` with the reason `the owner denied: <lines>`; other text is kept as
     `(the owner wrote: <text>)`. An ask closed some other way counts as `No`.
 
   **The allow file.** `<state>/<project>/worker-allow.json` is `{"permissions":{"allow":["Bash(npm run:*)"]}}`. Every
-  worker of the project reads it at start. `claude --settings` takes one value, so when this file or the run's
-  `allow-once.json` has rules squad writes `runs/<task_id>/settings.effective.json`, the file or JSON of `spec.agent.settings`
-  with these rules added to its `permissions.allow`, and passes that one file. With no rules the flag is as before.
+  worker of the project reads it at start. `claude --settings` takes one value, so when this file or `allow_once` has
+  rules squad writes `<state>/<project>/settings/<key>.json` (outside the folders the agent can write), the file or
+  JSON of `spec.agent.settings` with these rules added to its `permissions.allow`, and passes that one file. With no
+  rules the flag is as before. `squad validate` refuses a `spec.agent.settings` that starts with `{` and is not a JSON
+  object; a path is read at the start of the worker, so a bad file there fails the card with its name.
 - **Test first.** `testFirst: true` adds one line to the card prompt (`squad work <project> <key> --print-prompt` shows it), after the
   quiet-builds line: "Before you change the code, write or pick one test that fails for the reason the card describes,
   run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless

@@ -660,17 +660,18 @@ ask line and exits 0:
 
 A card's worker raises one ask of its own when its agent is denied an action (`spec.agent`, see [config](../config.md#specagent-how-the-built-in-worker-starts-claude-code)).
 Its shape is fixed, so the app shows buttons: `card` is the card's key, `question` is plain lines joined by `; `
-(`Run npm run in blog; Open pages on docs.example.com`, at most 300 characters), `options` is exactly
+(`Allow: Bash(npm run:*) in blog; Open pages on docs.example.com`, at most 300 characters, never cut), `options` is exactly
 `["Allow once", "Always for this project", "No"]` and `default` is `"No"`. `squad answer q3 "Always for this project"`
 (or one of the other two options) is the whole reaction; the card starts again within one tick (60 to 120 seconds):
 
 ```json
 {"id": "q3", "ts": "2026-12-12T09:00:00Z", "project": "blog", "card": "add-footer", "session": "",
- "question": "Run npm run in blog; Open pages on docs.example.com", "options": ["Allow once", "Always for this project", "No"],
- "default": "No", "link": "", "status": "open"}
+ "question": "Allow: Bash(npm run:*) in blog; Open pages on docs.example.com", "options": ["Allow once", "Always for this project", "No"],
+ "default": "No", "link": "", "kind": "permission", "status": "open"}
 ```
 
-Any other answer text counts as `No` and is kept in the card's reason.
+Any other answer text counts as `No` and is kept in the card's reason. The line has `"kind": "permission"`, and
+`squad answer` on it from an agent exits 1 with `squad: answer: only the owner answers a permission ask; an agent may not`.
 
 Exit 1: `ask: no project <p> or an empty question`, `<flag> needs a value`. Exit 2 with fewer than two words
 (`usage: squad ask <project> <question> ...`). Write: appends to `needs-you.jsonl`.

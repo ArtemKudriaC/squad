@@ -44,6 +44,35 @@ pub fn state_paths(home: &std::path::Path, drop_env: &[String]) -> Vec<PathBuf> 
 
 pub const REMOVED: &str = "[secret removed]";
 
+pub fn forms(value: &str) -> Vec<String> {
+    let mut base = vec![value.to_string()];
+    base.extend(
+        value
+            .lines()
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .filter(|l| l.chars().count() >= 8),
+    );
+    let escaped: Vec<String> = base
+        .iter()
+        .map(|b| {
+            let q = squad_core::json::dumps(&Value::str(b), None);
+            q[1..q.len() - 1].to_string()
+        })
+        .collect();
+    let mut all: Vec<String> = base.into_iter().chain(escaped).collect();
+    all.sort();
+    all.dedup();
+    all.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    all
+}
+
+pub fn scrubbed(text: &str, values: &[(String, String)]) -> String {
+    let mut all: Vec<String> = values.iter().flat_map(|(_, v)| forms(v)).collect();
+    all.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    all.iter()
+        .fold(text.to_string(), |t, f| t.replace(f.as_str(), REMOVED))
+}
+
 impl ClaudeCode {
     fn scrub(&self) {
         if self.env.is_empty() {
@@ -52,10 +81,7 @@ impl ClaudeCode {
         let Ok(bytes) = std::fs::read(&self.log) else {
             return;
         };
-        let mut text = String::from_utf8_lossy(&bytes).into_owned();
-        for (_, value) in &self.env {
-            text = text.replace(value.as_str(), REMOVED);
-        }
+        let text = scrubbed(&String::from_utf8_lossy(&bytes), &self.env);
         let _ = std::fs::write(&self.log, text);
     }
 }

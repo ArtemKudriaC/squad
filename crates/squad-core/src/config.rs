@@ -1,4 +1,4 @@
-use crate::json::Value;
+use crate::json::{parse as parse_json, Value};
 use std::fmt;
 use std::path::Path;
 
@@ -1438,7 +1438,13 @@ fn agent_block(v: Node, no: usize) -> Result<(Agent, Vec<usize>), ConfigError> {
         let at = format!("spec.agent.{k}");
         match k.as_str() {
             "permissionMode" => a.permission_mode = filled(v, no, &at)?,
-            "settings" => a.settings = filled(v, no, &at)?,
+            "settings" => {
+                a.settings = filled(v, no, &at)?;
+                let inline = a.settings.trim_start().starts_with('{');
+                if inline && !matches!(parse_json(a.settings.trim()), Ok(Value::Obj(_))) {
+                    return fail(no, format!("{at} starts with {{ but is not a JSON object"));
+                }
+            }
             "timeoutMinutes" => {
                 let t = bare(v, no, &at)?;
                 let decimal = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');

@@ -6,6 +6,7 @@ use crate::{iso, slug, Clock, Engine, Store};
 use std::io;
 
 pub const FEED: &str = "needs-you.jsonl";
+pub const PERMISSION: &str = "permission";
 pub const SURFACES: [&str; 3] = ["cli", "cockpit", "chief"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,6 +18,7 @@ pub struct Ask {
     pub options: Vec<String>,
     pub default: String,
     pub link: String,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,6 +76,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("options", Value::Arr(options));
         line.set("default", Value::str(&a.default));
         line.set("link", Value::str(&a.link));
+        if !a.kind.is_empty() {
+            line.set("kind", Value::str(&a.kind));
+        }
         self.append_feed(&line)?;
         Ok(line)
     }
@@ -87,6 +92,16 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn answer(&self, id: &str, words: &str, surface: &str) -> Result<Value, Exit> {
+        self.answer_as(id, words, surface, false)
+    }
+
+    pub fn answer_as(
+        &self,
+        id: &str,
+        words: &str,
+        surface: &str,
+        agent: bool,
+    ) -> Result<Value, Exit> {
         let _lock = self.store.lock(FEED)?;
         let groups = match self.needs_you()? {
             Value::Arr(groups) => groups,
@@ -113,6 +128,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 None => format!("squad: answer: no feed item {id}"),
             }));
         };
+        if agent && text(item, "kind") == PERMISSION {
+            return Err(Exit(
+                "squad: answer: only the owner answers a permission ask; an agent may not".into(),
+            ));
+        }
         let (p, card) = (text(item, "project"), text(item, "card"));
         let now = self.clock.now();
         let safe: String = id
