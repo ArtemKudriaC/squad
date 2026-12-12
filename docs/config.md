@@ -354,11 +354,24 @@ spec:
   test:
     command: [sh, -c, "make test"]  # exit 0 passes the card; default none
     fixRounds: 2                    # 0 to 2; default 0: a failing test ends the card
+  ship:
+    body: sections                  # default | sections; default `default`: the card text and one line
 ```
 
 `spec.test.fixRounds` is how many times squad gives a failing test back to the worker. It is a whole number from 0
 to 2; any other value is an error with its line, for example
 `squad.yaml:10: spec.test.fixRounds is 3, not a whole number from 0 to 2`. At 0 (the default) nothing changes.
+
+`spec.ship.body` sets the pull request body. `default` (the default) is the card text and one line. `sections`
+assembles four parts with no extra model call: `## What and why`, `## How to check`, `## Risks / what to watch` and
+`## Details`. The card prompt then asks the worker to end its final message with a block of 2 to 3 plain sentences
+between a line `SQUAD SUMMARY BEGIN` and a line `SQUAD SUMMARY END`; that block is "What and why" (the last turn's
+block wins, so a fix round's replaces the first run's). With no block it is the card's `title` and `behaviour`.
+"How to check" lists, for each criterion squad ran, `Run <command>: expected exit 0 (squad ran it: passed)`.
+"Risks / what to watch" has one line per `not-verified` criterion and one for the card's `not_verified` field unless
+it is empty or "nothing named"; with none, the heading is left out. "Details" has the task id, the card key, the fix
+rounds used and the `git diff --stat` summary. Any other value is an error with its line, for example
+`squad.yaml:10: spec.ship.body is long, not default or sections`.
 
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 

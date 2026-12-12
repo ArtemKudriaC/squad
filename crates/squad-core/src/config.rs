@@ -13,6 +13,7 @@ pub struct Config {
     pub lead: String,
     pub test_command: Vec<String>,
     pub test_fix_rounds: u32,
+    pub ship_sections: bool,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
@@ -261,6 +262,7 @@ impl Default for Config {
             lead: String::new(),
             test_command: Vec::new(),
             test_fix_rounds: 0,
+            ship_sections: false,
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
@@ -1083,6 +1085,24 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                             }
                         }
                         _ => return fail(no, format!("unknown key spec.test.{k}")),
+                    }
+                }
+            }
+            "ship" => {
+                for (no, k, v) in fields(v, no, "spec.ship")? {
+                    match k.as_str() {
+                        "body" => {
+                            cfg.ship_sections = match bare(v, no, "spec.ship.body")?.as_str() {
+                                "default" => false,
+                                "sections" => true,
+                                t => {
+                                    let why =
+                                        format!("spec.ship.body is {t}, not default or sections");
+                                    return fail(no, why);
+                                }
+                            }
+                        }
+                        _ => return fail(no, format!("unknown key spec.ship.{k}")),
                     }
                 }
             }

@@ -2,7 +2,7 @@ use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
-use squad_core::json::{dumps, Value};
+use squad_core::json::{dumps, parse, Value};
 use squad_core::ports::{AgentEvent, AgentRunner, AgentSpec, Usage, Workspace};
 use squad_core::result::by_verdict;
 use squad_core::{iso, Engine, Store};
@@ -228,8 +228,12 @@ impl Worker<'_> {
             Ok(full) => card_prompt::prompt(&self.engine, self.p, self.key, &full),
             Err(_) => format!("{title}\n\n{}", card.body),
         };
+        let ask = match cfg.ship_sections {
+            true => format!(" {}", card_prompt::SUMMARY_ASK),
+            false => String::new(),
+        };
         let prompt = format!(
-            "{task}\nWork in this directory, a git worktree of the repo, and do not commit or push: {after}"
+            "{task}\nWork in this directory, a git worktree of the repo, and do not commit or push: {after}{ask}"
         );
         let a = match self.engine.applied(self.p).map_err(|e| e.to_string())? {
             Some((text, _)) => {
@@ -327,18 +331,25 @@ impl Worker<'_> {
         git(wt, &["add", "-A"])?;
         let test_log = run.join("test.log");
         let (mut status, mut why) = run_test(test_command, wt, &test_log);
+        let mut summary = summary_block(&text);
         let (mut rounds, mut spent) = (0u32, usage.clone());
         while status == "UNMET" && rounds < cfg.test_fix_rounds {
             let fix = AgentSpec {
-                prompt: fix_message(&test, &fs::read_to_string(&test_log).unwrap_or_default()),
+                prompt: fix_message(
+                    &test,
+                    &fs::read_to_string(&test_log).unwrap_or_default(),
+                    cfg.ship_sections,
+                ),
                 ..spec.clone()
             };
             let mut more = Usage::default();
-            let again = runner.run(&fix, &ws, Some(&exit.session), &mut |e| {
-                if let AgentEvent::Cost(u) = e {
-                    more = u
-                }
+            let mut said = String::new();
+            let again = runner.run(&fix, &ws, Some(&exit.session), &mut |e| match e {
+                AgentEvent::Cost(u) => more = u,
+                AgentEvent::Text(t) => said = t,
+                _ => {}
             });
+            summary = summary_block(&said).or(summary);
             spent = Usage {
                 tokens_in: spent.tokens_in + more.tokens_in,
                 tokens_out: spent.tokens_out + more.tokens_out,
@@ -390,7 +401,30 @@ impl Worker<'_> {
             Some((end, why)) => return Ok((end, vec![("reason", Value::Str(why))])),
             None => return Err("the verdict has no overall".into()),
         }
-        self.ship(wt, branch, title, &card.body, &test, run)
+        let sections = cfg.ship_sections.then(|| {
+            let stat = git(wt, &["show", "--stat", "--format=", "HEAD"]).unwrap_or_default();
+            pr_sections(&Pr {
+                card,
+                key: format!("{}/{}", self.p, self.key),
+                task: &self.task,
+                verdict: &verdict,
+                summary: summary.as_deref(),
+                stat: &last_lines(&stat, TAIL_LINES),
+                rounds,
+            })
+        });
+        let body = match (sections, test.as_str()) {
+            (Some(b), _) => b,
+            (None, "") => format!(
+                "{}\nOpened by squad's built-in pipeline; no test command ran.",
+                card.body
+            ),
+            (None, t) => format!(
+                "{}\nOpened by squad's built-in pipeline after `{t}` passed.",
+                card.body
+            ),
+        };
+        self.ship(wt, branch, title, &body, run)
     }
 
     fn verdict(&self, criteria: Vec<Value>, untested: bool) -> Value {
@@ -421,7 +455,6 @@ impl Worker<'_> {
         branch: &str,
         title: &str,
         body: &str,
-        test: &str,
         run: &Path,
     ) -> Result<End, String> {
         let sha = git(wt, &["rev-parse", "HEAD"])?.trim().to_string();
@@ -432,10 +465,6 @@ impl Worker<'_> {
         if let Err(e) = git(wt, &["push", "-q", "-u", "origin", branch]) {
             return stop(format!("ship stopped: git push failed: {e}"));
         }
-        let body = match test {
-            "" => format!("{body}\nOpened by squad's built-in pipeline; no test command ran."),
-            t => format!("{body}\nOpened by squad's built-in pipeline after `{t}` passed."),
-        };
         let args: Vec<&str> = match forge {
             "gh" => vec![
                 "pr", "create", "--head", branch, "--title", title, "--body", &body,
@@ -509,10 +538,97 @@ fn last_lines(text: &str, n: usize) -> String {
 }
 
 /// What a fix round tells the resumed worker: that the tests failed, the command, the failing tail.
-fn fix_message(command: &str, log: &str) -> String {
+fn fix_message(command: &str, log: &str, ask: bool) -> String {
+    let ask = match ask {
+        true => format!(" {}", card_prompt::SUMMARY_ASK),
+        false => String::new(),
+    };
     format!(
-        "The repo's tests failed after your change. Command: `{command}`. The last {FIX_LINES} lines of its output:\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs the tests again.",
+        "The repo's tests failed after your change. Command: `{command}`. The last {FIX_LINES} lines of its output:\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs the tests again.{ask}",
         last_lines(log, FIX_LINES)
+    )
+}
+
+/// The owner summary in an agent's final message: the claude JSON `result` of the log, else the raw text.
+/// The last marked block wins; an empty block is none.
+fn summary_block(log: &str) -> Option<String> {
+    let result = log
+        .lines()
+        .rev()
+        .filter_map(|l| parse(l.trim()).ok())
+        .find_map(|v| v.get("result").and_then(Value::as_str).map(String::from))
+        .unwrap_or_else(|| log.to_string());
+    let lines: Vec<&str> = result.lines().collect();
+    let at = lines
+        .iter()
+        .rposition(|l| l.trim() == card_prompt::SUMMARY_BEGIN)?;
+    let len = lines[at + 1..]
+        .iter()
+        .position(|l| l.trim() == card_prompt::SUMMARY_END)?;
+    let block = lines[at + 1..at + 1 + len].join("\n");
+    (!block.trim().is_empty()).then(|| block.trim().to_string())
+}
+
+struct Pr<'a> {
+    card: &'a Card,
+    key: String,
+    task: &'a str,
+    verdict: &'a Value,
+    summary: Option<&'a str>,
+    stat: &'a str,
+    rounds: u32,
+}
+
+/// The pull request body of `spec.ship.body: sections`, assembled from run facts with no model call.
+fn pr_sections(pr: &Pr) -> String {
+    let field = |k: &str| pr.card.get(k).unwrap_or_default().trim().to_string();
+    let why = match pr.summary {
+        Some(s) => s.to_string(),
+        None => {
+            let (title, behaviour) = (field("title"), field("behaviour"));
+            format!("{}. {behaviour}", title.trim_end_matches('.'))
+                .trim_end_matches([' ', '.'])
+                .to_string()
+                + "."
+        }
+    };
+    let (mut checks, mut risks) = (Vec::new(), Vec::new());
+    if let Some(Value::Arr(cs)) = pr.verdict.get("criteria") {
+        for c in cs {
+            let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+            match (g("name"), g("status")) {
+                ("change", _) => {}
+                (_, "MET") => {
+                    let cmd = g("why").split('`').nth(1).unwrap_or(g("name"));
+                    checks.push(format!(
+                        "- Run `{cmd}`: expected exit 0 (squad ran it: passed)"
+                    ));
+                }
+                (name, "not-verified") => {
+                    risks.push(format!("- Not verified, {name}: {}", g("why")))
+                }
+                _ => {}
+            }
+        }
+    }
+    let named = field("not_verified");
+    let named = named.trim_end_matches('.');
+    if !named.is_empty() && !named.eq_ignore_ascii_case("nothing named") {
+        risks.push(format!("- Not verified, named on the card: {named}"));
+    }
+    if checks.is_empty() {
+        checks.push("- squad ran no check for this change.".to_string());
+    }
+    let mut out = format!(
+        "## What and why\n\n{why}\n\n## How to check\n\n{}\n\n",
+        checks.join("\n")
+    );
+    if !risks.is_empty() {
+        out += &format!("## Risks / what to watch\n\n{}\n\n", risks.join("\n"));
+    }
+    out + &format!(
+        "## Details\n\n- Task: `{}`\n- Card: `{}`\n- Fix rounds used: {}\n- Files changed:\n\n```\n{}\n```\n",
+        pr.task, pr.key, pr.rounds, pr.stat
     )
 }
 
