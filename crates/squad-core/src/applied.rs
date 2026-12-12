@@ -131,6 +131,9 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
     if cfg.ship_sections {
         out.push(("ship.body".into(), Value::str("sections")));
     }
+    if cfg.worktree_repo {
+        out.push(("worktree".into(), Value::str("repo")));
+    }
     if cfg.ship_merge {
         out.push(("ship.merge".into(), Value::str("rules")));
     }
