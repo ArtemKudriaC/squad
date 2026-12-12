@@ -35,9 +35,7 @@ pub fn thread<S: Store, C: Clock>(
             "squad: no project {p}: start it with /squad {p}, bin/squad start {p} or bin/squad channel {p}"
         ));
     }
-    let known =
-        slug(t, 81) && (e.exists(&e.journal(p, t)) || e.exists(&format!("{p}/cards/{t}.md")));
-    if !known {
+    if !e.known_thread(p, t) {
         return Err(format!("squad: no thread {t} in #{p}"));
     }
     let all = e.events(p, t);

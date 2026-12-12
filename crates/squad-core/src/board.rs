@@ -180,9 +180,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let at = self.clock.stamp(self.clock.now()).replacen('T', "-", 1);
             return Ok(format!("t-{at}-{}", ops.hex4()));
         }
-        let known = slug(t, 81)
-            && (self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md")));
-        if !known {
+        if !self.known_thread(p, t) {
             let hint = if new { "; `-` opens a new one" } else { "" };
             return Err(Exit(format!("squad: no thread {t} in #{p}{hint}")));
         }
