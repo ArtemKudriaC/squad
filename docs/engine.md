@@ -768,7 +768,7 @@ Then the merge decision, in this order; the first rule that fails holds the merg
    to the shipped commit, and from the commit's merge base with `origin/<target>` when `SHIPPED.json` names a target,
    so a file committed inside the worktree still counts.
 5. The run's `STATE.md` `## risk` level (`low`, `medium`, `high`; missing or unknown counts as `high`) is at most
-   `merge.max_risk`.
+   `merge.max_risk`. The built-in pipeline with `spec.ship.merge: rules` passes a risk worked out by code in its place ([config](config.md#pipeline-builtin-a-repo-with-no-other-tooling)).
 6. CI on the shipped commit: squad reads the checks every 10 s for up to `merge.ci_timeout_s`. A red check holds at
    once, whatever `ci_required` says (`CI red: <names>`). CI counts as passed when two reads in a row show the same
    green checks (so a check that registers after the first read is still waited for), or a green read at the time

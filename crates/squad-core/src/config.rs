@@ -15,6 +15,7 @@ pub struct Config {
     pub test_fix_rounds: u32,
     pub test_steps: bool,
     pub ship_sections: bool,
+    pub ship_merge: bool,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
     pub limits: Limits,
@@ -267,6 +268,7 @@ impl Default for Config {
             test_fix_rounds: 0,
             test_steps: false,
             ship_sections: false,
+            ship_merge: false,
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
@@ -1119,6 +1121,16 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                                 t => {
                                     let why =
                                         format!("spec.ship.body is {t}, not default or sections");
+                                    return fail(no, why);
+                                }
+                            }
+                        }
+                        "merge" => {
+                            cfg.ship_merge = match bare(v, no, "spec.ship.merge")?.as_str() {
+                                "off" => false,
+                                "rules" => true,
+                                t => {
+                                    let why = format!("spec.ship.merge is {t}, not off or rules");
                                     return fail(no, why);
                                 }
                             }
