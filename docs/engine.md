@@ -1060,7 +1060,8 @@ scrub is `secrets::scrub`, shared with intake.
 
 A thread id is known when it is a lowercase slug with a journal or card, or when it is made of ASCII letters, digits
 and `-` (an old tell-stamp name such as `20261210T110339-16776`) and `<p>/threads/<id>.events.jsonl` is exactly one of the
-names the folder lists (`Engine::known_thread`).
+names the folder lists (`Engine::known_thread`). A lead or coordinator cannot open a thread with `squad post <p> -`: only
+the owner or the chief opens a topic (`squad-lead-thread`).
 
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
 `queue --json`, `decide`,

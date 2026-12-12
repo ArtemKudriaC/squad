@@ -386,3 +386,40 @@ fn an_owner_reaction_in_a_free_channel_is_refused_before_any_write() {
     );
     assert_eq!(state(&root, "free/threads/f1.events.jsonl"), said);
 }
+
+#[test]
+fn a_lead_or_coordinator_may_not_open_a_thread_but_the_owner_may() {
+    let root = world("leadopen");
+    for env in [
+        &LEAD[..],
+        &[
+            ("SQUAD_PROJECT", "app"),
+            ("SQUAD_ROLE", "coordinator"),
+            (
+                "CLAUDE_CODE_SESSION_ID",
+                "5e55e55e-0000-4000-8000-00000000000a",
+            ),
+        ][..],
+    ] {
+        let r = squad(&root, &["post", "app", "-", "hello"], env);
+        assert_eq!(r.code, "1");
+        assert_eq!(r.out, "");
+        let first = r.err.lines().next().unwrap();
+        assert_eq!(first, "ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.");
+        assert!(r
+            .err
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("FIX: squad post <p> <thread>"));
+        assert!(
+            r.err.lines().nth(2).unwrap().starts_with("REF: "),
+            "{}",
+            r.err
+        );
+        assert!(!root.join(".claude/squad/app/threads").exists());
+    }
+    let r = squad(&root, &["post", "app", "-", "hello"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert!(root.join(".claude/squad/app/threads").is_dir());
+}
