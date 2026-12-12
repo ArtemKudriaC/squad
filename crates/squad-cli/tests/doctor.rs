@@ -467,3 +467,53 @@ fn doctor_reports_dead_watchdog_and_stale_coordinator_lock() {
     );
     assert_eq!(o.status.code(), Some(1));
 }
+
+fn with_claude(home: &Path, logged_in: bool) -> Output {
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fake = bin.join("claude");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\n[ \"$1 $2\" = \"auth status\" ] && echo '{{\"loggedIn\": {logged_in}}}'\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_squad"))
+        .arg("doctor")
+        .current_dir(home)
+        .env("HOME", home)
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env_remove("SQUAD_MACHINE")
+        .env_remove("SQUAD_CLAUDE")
+        .env("SQUAD_SERVICE_MANAGER", "launchd")
+        .env("SQUAD_SERVICE_COMMAND", home.join("fake-ctl"))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_logged_out_claude_is_one_failure_with_the_fix() {
+    let home = applied_and_each_job_exited_0_and_logged_secs_ago("login-out", 300);
+    let o = with_claude(&home, false);
+    let fails: Vec<String> = lines(&o)
+        .into_iter()
+        .filter(|l| l.starts_with("FAIL"))
+        .collect();
+    assert_eq!(
+        fails,
+        ["FAIL claude login: claude is not logged in on this machine, so no worker can start; run `claude /login`, then the queue starts on its own"],
+        "{}",
+        out(&o)
+    );
+    assert_eq!(o.status.code(), Some(1));
+}
+
+#[test]
+fn a_logged_in_claude_adds_no_row() {
+    let home = applied_and_each_job_exited_0_and_logged_secs_ago("login-in", 300);
+    let o = with_claude(&home, true);
+    assert!(!out(&o).contains("claude login"), "{}", out(&o));
+    assert_eq!(o.status.code(), Some(0), "{}", out(&o));
+}

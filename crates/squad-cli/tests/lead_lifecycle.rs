@@ -14,6 +14,7 @@ esac
 "#;
 const START: &str = "You are squad-p. SQUAD.md, the skill it names and memory.md in .claude/squad/p/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait p`. After each step run `bin/squad now p \"<what you do now, one line>\"`.";
 const REVIVE: &str = "You are squad-p, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/p/, run `bin/squad inbox p` and `bin/squad status p`, run each interrupted worker again once with `bin/squad run p <key>`, then wait with a Monitor on `bin/squad wait p`. After each step run `bin/squad now p \"<what you do now, one line>\"`.";
+const FRESH: &str = "You are squad-p, started fresh because the last lead's context degraded; you do not have its conversation. SQUAD.md, the skill it names and memory.md in .claude/squad/p/ come with every turn; read them now, run `bin/squad inbox p` and `bin/squad status p`, run each interrupted worker again once with `bin/squad run p <key>`, then wait with a Monitor on `bin/squad wait p`. After each step run `bin/squad now p \"<what you do now, one line>\"`.";
 const SQUAD_MD: &str = "# squad: p\n\nrepos: app\nskill: .claude/skills/squad-lead/SKILL.md\n\nYou are the squad lead of p. squad-guard puts the skill named above into every turn; it is how you work. After each step run `bin/squad now p \"<what you do now, one line>\"`.\n";
 const DETACHED_FROM_CALLERS: &str = "d=$(dirname \"$SQUAD_CLAUDE\"); ( sleep 0.3; \"$0\" \"$@\" >\"$d/run.out\" 2>\"$d/run.err\"; echo $? >\"$d/run.tmp\"; mv \"$d/run.tmp\" \"$d/run.code\" ) >/dev/null 2>&1 &";
 
@@ -461,4 +462,202 @@ fn each_call_refuses_an_unknown_project_with_one_stderr_line() {
         assert!(!state(&root, "ghost").exists(), "{args:?} made the folder");
     }
     assert!(log(&root).is_empty());
+}
+
+fn lead_health_asks(root: &Path) -> Vec<String> {
+    fs::read_to_string(state(root, "needs-you.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains("\"kind\": \"lead-health\""))
+        .map(String::from)
+        .collect()
+}
+
+#[test]
+fn start_fresh_stops_a_degraded_lead_and_starts_a_new_session_that_reads_memory() {
+    let root = tmp("fresh");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "old11111\n");
+    let r = squad(
+        &root,
+        &[
+            "start",
+            "p",
+            "--fresh",
+            "--why",
+            "the reply marker was missing",
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(
+        r.out,
+        "p: the lead old11111 stopped; a fresh lead abc12345 reads memory.md and goes on (claude attach abc12345)\n"
+    );
+    assert_eq!(
+        log(&root),
+        vec![
+            "stop old11111 SQUAD_PROJECT=".to_string(),
+            format!("--bg --name squad-p --permission-mode auto {FRESH} SQUAD_PROJECT=p"),
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(state(&root, "p/lead.id")).unwrap(),
+        "abc12345\n"
+    );
+    let history = fs::read_to_string(state(&root, "p/lead-history.jsonl")).unwrap();
+    let row = json(history.lines().last().unwrap());
+    assert_eq!(s(&row, "from"), Some("old11111"));
+    assert_eq!(s(&row, "to"), Some("abc12345"));
+    assert_eq!(s(&row, "kind"), Some("fresh"));
+    assert_eq!(s(&row, "why"), Some("the reply marker was missing"));
+    assert!(lead_health_asks(&root).is_empty());
+}
+
+#[test]
+fn start_fresh_asks_the_owner_once_after_two_fresh_restarts_in_a_row_did_not_help() {
+    let root = tmp("fresh-twice");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "a2\n");
+    put(
+        &root,
+        "p/lead-history.jsonl",
+        &format!(
+            "{{\"ts\": \"{}\", \"from\": \"a0\", \"to\": \"a1\", \"kind\": \"fresh\"}}\n{{\"ts\": \"{}\", \"from\": \"a1\", \"to\": \"a2\", \"kind\": \"fresh\"}}\n",
+            ago(3600.0),
+            ago(1800.0)
+        ),
+    );
+    for _ in 0..2 {
+        let r = squad(
+            &root,
+            &["start", "p", "--fresh", "--why", "over 8388608 bytes"],
+        );
+        assert_eq!(r.code, 0, "{}", r.err);
+        assert!(r.out.starts_with("p: asked the owner"), "{}", r.out);
+    }
+    assert!(
+        log(&root).is_empty(),
+        "no lead stopped or started: {:?}",
+        log(&root)
+    );
+    let asks = lead_health_asks(&root);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let ask = json(&asks[0]);
+    assert_eq!(s(&ask, "session"), Some("a2"));
+    assert!(
+        s(&ask, "question").unwrap().starts_with(
+            "lead context degraded and 2 fresh restarts in a row did not help: over 8388608 bytes"
+        ),
+        "{}",
+        asks[0]
+    );
+}
+
+#[test]
+fn start_fresh_after_a_restart_that_helped_restarts_again() {
+    let root = tmp("fresh-helped");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "a3\n");
+    put(
+        &root,
+        "p/lead-history.jsonl",
+        "{\"from\": \"a0\", \"to\": \"a1\", \"kind\": \"fresh\"}\n{\"from\": \"a1\", \"to\": \"a2\", \"kind\": \"fresh\"}\n{\"from\": \"a2-full\", \"to\": \"a3\"}\n",
+    );
+    let r = squad(&root, &["start", "p", "--fresh"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert!(r.out.contains("a fresh lead abc12345"), "{}", r.out);
+    assert!(lead_health_asks(&root).is_empty());
+}
+
+#[test]
+fn start_fresh_does_not_stop_a_lead_that_runs_in_the_owners_own_session() {
+    let root = tmp("fresh-own");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead-session", "own22222\n");
+    let r = squad(&root, &["start", "p", "--fresh", "--why", "marker missing"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert!(r.out.starts_with("p: asked the owner"), "{}", r.out);
+    assert!(log(&root).is_empty(), "{:?}", log(&root));
+    assert_eq!(lead_health_asks(&root).len(), 1);
+}
+
+#[test]
+fn start_fresh_for_a_session_that_is_no_longer_the_lead_changes_nothing() {
+    let root = tmp("fresh-stale");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "abc12345\n");
+    let r = squad(
+        &root,
+        &["start", "p", "--fresh", "--session", "old11111-0000-full"],
+    );
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert_eq!(
+        r.out,
+        "p: the lead is no longer old11111-0000-full; the fresh restart already happened\n"
+    );
+    assert!(log(&root).is_empty(), "{:?}", log(&root));
+
+    let r = squad(
+        &root,
+        &["start", "p", "--fresh", "--session", "abc12345-0000-full"],
+    );
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert!(
+        r.out.starts_with("p: the lead abc12345 stopped"),
+        "{}",
+        r.out
+    );
+}
+
+fn ago(secs: f64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    squad_core::iso(now - secs)
+}
+
+#[test]
+fn start_fresh_restarts_again_when_the_earlier_fresh_leads_ran_long_before_degrading() {
+    let root = tmp("fresh-old");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "a2\n");
+    put(
+        &root,
+        "p/lead-history.jsonl",
+        &format!(
+            "{{\"ts\": \"{}\", \"from\": \"a0\", \"to\": \"a1\", \"kind\": \"fresh\"}}\n{{\"ts\": \"{}\", \"from\": \"a1\", \"to\": \"a2\", \"kind\": \"fresh\"}}\n",
+            ago(14.0 * 86400.0),
+            ago(7.0 * 86400.0)
+        ),
+    );
+    let r = squad(&root, &["start", "p", "--fresh", "--why", "over the size"]);
+    assert_eq!(r.code, 0, "{}", r.err);
+    assert!(r.out.contains("a fresh lead abc12345"), "{}", r.out);
+    assert!(lead_health_asks(&root).is_empty());
+}
+
+#[test]
+fn start_fresh_asks_the_owner_when_the_new_session_does_not_start() {
+    let root = tmp("fresh-bg-fails");
+    put(&root, "p/SQUAD.md", SQUAD_MD);
+    put(&root, "p/lead.id", "old11111\n");
+    fs::write(
+        root.join("stub/claude"),
+        STUB.replace(
+            "echo \"Started in the background. claude attach abc12345\"",
+            "echo no >&2; exit 1",
+        ),
+    )
+    .unwrap();
+    let r = squad(&root, &["start", "p", "--fresh", "--why", "marker missing"]);
+    assert_eq!(r.code, 1, "{}", r.out);
+    assert!(r.err.contains("claude --bg failed"), "{}", r.err);
+    let asks = lead_health_asks(&root);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0].contains("the fresh lead did not start"),
+        "{}",
+        asks[0]
+    );
 }

@@ -135,6 +135,11 @@ pub trait Launch {
         false
     }
     fn kill(&self, pid: i64);
+    /// Why no worker can sign in to its agent on this machine (its login is gone), or None when it can or the
+    /// check cannot tell. Asked at most once per queue pass, and only when a card is about to start.
+    fn signed_out(&self) -> Option<String> {
+        None
+    }
 }
 
 pub struct Host<'a> {
@@ -931,6 +936,22 @@ impl<S: Store, C: Clock> Engine<S, C> {
             Vec::new()
         };
         start_order(&mut q);
+        // The usage limit is the account's, not one card's: once a card of p meets it, no card of p starts before
+        // the reset, so a queue of siblings does not meet the same limit one after another.
+        let stamp = iso(now);
+        let limit_held = q
+            .iter()
+            .filter_map(|e| {
+                let rec = self.record(p, &e.key);
+                let until = text(&rec, "until").to_string();
+                (text(&rec, "hold") == "limit" && text(&rec, "status") == "queued" && until > stamp)
+                    .then(|| (until, e.key.clone()))
+            })
+            .max();
+        // Only squad's own worker (`squad work`) runs the agent with this machine's login; another command signs in
+        // its own way, so its cards are not held on the login.
+        let builtin = self.pipeline(p).worker.get(1).map(String::as_str) == Some("work");
+        let login: std::cell::OnceCell<Option<String>> = std::cell::OnceCell::new();
         let (mut keep, mut steps) = (Vec::new(), Vec::new());
         for mut e in q {
             let rec = self.record(p, &e.key);
@@ -968,6 +989,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 && until > iso(now).as_str()
             {
                 Some(("limit", format!("the usage limit holds it until {until}")))
+            } else if let Some((until, by)) = limit_held.as_ref().filter(|_| status == "queued") {
+                Some((
+                    "limit",
+                    format!("the usage limit {by} met holds {p} until {until}"),
+                ))
             } else if status == "queued"
                 && text(&rec, "hold") == "ask"
                 && self.ask_state(text(&rec, "ask")).ok() == Some(AskState::Open)
@@ -995,13 +1021,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     "machine",
                     format!("the machine runs {} of {mcap} workers", running.len()),
                 ))
+            } else if let Some(l) = load.filter(|l| *l >= limit) {
+                Some((
+                    "load",
+                    format!("the 1-minute load average {l:.2} is not below {limit}"),
+                ))
+            } else if !builtin {
+                None
             } else {
-                load.filter(|l| *l >= limit).map(|l| {
-                    (
-                        "load",
-                        format!("the 1-minute load average {l:.2} is not below {limit}"),
-                    )
-                })
+                login
+                    .get_or_init(|| host.launch.signed_out())
+                    .clone()
+                    .map(|why| ("login", why))
             };
             let (kind, why) = match blocker {
                 Some((k, t)) => (k.to_string(), t),
@@ -1040,6 +1071,9 @@ impl<S: Store, C: Clock> Engine<S, C> {
             steps.push(Step::Waiting(e.clone()));
             keep.push(e);
         }
+        if let Some(Some(why)) = login.get() {
+            self.ask_login(p, why)?;
+        }
         let after = dumps(
             &Value::Arr(keep.iter().map(Entry::value).collect()),
             Some(1),
@@ -1049,6 +1083,33 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .write(&format!("{p}/queue.json"), after.as_bytes())?;
         }
         Ok(steps)
+    }
+
+    /// One owner ask for a lost login, whichever project met it first: while one is open no other is written.
+    fn ask_login(&self, p: &str, why: &str) -> io::Result<()> {
+        let open = self
+            .feed()?
+            .iter()
+            .filter(|l| text(l, "kind") == "login" && l.get("question").is_some())
+            .any(|l| self.ask_state(text(l, "id")).ok() == Some(AskState::Open));
+        if open {
+            return Ok(());
+        }
+        self.ask(&crate::feed::Ask {
+            project: p.into(),
+            card: String::new(),
+            session: String::new(),
+            question: format!(
+                "No worker can start: {why}. The queue starts again on its own once the login is back."
+            ),
+            options: Vec::new(),
+            default: "every queued card waits; nothing starts until the login is back".into(),
+            link: String::new(),
+            kind: "login".into(),
+            thread: String::new(),
+            actor: "squad".into(),
+        })
+        .map(drop)
     }
 
     pub(crate) fn card(&self, p: &str, key: &str) -> Option<Card> {

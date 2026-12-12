@@ -37,8 +37,8 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     (
         "start",
-        "<project> [--repos <a,b>]",
-        "Start a project's lead",
+        "<project> [--repos <a,b>] [--fresh [--why <text>] [--session <id>]]",
+        "Start a project's lead; --fresh replaces a degraded lead with a new session",
     ),
     ("stop", "<project>", "Stop a project's lead"),
     (

@@ -1857,6 +1857,7 @@ fn doctor(json: bool) -> ExitCode {
         Err(code) => return code,
     };
     let (machine, mut rows) = doctor::configs(&file, &host);
+    rows.extend(doctor::login(&host.base));
     if let Some(m) = machine.filter(|m| !m.schedules.is_empty()) {
         let ctl = match Ctl::from_env(host.kind, &host.home) {
             Ok(c) => c,

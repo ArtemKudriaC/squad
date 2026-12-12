@@ -547,6 +547,10 @@ impl Launch for CommandLaunch {
         let pid = w.get("pid").and_then(Value::as_f64).map(|p| p as i64);
         pid.filter(|p| *p > 0).is_some_and(has_a_live_child)
     }
+
+    fn signed_out(&self) -> Option<String> {
+        crate::board::signed_out(&self.root)
+    }
 }
 
 fn has_a_live_child(pid: i64) -> bool {

@@ -134,9 +134,14 @@ fn request(e: &dyn Api, mut a: Args) -> Result<Result<Reply, ApiError>, String> 
         }
         "start" => {
             let repos = list(a.opt("--repos")?);
+            let (fresh, why) = (a.flag("--fresh"), a.opt("--why")?.unwrap_or_default());
+            let session = a.opt("--session")?.unwrap_or_default();
             e.start(StartRequest {
                 project: a.at(1),
                 repos,
+                fresh,
+                why,
+                session,
             })
         }
         "lead" => {

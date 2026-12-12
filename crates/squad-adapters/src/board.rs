@@ -181,6 +181,24 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Option<Vec<u8>> {
     reader.join().ok()?.ok()
 }
 
+/// Why workers cannot sign in: `claude auth status --json` answered `loggedIn: false`. None when it says logged in,
+/// or when claude is missing or gives nothing readable (the worker's own start reports that).
+pub fn signed_out(root: &Path) -> Option<String> {
+    let exe = std::env::var("SQUAD_CLAUDE")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "claude".into());
+    let mut cmd = Command::new(exe);
+    cmd.args(["auth", "status", "--json"])
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    let out = run_with_timeout(cmd, AGENTS_TIMEOUT)?;
+    let status = parse(&String::from_utf8_lossy(&out)).ok()?;
+    (status.get("loggedIn") == Some(&Value::Bool(false)))
+        .then(|| "claude is not logged in on this machine; run `claude /login`".to_string())
+}
+
 pub fn agents(root: &Path) -> Option<Vec<Value>> {
     let exe = std::env::var("SQUAD_CLAUDE").unwrap_or_else(|_| "claude".into());
     let mut cmd = Command::new(exe);

@@ -663,7 +663,7 @@ The card ends in one of these states, with its reason:
 | `unmet` | a criterion is UNMET | `verdict unmet: <criteria>` |
 | `verified` | the verdict passed and the ship stopped; the commit stays on its local branch | `ship stopped: neither gh nor glab is on PATH; install one, then run the card again`, `ship stopped: origin is a GitLab repo but glab is not on PATH; install glab, then run the card again` (or the GitHub and `gh` twin), or the failed push or create |
 | `failed` | no card, no worktree, claude did not start, exited non-zero or ran past `spec.agent.timeoutMinutes`, or the commit failed | what failed, such as `claude ran past its 120-minute limit (spec.agent.timeoutMinutes) and was stopped`; the worktree stays |
-| `queued`, `hold: limit` | claude exited non-zero, its output says the account's usage limit was hit (`hit your <word> limit`), and the worktree is as it was before claude started | `the usage limit before any work; it starts again after <until>`; `until` holds the time; the worker exits 75 |
+| `queued`, `hold: limit` | claude exited non-zero, its output says the account's usage limit was hit (`hit your <word> limit`), and the worktree is as it was before claude started | `the usage limit before any work; it starts again after <until>`; `until` holds the time; the worker exits 75; until then no other queued card of the project starts either (`the usage limit <key> met holds <project> until <until>`) |
 
 The worker log `<state>/<project>/logs/<key>.worker.log` ends with one line `squad work: <key>: <end>: <reason>`.
 Apart from `risk`, `target`, `merge_state` and `merge_why` in `SHIPPED.json` under `spec.ship.merge: rules`, the built-in pipeline writes no other run file and has no forge adapter yet: squad does not see the merge, so the
@@ -1058,6 +1058,9 @@ temp directory and no `SQUAD_SERVICE_COMMAND`, apply refuses to run, so a test n
 - machine.yaml: a missing file fails with the fix `squad setup`; an invalid one fails with its file and line, and no job
   is checked.
 - Each project's `<path>/.claude/squad/<name>/squad.yaml`, when it exists: an invalid one fails with its file and line.
+- claude's login: when `claude auth status --json` says `loggedIn: false`, one line
+  `FAIL claude login: claude is not logged in on this machine, so no worker can start; run `claude /login`, then the queue starts on its own`.
+  A logged-in claude, or none on PATH, adds no line.
 - Each schedule in machine.yaml: one `ok` line, or one line per failure, each with its fix:
 
 | failure | fix |

@@ -281,7 +281,8 @@ The decisions are ADRs in [docs/adr/](../adr/), one file each, listed in its [in
 
 ## 11. Risks and technical debt
 
-- **Two port sets.** The running code uses the first file-shaped ports (`Store`, `Load`, `Forge`, `Launch`, `Ops`);
+- **Two port sets.** The running code uses the first file-shaped ports (`Store`, `Load`, `Forge`, `Launch`, `Ops`;
+  `Launch::signed_out` says when the agent's login is gone, so the queue holds every card instead of starting workers that die);
   the target traits in `squad_core::ports` replace them one subcommand at a time.
 - **Partial port.** Subcommands not yet ported exit 2 with `not supported by this binary`.
 - **The built-in pipeline does not see the merge.** The owner closes the card with `squad end`.

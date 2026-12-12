@@ -67,7 +67,7 @@ api! {
     queue: QueueRequest { json: bool, mv: Option<QueueMove> } -> QueueResponse;
     decide: DecideRequest { id: String, verb: String, words: Vec<String>, request_id: Option<String> } -> DecideResponse;
     propose: ProposeRequest { repo: String, slug: String, title: String, text: Option<String> } -> ProposeResponse;
-    start: StartRequest { project: String, repos: Vec<String> } -> StartResponse;
+    start: StartRequest { project: String, repos: Vec<String>, fresh: bool, why: String, session: String } -> StartResponse;
     lead: LeadRequest { project: Option<String>, repos: Vec<String>, session: String, stop: bool } -> LeadResponse;
     stop: StopRequest { project: String } -> StopResponse;
     run: RunRequest { project: String, keys: Vec<String> } -> RunResponse;
