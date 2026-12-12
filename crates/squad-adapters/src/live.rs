@@ -13,7 +13,15 @@ const MAX_STEPS: usize = 50;
 const MAX_TEXT: usize = 8000;
 const MAX_STEP: usize = 80;
 const STALE_SECS: f64 = 600.0;
-const NOT_A_TURN: [&str; 3] = ["<task-notification>", "<system-reminder>", "Caveat:"];
+const NOT_A_TURN: [&str; 2] = ["Caveat:", "Stop hook feedback:"];
+const INTERNAL: [&str; 6] = [
+    "Monitor",
+    "TaskOutput",
+    "TaskStop",
+    "ToolSearch",
+    "TodoWrite",
+    "Skill",
+];
 
 fn tail(path: &Path) -> Option<(String, bool)> {
     let mut f = File::open(path).ok()?;
@@ -112,7 +120,17 @@ fn step(tool: &Value) -> String {
     let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
     match name {
         "Bash" => {
-            let cmd = input(tool, &["command"]).trim();
+            let mut cmd = input(tool, &["command"]).trim();
+            while cmd.split_whitespace().next() == Some("cd") {
+                match cmd
+                    .find("&&")
+                    .map(|i| (i, 2))
+                    .or(cmd.find(';').map(|i| (i, 1)))
+                {
+                    Some((i, n)) => cmd = cmd[i + n..].trim(),
+                    None => break,
+                }
+            }
             let words: Vec<&str> = cmd.split_whitespace().collect();
             let said = words
                 .windows(2)
@@ -235,17 +253,36 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
         v.set("done", Value::Bool(stale));
         return Ok(v);
     };
-    let mut steps = Vec::new();
+    let canary = format!("[lead:{p}]");
+    let mut steps: Vec<Value> = Vec::new();
     let mut said = Vec::new();
+    let mut posted = Vec::new();
     for x in turn.iter().filter(|x| kind(x) == "assistant") {
         for b in blocks(x) {
             match kind(&b) {
-                "tool_use" => steps.push(Value::Obj(vec![
-                    ("ts".into(), Value::Str(stamp(x))),
-                    ("text".into(), Value::Str(capped(&step(&b)))),
-                ])),
+                "tool_use" => {
+                    let name = b.get("name").and_then(Value::as_str).unwrap_or("");
+                    if INTERNAL.contains(&name) || name.starts_with("mcp__ccd_") {
+                        continue;
+                    }
+                    let line = capped(&step(&b));
+                    if matches!(line.as_str(), "Posting the reply" | "Asking the owner") {
+                        posted.push(input(&b, &["command"]).to_string());
+                    }
+                    let same = steps
+                        .last()
+                        .is_some_and(|l| l.get("text").and_then(Value::as_str) == Some(&line));
+                    if !same {
+                        steps.push(Value::Obj(vec![
+                            ("ts".into(), Value::Str(stamp(x))),
+                            ("text".into(), Value::Str(line)),
+                        ]));
+                    }
+                }
                 "text" => {
-                    let t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                    let t = b.get("text").and_then(Value::as_str).unwrap_or("");
+                    let t = t.replace(&canary, "");
+                    let t = t.trim();
                     if !t.is_empty() {
                         said.push(t.to_string());
                     }
@@ -254,6 +291,12 @@ pub fn lead<S: Store, C: Clock>(e: &Engine<S, C>, p: &str) -> Result<Value, Stri
             }
         }
     }
+    said.retain(|t| {
+        let head: String = t.chars().take(200).collect();
+        !posted
+            .iter()
+            .any(|c| c.contains(t.as_str()) || c.contains(&head))
+    });
     let skip = steps.len().saturating_sub(MAX_STEPS);
     let steps: Vec<Value> = steps.into_iter().skip(skip).collect();
     let text = scrub(&said.join("\n\n"));

@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `squad lead-live` takes the current turn from the newest task-notification or system-reminder wake of a `--bg` lead (they used to be skipped, so it showed the first prompt's turn from hours ago), keeps a stop-hook feedback line inside the turn, drops text the lead already sent with `squad post` or `squad ask`, hides internal tools (Monitor, TaskOutput, ToolSearch and the like) and shows repeated identical steps once; it also removes the `[lead:<project>]` reply marker from the text and describes a `cd <dir> && <command>` step by the command.
 - `squad plan` and `squad apply` now see every `spec.agent` key, `spec.worker.jail`, `spec.worker.hide` and `spec.records`: an edit of any of them shows as `<path> <old> -> <new>` and is written to the applied snapshot that `squad work` reads, instead of `no change`.
 - `squad history`, `post`, `read`, `react` and `resolve` know an old thread whose file is named like a tell stamp (`20261210T110339-16776`, with a capital letter): the id is known when it is letters, digits and `-` and `<p>/threads/<id>.events.jsonl` is exactly one of the folder's file names.
 - Built-in pipeline acceptance tests wait for the watcher to exit before counting agent calls, remove their temp directory when they pass, and CI clears temp directories older than 90 minutes on the self-hosted runner.
