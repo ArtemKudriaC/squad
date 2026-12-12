@@ -685,6 +685,8 @@ spec:
     timeoutMinutes: 120                # a number above 0; past it the agent's process group is killed; default 120
     dropEnv: [DEPLOY_TOKEN, CLOUD_KEY] # variables removed from the agent's environment; default none
     testFirst: false                   # true adds one line to the worker prompt: a failing test first; default false
+    env:                               # environment variables the agent gets from spec.secrets; default none
+      GEMINI_API_KEY: GEMINI           # variable name: a name under spec.secrets
 ```
 
 - **Command.** `claude -p <prompt> --session-id <new id> --permission-mode <mode> --output-format json`, plus
@@ -706,6 +708,80 @@ spec:
 - **Cost.** `runs/<task_id>/cost.json` and the record's `cost` hold `minutes` (wall clock, one decimal) and
   `tokens_in`, `tokens_out`, `cache_read`, `cache_write` from the JSON result's `usage`; 0 when the output has none.
 - **Environment.** The agent inherits the worker's environment without the `dropEnv` names, under the jail below.
+- **Secrets as variables.** `spec.agent.env` maps an environment variable name to a name in `spec.secrets`:
+
+  ```yaml agent-env
+  spec:
+    secrets:
+      GEMINI: [env:SERMON_GEMINI_API_KEY, keychain:squad-sermon-gemini]
+    agent:
+      env:
+        GEMINI_API_KEY: GEMINI
+  ```
+
+  At the start of every worker call squad resolves each secret with the same resolver as `spec.sources` (the first
+  reference that has a value wins: `env:NAME` reads squad's environment, `keychain:NAME` runs
+  `security find-generic-password -s NAME -w`) and sets the value in the agent's environment only; squad's own
+  environment and the reviewer's are untouched. `squad validate` refuses a variable name that is not
+  `[A-Z_][A-Z0-9_]*`, a value that is not a name in `spec.secrets` (a literal is never accepted), a name set twice, and a
+  variable that is also in `dropEnv`, each with its line. A secret that does not resolve does not stop the card: the
+  worker starts without that variable and one line per variable goes to the top of `claude.log` and to the card's
+  events, naming the variable and the secret, never a value:
+  `secret GEMINI for GEMINI_API_KEY did not resolve: add it with security add-generic-password -s squad-sermon-gemini -a sermon -w`
+  (`-a` is the project; a secret with only an `env:` reference says `set SERMON_GEMINI_API_KEY in the environment squad
+  runs in`). A value shorter than 8 characters is not passed; the line says so. The value is written to no file squad
+  makes (record, events, verdict, SHIPPED.json, run notes, prompt); when the agent exits, squad replaces every
+  occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`, also its JSON-escaped form and each line
+  of a multi-line value, longest first. Before the commit squad scans the staged change for each value and its escaped
+  forms: a hit ends the card `failed` with `the worker wrote a secret (<VAR>) into the change`, and nothing is
+  committed, pushed or reviewed. The scan covers the binary diff and every staged file's bytes; if git cannot be
+  read the card fails closed with `could not check the change for secrets: <reason>`.
+- **A denied action is an owner ask.** The agent runs headless, so every action its settings do not allow is denied,
+  and the final JSON in `claude.log` lists them in `permission_denials`. When the list holds something not yet
+  allowed, the card does not end unmet. squad turns each distinct denial into a permission rule and one plain line and
+  raises one ask (`squad ask --card <key>`, [app contract](integrations/app-contract.md#squad-ask-project-question--card-key---session-id---option-text---default-text---link-url)):
+
+  | denied | rule | line in the question |
+  |---|---|---|
+  | a Bash command on the list | a prefix rule `Bash(<words>:*)`: `cat`, `ls`, `head`, `tail`, `wc`, `grep`, `rg`, `diff`, `sort`, `cut`, `pwd`, `echo`, `test`, `which`, `stat`, `file`; `git` plus `status`, `diff`, `log`, `show`, `blame`, `rev-parse` or `ls-files` as the very next word; `npm`, `pnpm`, `yarn` plus `test`, `ci`, `install` or `run <script>`; `cargo` plus `test`, `build`, `check`, `clippy`, `fmt`; `go` plus `test`, `build`, `vet`; `.venv/bin/<tool>` (also `../../x/.venv/bin/<tool>`) for `pytest`, `ruff`, `mypy`, `lint-imports`; `python -m <pytest, ruff, mypy or unittest>`; `npx` plus `vitest`, `eslint`, `tsc`, `prettier` or `playwright test` | `Allow: <the rule> in <repo>` |
+  | any other Bash command | the whole command, `Bash(<full command>)`, no `:*` | `Allow: <the rule> in <repo>` |
+  | WebFetch | `WebFetch(domain:<host>)` | `Open pages on <host>` |
+  | WebSearch | `WebSearch` | `Search the web` |
+  | a tool with a path | `<Tool>(<path>)`, an absolute path as `//<path>` | `<Tool> <path>` |
+  | anything else | `<tool_name>` | `Use <tool_name>` |
+
+  Everything not on that list (`sed`, `tar`, `ssh`, `curl`, `env`, `git -C`, `git config`, `npm exec`, `python -m pip`,
+  `FOO=1 ...`, an unknown command) is stored and shown whole, and so is any command with `;`, `&`, `|`, a backtick, `(`,
+  `)`, `${`, `>`, `<`, a backslash or a line break. A denial whose rule would hold `(`, `)`, `,`, a
+  wildcard or `[`, `]`, a path with a glob character, an odd host name, or a tool name that is not letters, digits and
+  `_` is dropped: no ask for it. A rule that is already in the project's allow file (below) or allowed once for this
+  run is skipped; when nothing is left the card ends as before.
+
+  The question is the lines joined by `; `, never cut. squad asks about the lines that fit in 300 characters and
+  stores only those rules; the rest are not stored and come back on the next run if the agent is denied again. When
+  no line fits, the card ends `failed` with `the worker was denied: <first 200 characters>` and no ask is raised. The
+  options are exactly `Allow once`, `Always for this project` and `No`, the default is `No`, and the feed line has
+  `kind: permission`. Example: `Allow: Bash(npm run:*) in blog; Open pages on docs.example.com`. The card goes back to
+  `queued` with `hold: ask`, keeps `agent_session` and its worktree, and the worker record keeps `ask` (the id),
+  `ask_rules` and `ask_lines`; nothing is read back from a file in the run folder, because the agent can write
+  there (the state folder is read-only to the jail). `runs/<task_id>/denied.json` and `allow-once.json` are copies
+  for the owner to read. The tick holds the card with the blocker `ask: waiting for the owner's answer to <id>` while
+  the ask is open (and `squad watch` keeps looping, so the answer is picked up on the next tick, 60 to 120 seconds).
+  `squad answer` on this ask is refused for an agent (`squad: answer: only the owner answers a permission ask; an
+  agent may not`, exit 1). When the owner answers, the tick starts the card and the worker reads the answer first:
+  - `Allow once`: the stored rules join the record's `allow_once` (cleared when a new worktree starts) and the agent
+    resumes (`--resume <agent_session>`) with a one-line note of what was allowed.
+  - `Always for this project`: the stored rules join `<state>/<project>/worker-allow.json` (same shape, sorted, no
+    repeats), then it resumes as above.
+  - `No`, or any other text: the card ends `failed` with the reason `the owner denied: <lines>`; other text is kept as
+    `(the owner wrote: <text>)`. An ask closed some other way counts as `No`.
+
+  **The allow file.** `<state>/<project>/worker-allow.json` is `{"permissions":{"allow":["Bash(npm run:*)"]}}`. Every
+  worker of the project reads it at start. `claude --settings` takes one value, so when this file or `allow_once` has
+  rules squad writes `<state>/<project>/settings/<key>.json` (outside the folders the agent can write), the file or
+  JSON of `spec.agent.settings` with these rules added to its `permissions.allow`, and passes that one file. With no
+  rules the flag is as before. `squad validate` refuses a `spec.agent.settings` that starts with `{` and is not a JSON
+  object; a path is read at the start of the worker, so a bad file there fails the card with its name.
 - **Test first.** `testFirst: true` adds one line to the card prompt (`squad work <project> <key> --print-prompt` shows it), after the
   quiet-builds line: "Before you change the code, write or pick one test that fails for the reason the card describes,
   run it and see it fail; then make the change and run that same test until it passes. Add no other new tests unless
@@ -715,7 +791,9 @@ spec:
   the key absent or `false` the prompt is the same as before. Any value but `true` or `false` is a `squad validate`
   error with its line number.
 
-`spec.agent` is checked by `squad validate` but not shown by `squad show` or `squad config`.
+`spec.agent` is checked by `squad validate` and compared by `squad plan` and `squad apply`. `squad show <project> --json`
+adds `{"agent": {"env": {"GEMINI_API_KEY": "GEMINI"}}}` when `env` is set (variable to secret name, never a value); `squad config` does
+not list it.
 
 ## spec.worker.jail and spec.worker.hide: the built-in worker's jail
 
@@ -872,6 +950,10 @@ squad.yaml is config as code: the committed file is the wish, and the engine rea
   `config.applied` event to `<state>/<project>/events.jsonl` ([observability.md](observability.md)): `actor` is who ran
   it, `from` and `to` name the old and new snapshot, `data.diff` holds the plan lines. With no squad.yaml the snapshot
   is a minimal resource that keeps every default. An apply with no change writes nothing.
+- `plan` and `apply` compare every key squad.yaml can hold: besides the factory and worker keys, each `spec.agent`
+  key (`agent.settings`, `agent.testFirst`, `agent.permissionMode`, `agent.timeoutMinutes`, `agent.dropEnv`),
+  `spec.worker.jail` (`worker.jail`), `spec.worker.hide` (`worker.hide`) and `spec.records` (`records`). A key left out
+  of the file is its default, so a default shows as `(none)` on either side of the arrow.
 
 A change under `watch` or `lease`, or to `retries.restartMax` or `retries.maxFailures`, affects every running worker
 of the project: the watcher and the tick read it on their next pass. Any other change acts at the next start, or is

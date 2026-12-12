@@ -686,6 +686,21 @@ ask line and exits 0:
  "options": ["yes", "no"], "default": "yes", "link": "https://example.com/x", "status": "open"}
 ```
 
+A card's worker raises one ask of its own when its agent is denied an action (`spec.agent`, see [config](../config.md#specagent-how-the-built-in-worker-starts-claude-code)).
+Its shape is fixed, so the app shows buttons: `card` is the card's key, `question` is plain lines joined by `; `
+(`Allow: Bash(npm run:*) in blog; Open pages on docs.example.com`, at most 300 characters, never cut), `options` is exactly
+`["Allow once", "Always for this project", "No"]` and `default` is `"No"`. `squad answer q3 "Always for this project"`
+(or one of the other two options) is the whole reaction; the card starts again within one tick (60 to 120 seconds):
+
+```json
+{"id": "q3", "ts": "2026-12-12T09:00:00Z", "project": "blog", "card": "add-footer", "session": "",
+ "question": "Allow: Bash(npm run:*) in blog; Open pages on docs.example.com", "options": ["Allow once", "Always for this project", "No"],
+ "default": "No", "link": "", "kind": "permission", "status": "open"}
+```
+
+Any other answer text counts as `No` and is kept in the card's reason. The line has `"kind": "permission"`, and
+`squad answer` on it from an agent exits 1 with `squad: answer: only the owner answers a permission ask; an agent may not`.
+
 `--thread <t>` puts the question in that thread as well. The feed line then carries `"thread": "<t>"` (the field is
 absent without the flag), and one event is appended to the thread after the feed line: type `message`, `actor` the
 caller (`lead-<p>`, `owner`, ...), `text` the question, `mentions: ["owner"]` and

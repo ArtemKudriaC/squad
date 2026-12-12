@@ -346,6 +346,7 @@ fn spec_agent_parses_with_defaults_and_refuses_bad_values() {
             timeout_minutes: 120.0,
             drop_env: Vec::new(),
             test_first: false,
+            env: Vec::new(),
         }
     );
     let a = agent(node, &format!("{base}{AGENT}")).unwrap();

@@ -1082,11 +1082,12 @@ fn answer(a: &[String]) -> ExitCode {
         eprintln!("{usage}");
         return ExitCode::from(2);
     }
-    let (engine, _) = match state_engine() {
+    let (engine, root) = match state_engine() {
         Ok(e) => e,
         Err(code) => return code,
     };
-    match engine.answer(&a[0], &words, &surface) {
+    let agent = chief_ask::caller_is_agent(&root, &root.join(STATE_DIR));
+    match engine.answer_as(&a[0], &words, &surface, agent) {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(e),
     }
