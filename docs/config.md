@@ -1058,6 +1058,9 @@ temp directory and no `SQUAD_SERVICE_COMMAND`, apply refuses to run, so a test n
 - machine.yaml: a missing file fails with the fix `squad setup`; an invalid one fails with its file and line, and no job
   is checked.
 - Each project's `<path>/.claude/squad/<name>/squad.yaml`, when it exists: an invalid one fails with its file and line.
+- claude's login: when `claude auth status --json` says `loggedIn: false`, one line
+  `FAIL claude login: claude is not logged in on this machine, so no worker can start; run `claude /login`, then the queue starts on its own`.
+  A logged-in claude, or none on PATH, adds no line.
 - Each schedule in machine.yaml: one `ok` line, or one line per failure, each with its fix:
 
 | failure | fix |

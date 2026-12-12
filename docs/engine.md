@@ -517,6 +517,7 @@ judged on its own, so a blocked card never holds the cards behind it. The first 
 | `slots` | the project runs its cap (`workers.max`: squad.yaml, else `<p>/model.json` `workers`, default 3; [config.md](config.md)) | `slots` |
 | `machine` | the machine runs its cap over all projects (`machine.workers.max`: machine.yaml, default 6) | `machine` |
 | `load` | the 1-minute load average is not below `machine.load.max`: `SQUAD_LOAD_MAX`, else machine.yaml, default 2 x the CPU count | new |
+| `login` | the project's worker is `squad work` and `claude auth status --json` (`SQUAD_CLAUDE`, else `claude`) says `loggedIn: false`; asked once per pass and only for a card that would start; the pass writes one owner ask of kind `login`, none while one is open: `claude is not logged in on this machine` | new |
 | `start` | the worker did not start; the record goes back to queued | Python failed the record |
 
 Python's `main` (main is red) and `drift` (base: moved) holds need adapters this repo does not have yet; they come with

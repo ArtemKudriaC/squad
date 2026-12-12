@@ -44,7 +44,7 @@ impl Forge for NoForge {
 }
 
 #[derive(Default)]
-struct Starts(RefCell<Vec<String>>);
+struct Starts(RefCell<Vec<String>>, Option<String>, RefCell<u32>);
 
 impl Launch for Starts {
     fn card(&self, p: &str, key: &str) -> String {
@@ -64,6 +64,10 @@ impl Launch for Starts {
         true
     }
     fn kill(&self, _pid: i64) {}
+    fn signed_out(&self) -> Option<String> {
+        *self.2.borrow_mut() += 1;
+        self.1.clone()
+    }
 }
 
 #[derive(Default)]
@@ -538,9 +542,13 @@ fn a_usage_limit_on_one_card_holds_every_queued_card_of_the_project_until_the_re
 
     let out = w.tick();
 
-    assert!(w.launch.0.borrow().is_empty(), "no card starts before the reset: {out:?}");
     assert!(
-        out.iter().any(|l| l.starts_with("waiting b: limit:") && l.contains("2025-12-02T22:00:00Z")),
+        w.launch.0.borrow().is_empty(),
+        "no card starts before the reset: {out:?}"
+    );
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("waiting b: limit:") && l.contains("2025-12-02T22:00:00Z")),
         "{out:?}"
     );
     let rec = parse(&w.read("p/workers/b.json")).unwrap();
@@ -562,4 +570,80 @@ fn a_usage_limit_that_has_reset_holds_no_other_card() {
     );
     let out = w.tick();
     assert!(w.launch.0.borrow().contains(&"b".to_string()), "{out:?}");
+}
+
+#[test]
+fn no_worker_starts_while_claude_is_logged_out_and_the_owner_gets_one_ask() {
+    let mut w = World::new("login");
+    w.launch.1 = Some("claude is not logged in on this machine; run `claude /login`".into());
+    builtin_worker(&w);
+    for k in ["a", "b"] {
+        w.card(k, "");
+        w.record(
+            k,
+            &format!(r#"{{"key": "{k}", "repo": "r", "status": "queued", "queued_at": "2025-12-02T00:00:00Z"}}"#),
+        );
+    }
+
+    let out = w.tick();
+    let again = w.tick();
+
+    assert!(w.launch.0.borrow().is_empty(), "{out:?}");
+    assert_eq!(
+        *w.launch.2.borrow(),
+        2,
+        "one login check per pass, not one per card"
+    );
+    for k in ["a", "b"] {
+        assert!(
+            out.iter()
+                .any(|l| l.starts_with(&format!("waiting {k}: login:"))),
+            "{out:?}"
+        );
+    }
+    assert!(again.iter().all(|l| l.starts_with("waiting")), "{again:?}");
+    let asks: Vec<String> = w
+        .read("needs-you.jsonl")
+        .lines()
+        .filter(|l| l.contains("\"kind\": \"login\""))
+        .map(String::from)
+        .collect();
+    assert_eq!(asks.len(), 1, "one ask over two passes: {asks:?}");
+    assert!(asks[0].contains("claude /login"), "{}", asks[0]);
+}
+
+#[test]
+fn a_logged_in_claude_lets_the_card_start_without_an_ask() {
+    let w = World::new("login-ok");
+    builtin_worker(&w);
+    w.card("a", "");
+    w.record(
+        "a",
+        r#"{"key": "a", "repo": "r", "status": "queued", "queued_at": "2025-12-02T00:00:00Z"}"#,
+    );
+    let out = w.tick();
+    assert_eq!(*w.launch.0.borrow(), ["a"], "{out:?}");
+    assert!(!w.read("needs-you.jsonl").contains("login"));
+}
+
+fn builtin_worker(w: &World) {
+    fs::write(
+        w.dir.join("p/applied/squad.yaml"),
+        "apiVersion: squad/v1\nkind: Squad\nspec:\n  worker:\n    command: [\"{squad}\", work, \"{project}\", \"{key}\"]\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_worker_that_is_not_squad_work_is_not_held_on_claude_s_login() {
+    let mut w = World::new("login-other");
+    w.launch.1 = Some("claude is not logged in on this machine; run `claude /login`".into());
+    w.card("a", "");
+    w.record(
+        "a",
+        r#"{"key": "a", "repo": "r", "status": "queued", "queued_at": "2025-12-02T00:00:00Z"}"#,
+    );
+    let out = w.tick();
+    assert_eq!(*w.launch.0.borrow(), ["a"], "{out:?}");
+    assert_eq!(*w.launch.2.borrow(), 0, "no login check for another worker");
 }

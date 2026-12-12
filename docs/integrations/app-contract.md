@@ -344,7 +344,7 @@ then priority, then `queued_at`). Exactly one of `--top`, `--before`, `--after` 
 ```
 
   `position` counts from 1; `rank` is the stored order (from 0). `blocker.kind` is the queue entry's state
-  (`new` in the example; the code also uses `waits_owner`, `week` and `limit`; not verified as complete) and
+  (`new` in the example; the code also uses `waits_owner`, `week`, `limit` and `login`; not verified as complete) and
   `blocker.text` says why it waits. A card held by the plan's usage limit has kind `limit` and text `the usage limit
   holds it until <time>`; every other queued card of that project waits with kind `limit` and text `the usage limit
   <key> met holds <project> until <time>`.

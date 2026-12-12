@@ -58,6 +58,17 @@ impl Row {
     }
 }
 
+/// A failure row when claude on this machine is logged out, so every worker would die at its start.
+pub fn login(dir: &Path) -> Option<Row> {
+    crate::board::signed_out(dir).map(|_| {
+        Row::fail(
+            "claude login".into(),
+            "claude is not logged in on this machine, so no worker can start".into(),
+            Some("run `claude /login`, then the queue starts on its own"),
+        )
+    })
+}
+
 pub fn configs(file: &Path, units: &Units) -> (Option<Machine>, Vec<Row>) {
     if !file.exists() {
         let what = "does not exist".to_string();

@@ -207,7 +207,7 @@ fn the_tick_holds_a_card_that_waits_for_an_answer_and_resumes_it_when_answered()
     };
     assert_eq!(s(&w, "status"), "waits_owner", "{w:?}");
     let calls = fs::read_to_string(fx.dir.join("log/calls")).unwrap();
-    assert_eq!(calls.matches("CALL ").count(), 2, "{calls}");
+    assert_eq!(calls.matches("CALL -p").count(), 2, "{calls}");
     assert!(calls.contains("--resume"), "{calls}");
     let allow = fs::read_to_string(fx.root.join(".claude/squad/fx/worker-allow.json")).unwrap();
     assert!(allow.contains("Bash(npm run build:*)"), "{allow}");
