@@ -423,3 +423,90 @@ fn a_lead_or_coordinator_may_not_open_a_thread_but_the_owner_may() {
     assert_eq!(r.code, "0", "{}", r.err);
     assert!(root.join(".claude/squad/app/threads").is_dir());
 }
+
+fn ev(n: u32, t: &str) -> String {
+    format!("{{\"n\": {n}, \"ts\": \"2026-12-03T11:00:00Z\", \"thread\": \"{t}\", \"actor\": \"owner\", \"type\": \"message\", \"text\": \"hi\"}}\n")
+}
+
+#[test]
+fn an_ask_in_a_thread_carries_the_thread_and_posts_its_options_as_an_event() {
+    let root = world("askthread");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    let r = squad(
+        &root,
+        &[
+            "ask",
+            "app",
+            "Which",
+            "port?",
+            "--option",
+            "80",
+            "--option",
+            "81",
+            "--default",
+            "80",
+            "--thread",
+            "t1",
+        ],
+        &LEAD,
+    );
+    assert_eq!(r.code, "0", "{}", r.err);
+    let line = json(&r);
+    assert_eq!(
+        (s(&line, "id"), s(&line, "thread")),
+        ("q1".into(), "t1".into())
+    );
+    assert_eq!(state(&root, "needs-you.jsonl").lines().count(), 1);
+    let journal = state(&root, "app/threads/t1.events.jsonl");
+    assert_eq!(journal.lines().count(), 2);
+    let e = parse(journal.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(
+        (s(&e, "actor"), s(&e, "type"), s(&e, "text")),
+        ("lead-app".into(), "message".into(), "Which port?".into())
+    );
+    assert_eq!(e.get("mentions"), Some(&parse(r#"["owner"]"#).unwrap()));
+    assert_eq!(
+        e.get("ask"),
+        Some(&parse(r#"{"id": "q1", "options": ["80", "81"], "default": "80"}"#).unwrap())
+    );
+    let r = squad(&root, &["answer", "q1", "81"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    let journal = state(&root, "app/threads/t1.events.jsonl");
+    assert_eq!(journal.lines().count(), 3);
+    let a = parse(journal.lines().nth(2).unwrap()).unwrap();
+    assert_eq!(
+        (
+            s(&a, "actor"),
+            s(&a, "type"),
+            s(&a, "text"),
+            s(&a, "answers")
+        ),
+        ("owner".into(), "message".into(), "81".into(), "q1".into())
+    );
+    assert!(state(&root, "needs-you.jsonl").contains("\"status\": \"answered\""));
+    assert_eq!(json(&r).get("project").and_then(Value::as_str), Some("app"));
+}
+
+#[test]
+fn an_ask_without_a_thread_has_no_thread_field_and_an_unknown_thread_writes_nothing() {
+    let root = world("askplain");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    let r = squad(&root, &["ask", "app", "plain?"], &LEAD);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert!(!r.out.contains("thread"), "{}", r.out);
+    let before = state(&root, "needs-you.jsonl");
+    let r = squad(&root, &["ask", "app", "x?", "--thread", "nope"], &LEAD);
+    assert_eq!(r.code, "1");
+    assert_eq!(r.err, "squad: ask: no thread nope in #app\n");
+    assert_eq!(state(&root, "needs-you.jsonl"), before);
+    assert_eq!(
+        state(&root, "app/threads/t1.events.jsonl").lines().count(),
+        1
+    );
+    let r = squad(&root, &["answer", "q1", "ok"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert_eq!(
+        state(&root, "app/threads/t1.events.jsonl").lines().count(),
+        1
+    );
+}

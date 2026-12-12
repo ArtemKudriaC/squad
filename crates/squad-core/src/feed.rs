@@ -17,6 +17,8 @@ pub struct Ask {
     pub options: Vec<String>,
     pub default: String,
     pub link: String,
+    pub thread: String,
+    pub actor: String,
 }
 
 fn item(id: String, ts: &str, p: &str, card: &str, question: String) -> Value {
@@ -47,6 +49,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 format!("no project {} or an empty question", a.project),
             ));
         }
+        if !a.thread.is_empty() && !self.known_thread(&a.project, &a.thread) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no thread {} in #{}", a.thread, a.project),
+            ));
+        }
         let _lock = self.store.lock(FEED)?;
         let n = self
             .feed()?
@@ -66,7 +74,27 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("options", Value::Arr(options));
         line.set("default", Value::str(&a.default));
         line.set("link", Value::str(&a.link));
+        if !a.thread.is_empty() {
+            line.set("thread", Value::str(&a.thread));
+        }
         self.append_feed(&line)?;
+        if !a.thread.is_empty() {
+            let mut offer = obj();
+            offer.set("id", Value::str(text(&line, "id")));
+            offer.set("options", line.get("options").cloned().unwrap_or_else(obj));
+            offer.set("default", Value::str(&a.default));
+            self.event(
+                &a.project,
+                &a.thread,
+                "message",
+                &a.actor,
+                Value::Str(a.question.trim().to_string()),
+                vec![
+                    ("mentions", Value::Arr(vec![Value::str("owner")])),
+                    ("ask", offer),
+                ],
+            )?;
+        }
         Ok(line)
     }
 
@@ -132,6 +160,17 @@ impl<S: Store, C: Clock> Engine<S, C> {
             line.set(k, Value::str(s));
         }
         self.append_feed(&line)?;
+        let thread = text(item, "thread");
+        if !thread.is_empty() {
+            self.event(
+                p,
+                thread,
+                "message",
+                "owner",
+                Value::str(words),
+                vec![("answers", Value::str(id))],
+            )?;
+        }
         line.set("inbox", Value::Str(inbox));
         Ok(line)
     }
