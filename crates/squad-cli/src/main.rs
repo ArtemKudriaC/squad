@@ -11,6 +11,7 @@ use squad_adapters::forward;
 use squad_adapters::history;
 use squad_adapters::intake::Intake;
 use squad_adapters::lead::{self, Lead, Proposal};
+use squad_adapters::live;
 use squad_adapters::ops::SystemOps;
 use squad_adapters::remote;
 use squad_adapters::services::{self, Ctl, Kind, Units};
@@ -93,6 +94,7 @@ fn dispatch(a: Vec<String>) -> ExitCode {
         }
         Some("undo") if a.len() == 2 => undo(&a[1]),
         Some("history") => history_cmd(&a),
+        Some("lead-live") => lead_live_cmd(&a),
         Some("telemetry") => telemetry_cmd(&a),
         Some("chief") if a.get(1).map(String::as_str) == Some("history") => chief_history(&a),
         Some("chief")
@@ -1347,6 +1349,27 @@ fn history_cmd(a: &[String]) -> ExitCode {
     match history::thread(&engine, p, t, since) {
         Ok(v) if json => println!("{}", dumps(&v, None)),
         Ok(v) => println!("{}", history::thread_text(&v)),
+        Err(e) => return fail(Exit(e)),
+    }
+    ExitCode::SUCCESS
+}
+
+fn lead_live_cmd(a: &[String]) -> ExitCode {
+    let (p, json) = match &a[1..] {
+        [p] => (p, false),
+        [p, f] if f == "--json" => (p, true),
+        _ => {
+            eprintln!("usage: squad lead-live <project> [--json]");
+            return ExitCode::from(2);
+        }
+    };
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    match live::lead(&engine, p) {
+        Ok(v) if json => println!("{}", dumps(&v, None)),
+        Ok(v) => println!("{}", live::lead_text(&v)),
         Err(e) => return fail(Exit(e)),
     }
     ExitCode::SUCCESS

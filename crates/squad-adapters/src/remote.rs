@@ -31,6 +31,7 @@ pub const ALLOWED: &[Allowed] = &[
     plain(&["commands"]),
     plain(&["inbox"]),
     plain(&["history"]),
+    plain(&["lead-live"]),
     plain(&["queue"]),
     plain(&["answer"]),
     plain(&["ask"]),

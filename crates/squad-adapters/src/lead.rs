@@ -479,21 +479,51 @@ fn claude() -> String {
         .unwrap_or_else(|| "claude".into())
 }
 
-fn transcript_id(sid: &str) -> Option<String> {
-    let projects = home()?.join(".claude/projects");
-    let mut found: Vec<(f64, String)> = fs::read_dir(projects)
-        .ok()?
+fn transcripts(sid: &str) -> Vec<(f64, PathBuf)> {
+    let found = home()
+        .map(|h| h.join(".claude/projects"))
+        .and_then(|d| fs::read_dir(d).ok());
+    let mut found: Vec<(f64, PathBuf)> = found
+        .into_iter()
+        .flatten()
         .flatten()
         .flat_map(|d| fs::read_dir(d.path()).into_iter().flatten().flatten())
         .filter_map(|f| {
             let name = f.file_name().to_string_lossy().into_owned();
-            let stem = name.strip_suffix(".jsonl")?.to_string();
+            let stem = name.strip_suffix(".jsonl")?;
             stem.starts_with(sid)
-                .then(|| (board::mtime(&f.path()), stem))
+                .then(|| (board::mtime(&f.path()), f.path()))
         })
         .collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
-    found.pop().map(|(_, stem)| stem)
+    found
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+pub(crate) fn transcript_path(sid: &str) -> Option<PathBuf> {
+    transcripts(sid).pop().map(|(_, path)| path)
+}
+
+pub(crate) fn transcript_exact(sid: &str) -> Option<PathBuf> {
+    let found = transcripts(sid);
+    let same: Vec<&(f64, PathBuf)> = found.iter().filter(|(_, p)| stem(p) == sid).collect();
+    if let Some((_, path)) = same.last() {
+        return Some(path.clone());
+    }
+    let full: Vec<&(f64, PathBuf)> = found.iter().filter(|(_, p)| stem(p).len() == 36).collect();
+    let names: std::collections::BTreeSet<String> = full.iter().map(|(_, p)| stem(p)).collect();
+    let one = sid.len() >= 8 && names.len() == 1;
+    one.then(|| full[full.len() - 1].1.clone())
+}
+
+fn transcript_id(sid: &str) -> Option<String> {
+    let path = transcript_path(sid)?;
+    Some(path.file_stem()?.to_string_lossy().into_owned())
 }
 
 const WAKE: &str = "You are squad-{p}, woken from sleep: you slept with no work and an event arrived; this session holds your earlier conversation. Run `bin/squad inbox {p}` and `bin/squad status {p}`, act on what is new, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";

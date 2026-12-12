@@ -1073,6 +1073,10 @@ read only, with the cursor `last`; with `squad chief history` and `squad inbox <
 machine the texts it would otherwise read from files. They live in `crates/squad-adapters/src/history.rs`; the secret
 scrub is `secrets::scrub`, shared with intake.
 
+`squad lead-live <p> [--json]` prints the lead's current turn (tool steps and the reply so far) from the tail of its
+Claude Code transcript, read only; it lives in `crates/squad-adapters/src/live.rs` and finds the file with
+`lead::transcript_exact`.
+
 `squad lead-chat <p> [--json]` (`journal.rs`: `lead_thread`, `lead_thread_peek`) names the project's lead chat in
 `<p>/lead-thread`: the oldest unresolved non-card thread (by `created`, then id) or `lead`, written once under the file's
 lock; it is the only writer. `squad tell` appends a `message` event with `tell: <inbox name>` to that thread only when the
