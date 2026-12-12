@@ -74,6 +74,7 @@ fn a_good_squad_yaml_parses() {
             test_steps: false,
             test_diff_gates: false,
             test_red_green: false,
+            ship_review: false,
             ship_sections: false,
             ship_merge: false,
             worktree_repo: false,

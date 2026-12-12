@@ -1,11 +1,11 @@
 use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::evidence::{self, RepoChecks, TIMED_OUT};
 use crate::forge::{cli_at, origin_of};
-use crate::ship::{merge_check, risk_by_code, Run};
-use crate::{card_prompt, jail, strict, wall_now, FileStore, Held, SystemClock, STATE_DIR};
+use crate::ship::{hold_globs, merge_check, needs_review, risk_by_code, Run};
+use crate::{card_prompt, jail, review, strict, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
-use squad_core::json::{dumps, parse, Value};
+use squad_core::json::{dumps, Value};
 use squad_core::ports::{AgentEvent, AgentRunner, AgentSpec, Usage, Workspace};
 use squad_core::result::by_verdict;
 use squad_core::{iso, Engine, Store};
@@ -270,6 +270,7 @@ impl Worker<'_> {
             effort: env::var("SQUAD_EFFORT").ok(),
             log: run.join("claude.log"),
             jail,
+            tools: None,
         };
         let spec = AgentSpec {
             work_item_id: format!("{}/{}", self.p, self.key),
@@ -429,10 +430,17 @@ impl Worker<'_> {
             Some((end, why)) => return Ok((end, vec![("reason", Value::Str(why))])),
             None => return Err("the verdict has no overall".into()),
         }
-        let risk = cfg.ship_merge.then(|| {
+        let scored = (cfg.ship_merge || cfg.ship_review).then(|| {
             let (lines, files) = changed_size(wt);
             risk_by_code(&verdict, lines, files)
         });
+        let risk = scored.clone().filter(|_| cfg.ship_merge);
+        let review = match (&scored, cfg.ship_review) {
+            (Some(scored), true) => {
+                self.review(src, wt, run, card, &runner, &spec, &ws, scored, rounds)?
+            }
+            _ => None,
+        };
         let sections = cfg.ship_sections.then(|| {
             let stat = git(wt, &["show", "--stat", "--format=", "HEAD"]).unwrap_or_default();
             pr_sections(&Pr {
@@ -446,7 +454,7 @@ impl Worker<'_> {
                 risk: risk.as_ref().map(|r| r.1.as_str()),
             })
         });
-        let body = match (sections, test.as_str()) {
+        let mut body = match (sections, test.as_str()) {
             (Some(b), _) => b,
             (None, "") => format!(
                 "{}\nOpened by squad's built-in pipeline; no test command ran.",
@@ -457,6 +465,9 @@ impl Worker<'_> {
                 card.body
             ),
         };
+        if let Some(block) = &review {
+            body = format!("{body}\n\n{block}\n");
+        }
         self.ship(wt, branch, title, &body, run, risk.map(|r| (r, verdict)))
     }
 
@@ -564,6 +575,80 @@ impl Worker<'_> {
         };
         squad_core::config::test_files_command(crate::yaml::node, &text)
             .map_err(|e| e.in_file(file.display().to_string()).to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn review(
+        &self,
+        src: &Path,
+        wt: &Path,
+        run: &Path,
+        card: &Card,
+        runner: &ClaudeCode,
+        spec: &AgentSpec,
+        ws: &Workspace,
+        scored: &(&str, String),
+        rounds: u32,
+    ) -> Result<Option<String>, String> {
+        let base = evidence::base_of(src, wt);
+        let files: Vec<String> = base
+            .as_ref()
+            .ok()
+            .and_then(|b| git(wt, &["diff", "--name-only", b, "HEAD"]).ok())
+            .map(|out| out.lines().map(String::from).collect())
+            .unwrap_or_default();
+        let custom = card_repo(
+            card,
+            &self.engine.config(self.p).map_err(|e| e.to_string())?,
+        )
+        .and_then(|repo| {
+            let text = fs::read_to_string(evidence::repo_file(self.root, self.p, &repo)).ok()?;
+            squad_core::config::merge_rules(crate::yaml::node, &text).ok()?
+        })
+        .map(|r| r.hold)
+        .unwrap_or_default();
+        let Some(why) = needs_review(scored, &files, &hold_globs(&custom), rounds) else {
+            self.record(None, vec![("review", Value::str("not needed"))])?;
+            return Ok(None);
+        };
+        let outcome = base.and_then(|b| {
+            let diff = git(wt, &["diff", &format!("{b}..HEAD")])?;
+            let card_text = self
+                .engine
+                .text_of(&format!("{}/cards/{}.md", self.p, self.key));
+            let mut reviewer = ClaudeCode {
+                permission_mode: "plan".into(),
+                settings: runner.settings.clone(),
+                timeout_minutes: review::TIMEOUT_MINUTES,
+                drop_env: runner.drop_env.clone(),
+                effort: runner.effort.clone(),
+                log: run.join("review.log"),
+                jail: runner.jail.clone(),
+                tools: Some(review::TOOLS.into()),
+            };
+            let ask = AgentSpec {
+                prompt: review::prompt(&card_text, &diff),
+                ..spec.clone()
+            };
+            let mut said = String::new();
+            let exit = reviewer.run(&ask, ws, None, &mut |e| {
+                if let AgentEvent::Text(t) = e {
+                    said = t
+                }
+            })?;
+            match exit.exit {
+                0 => Ok(review::result_of(&said)),
+                n => Err(format!("claude {}", ended(Some(n)))),
+            }
+        });
+        let ran = outcome.as_ref().map_or("failed", |_| "ran");
+        self.record(
+            None,
+            vec![("review", Value::str(ran)), ("review_why", Value::Str(why))],
+        )?;
+        Ok(Some(review::block(
+            outcome.as_ref().map(String::as_str).map_err(String::as_str),
+        )))
     }
 
     fn checkout(&self, card: &Card, cfg: &squad_core::config::Config) -> Result<PathBuf, String> {
@@ -915,12 +1000,7 @@ fn fix_message(command: &str, log: &str) -> String {
 /// The owner summary in an agent's final message: the claude JSON `result` of the log, else the raw text.
 /// The last marked block wins; an empty block is none.
 fn summary_block(log: &str) -> Option<String> {
-    let result = log
-        .lines()
-        .rev()
-        .filter_map(|l| parse(l.trim()).ok())
-        .find_map(|v| v.get("result").and_then(Value::as_str).map(String::from))
-        .unwrap_or_else(|| log.to_string());
+    let result = review::result_of(log);
     let lines: Vec<&str> = result.lines().collect();
     let at = lines
         .iter()

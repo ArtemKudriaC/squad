@@ -479,11 +479,13 @@ spec:
     fixRounds: 2
     diffGates: true                 # default false
     redGreen: true                  # default false
+  ship:
+    review: risk                    # off | risk; default off
 ```
 
 A bad value is an error with its line, for example `squad.yaml:11: spec.test.diffGates is maybe, not true or false`
-or `spec.test.redGreen is 1, not true or false`. `squad plan` lists each key that is on (`test.diffGates`,
-`test.redGreen`).
+or `spec.ship.review is always, not off or risk`. `squad plan` lists each key that is on (`test.diffGates`,
+`test.redGreen`, `ship.review`).
 
 **`spec.test.diffGates: true`** runs after the worker's change and after the test command or repo steps, on the
 lines `git diff -U0` shows against the commit the worktree was made from. Only added lines and changed files count;
@@ -536,6 +538,21 @@ files for this gate are the test files above with a source extension (`js`, `jsx
 gate does not run: the `gate:redgreen` criterion is `not-verified` and the verdict `met-with-unverified`. A card with
 `category: refactor` (or `kind: refactor`) skips the gate; so does a diff with no test files. A passing run adds a
 `gate:redgreen` MET criterion.
+
+**`spec.ship.review: risk`** adds one read-only review for a risky change. After the checks are green and the verdict
+is `met`, squad takes the risk by code (`risk_by_code`, as in `spec.ship.merge`) and asks for a review when one of
+these holds: the risk is not `low` (a large diff, many files, or a criterion that is not met), a changed file matches
+the repo file's `merge: hold:` globs (the default hold list when it has none), or the card used both fix rounds. When
+none holds the pull request opens exactly as without the key and the worker record gets `review: not needed`.
+Otherwise squad makes one `claude -p` call in a fresh session, run the same way as the worker (the same binary,
+jail, settings, `SQUAD_MODEL` and `SQUAD_EFFORT`) with `--permission-mode plan`, `--tools Read,Grep,Glob` and a
+10 minute limit. It is given only the card file and the `git diff` against the base commit, the diff cut at 60000
+bytes. Its answer never goes back to the worker and starts no fix round. The pull request body ends with a separate
+block: `AI review: no blocking issues`, or `AI review: findings for the human to weigh` and the reviewer's list
+(cut at 4000 bytes), or `AI review: did not run (<why>); review this change by hand.` when the call failed, timed out
+or returned nothing; a failed review never fails the card. The worker record gets `review` (`ran`, `failed` or `not
+needed`) and, when one was asked for, `review_why`. `runs/<task_id>/review.log` holds the call's output. The review's
+tokens are not added to `cost.json`.
 
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 

@@ -18,6 +18,7 @@ pub struct Config {
     pub test_red_green: bool,
     pub ship_sections: bool,
     pub ship_merge: bool,
+    pub ship_review: bool,
     pub worktree_repo: bool,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
@@ -275,6 +276,7 @@ impl Default for Config {
             ship_sections: false,
             worktree_repo: false,
             ship_merge: false,
+            ship_review: false,
             secrets: Vec::new(),
             rust: false,
             limits: Limits::default(),
@@ -1139,6 +1141,16 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                                 "rules" => true,
                                 t => {
                                     let why = format!("spec.ship.merge is {t}, not off or rules");
+                                    return fail(no, why);
+                                }
+                            }
+                        }
+                        "review" => {
+                            cfg.ship_review = match bare(v, no, "spec.ship.review")?.as_str() {
+                                "off" => false,
+                                "risk" => true,
+                                t => {
+                                    let why = format!("spec.ship.review is {t}, not off or risk");
                                     return fail(no, why);
                                 }
                             }

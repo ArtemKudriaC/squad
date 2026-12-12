@@ -54,8 +54,10 @@ pub struct Setup<'a> {
     pub name: &'a str,
     pub first: &'a str,
     pub resumed: &'a str,
+    pub review: &'a str,
     pub test: &'a str,
     pub options: &'a str,
+    pub ship: &'a str,
     pub repo_file: Option<&'a str>,
     pub card_extra: &'a str,
 }
@@ -77,8 +79,8 @@ pub fn fixture(c: &Setup) -> Fx {
         &bin,
         "claude",
         &format!(
-            "echo \"CALL $*\" >> \"$FAKE_LOG/calls\"\ncase \"$*\" in\n*--resume*) {};;\n*) {};;\nesac",
-            c.resumed, c.first
+            "echo \"CALL $*\" >> \"$FAKE_LOG/calls\"\ncase \"$*\" in\n*--tools*) {};;\n*--resume*) {};;\n*) {};;\nesac",
+            c.review, c.resumed, c.first
         ),
     );
     script(
@@ -90,7 +92,7 @@ pub fn fixture(c: &Setup) -> Fx {
     fs::create_dir_all(state.join("cards")).unwrap();
     fs::write(
         state.join("squad.yaml"),
-        format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {}\n{}  worker:\n    jail: off\n", c.test, c.options),
+        format!("apiVersion: squad/v1\nkind: Squad\nmetadata:\n  name: fx\nspec:\n  pipeline: builtin\n  repos: [fx]\n  test:\n    command: {}\n{}{}  worker:\n    jail: off\n", c.test, c.options, c.ship),
     )
     .unwrap();
     if let Some(text) = c.repo_file {
@@ -117,8 +119,10 @@ pub fn base<'a>(name: &'a str) -> Setup<'a> {
         name,
         first: "echo done > done.txt",
         resumed: "echo ok > fixed.txt",
+        review: "echo '{\"result\":\"AI review: no blocking issues\"}'",
         test: PASSES,
         options: "    fixRounds: 2\n",
+        ship: "",
         repo_file: None,
         card_extra: "",
     }
