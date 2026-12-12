@@ -603,3 +603,175 @@ fn with_the_jail_on_the_worker_log_names_the_jail_that_starts_the_agent() {
     let started = log(&fx, "jail");
     assert!(started.contains("claude -p "), "{started}");
 }
+
+fn block(text: &str) -> String {
+    format!("Done.\\nSQUAD SUMMARY BEGIN\\n{text}\\nSQUAD SUMMARY END")
+}
+
+/// A fixture whose claude prints a JSON result; a resumed call (a fix round) prints `again` when given.
+fn sections_fixture(name: &str, test: &str, first: &str, again: Option<&str>) -> Fx {
+    let fx = fixture_with_path_of(name, test, &["gh"]);
+    let out = |r: &str| format!("printf '%s\\n' '{{\"result\":\"{r}\"}}'");
+    let on_resume = again.map_or(out("no block"), out);
+    script(
+        &fx.bin,
+        "claude",
+        &format!(
+            "echo \"CALL $*\" >> \"$FAKE_LOG/calls\"\ncase \"$*\" in *--resume*) echo ok > fixed.txt; {on_resume};; *) echo done > done.txt; {};; esac",
+            out(first)
+        ),
+    );
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        yaml.replace("  worker:", "  ship:\n    body: sections\n  worker:"),
+    )
+    .unwrap();
+    fx
+}
+
+fn heads(body: &str) -> Vec<&str> {
+    body.lines().filter(|l| l.starts_with("## ")).collect()
+}
+
+#[test]
+fn sections_body_has_the_four_headings_in_order_with_the_workers_block_first() {
+    let first = block("The page had no done marker. Now it has one. You can rely on it.");
+    let fx = sections_fixture("sec-all", PASSES, &first, None);
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let gh = log(&fx, "gh");
+    let body = gh.split("--body ").nth(1).unwrap();
+    assert_eq!(
+        heads(body),
+        ["## What and why", "## How to check", "## Details"],
+        "{body}"
+    );
+    assert!(
+        body.starts_with(
+            "## What and why\n\nThe page had no done marker. Now it has one. You can rely on it.\n\n## How to check"
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("- Run `sh -c test -f done.txt`: expected exit 0 (squad ran it: passed)"),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("- Task: `{}`", s(&w, "task_id"))),
+        "{body}"
+    );
+    assert!(body.contains("- Card: `fx/add-done`"), "{body}");
+    assert!(body.contains("- Fix rounds used: 0"), "{body}");
+    assert!(body.contains("done.txt | 1 +"), "{body}");
+    let prompt = log(&fx, "calls");
+    assert!(prompt.contains("SQUAD SUMMARY BEGIN"), "{prompt}");
+}
+
+#[test]
+fn the_last_turns_block_wins_over_the_first() {
+    let (a, b) = (block("First run summary."), block("Fix round summary."));
+    let fx = sections_fixture("sec-fix", NOISY, &a, Some(&b));
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        yaml.replace("    command:", "    fixRounds: 1\n    command:"),
+    )
+    .unwrap();
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let body = log(&fx, "gh");
+    assert!(body.contains("Fix round summary."), "{body}");
+    assert!(!body.contains("First run summary."), "{body}");
+    assert!(body.contains("- Fix rounds used: 1"), "{body}");
+}
+
+#[test]
+fn no_block_falls_back_to_the_card_title_and_behaviour() {
+    let fx = sections_fixture("sec-none", PASSES, "I added the file.", None);
+    let card = fx.root.join(".claude/squad/fx/cards/add-done.md");
+    let text = fs::read_to_string(&card).unwrap();
+    fs::write(
+        &card,
+        text.replace(
+            "repo: fx\n",
+            "repo: fx\nbehaviour: A file done.txt exists at the root\n",
+        ),
+    )
+    .unwrap();
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let body = log(&fx, "gh");
+    assert!(
+        body.contains("## What and why\n\nAdd done.txt at the repo root. A file done.txt exists at the root.\n\n## How to check"),
+        "{body}"
+    );
+    assert!(!body.contains("## Risks"), "nothing unverified: {body}");
+}
+
+#[test]
+fn unverified_items_become_risk_lines_and_none_leaves_the_heading_out() {
+    let fx = sections_fixture("sec-risk", "[]", &block("Added the file."), None);
+    let card = fx.root.join(".claude/squad/fx/cards/add-done.md");
+    let text = fs::read_to_string(&card).unwrap();
+    fs::write(
+        &card,
+        text.replace("repo: fx\n", "repo: fx\nnot_verified: the phone layout\n"),
+    )
+    .unwrap();
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let body = log(&fx, "gh");
+    assert_eq!(
+        heads(body.split("--body ").nth(1).unwrap()),
+        [
+            "## What and why",
+            "## How to check",
+            "## Risks / what to watch",
+            "## Details"
+        ],
+        "{body}"
+    );
+    assert!(
+        body.contains("- Not verified, test: no spec.test.command in squad.yaml"),
+        "{body}"
+    );
+    assert!(
+        body.contains("- Not verified, named on the card: the phone layout"),
+        "{body}"
+    );
+    assert!(body.contains("squad ran no check"), "{body}");
+}
+
+#[test]
+fn without_the_option_the_body_is_the_card_text_and_one_line() {
+    let fx = fixture_with_path_of("sec-off", PASSES, &["claude", "gh"]);
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let gh = log(&fx, "gh");
+    assert!(
+        gh.ends_with("--body Add a file done.txt at the repo root.\n\nOpened by squad's built-in pipeline after `sh -c test -f done.txt` passed.\n"),
+        "{gh}"
+    );
+    assert!(!log(&fx, "claude").contains("SQUAD SUMMARY"));
+}
+
+#[test]
+fn validate_refuses_another_ship_body_value_with_its_line() {
+    let fx = sections_fixture("sec-bad", PASSES, "x", None);
+    ok(&squad(&fx, &["validate", "fx"]));
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f)
+        .unwrap()
+        .replace("body: sections", "body: long");
+    fs::write(&f, yaml).unwrap();
+    let o = squad(&fx, &["validate", "fx"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.ends_with("squad.yaml:11: spec.ship.body is long, not default or sections\n"),
+        "{err}"
+    );
+}

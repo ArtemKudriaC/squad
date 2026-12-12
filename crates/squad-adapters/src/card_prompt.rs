@@ -66,6 +66,11 @@ card: {project}/{key}, repo {repo}
     ),
 ];
 
+/// Markers around the owner summary the worker ends its final message with (`spec.ship.body: sections`).
+pub const SUMMARY_BEGIN: &str = "SQUAD SUMMARY BEGIN";
+pub const SUMMARY_END: &str = "SQUAD SUMMARY END";
+pub const SUMMARY_ASK: &str = "End your final message with a block: a line `SQUAD SUMMARY BEGIN`, then 2 to 3 plain sentences for the repo owner (the problem, what you changed, what it means for them; no file paths, no internal names), then a line `SQUAD SUMMARY END`.";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkCard {
     pub card: Card,

@@ -75,6 +75,7 @@ fn a_good_squad_yaml_with_every_field_comments_and_blank_lines_parses() {
             lead: "lead-p".into(),
             test_command: s(&["cargo", "test"]),
             test_fix_rounds: 0,
+            ship_sections: false,
             secrets: vec![("TOKEN".into(), "keychain:p-token".into())],
             rust: true,
             pass_command: Vec::new(),
