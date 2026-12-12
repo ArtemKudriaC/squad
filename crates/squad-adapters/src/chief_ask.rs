@@ -5,7 +5,7 @@ use crate::board::{leads, leads_text};
 use crate::desk::SystemDesk;
 use crate::ops::SystemOps;
 use crate::{AdapterForge, FORGE_TIMEOUT};
-use squad_core::chief_talk::{Attached, MAX_FILES_BYTES, MAX_FILE_BYTES};
+use squad_core::chief_talk::{neutral, plain, Attached, MAX_FILES_BYTES, MAX_FILE_BYTES};
 use squad_core::cmds::Ops;
 use squad_core::config::ChiefTalk;
 use squad_core::feed::needs_you_text;
@@ -188,6 +188,14 @@ pub fn caller_is_agent(root: &Path, state: &Path) -> bool {
     .agent()
 }
 
+pub fn actor(root: &Path, state: &Path) -> String {
+    SystemOps {
+        root: root.to_path_buf(),
+        state: state.to_path_buf(),
+    }
+    .actor()
+}
+
 pub enum Told {
     /// `tell` exited non-zero or never started: nothing reached the lead.
     Failed(String),
@@ -334,7 +342,15 @@ pub fn attachments(paths: &[String]) -> Result<Vec<Attached>, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("squad: chief: {path}: {e}"))?;
         let text = String::from_utf8(bytes)
             .map_err(|_| format!("squad: chief: {name} is not text; the chief reads text only"))?;
-        let kinds = crate::secrets::secret_kinds(&text);
+        if text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
+            return Err(format!(
+                "squad: chief: {name} holds control characters; attach plain text"
+            ));
+        }
+        let kinds = crate::secrets::secret_kinds(&neutral(&plain(&text)));
         if !kinds.is_empty() {
             return Err(format!(
                 "squad: chief: {name} holds a secret ({}); attach it without the value",

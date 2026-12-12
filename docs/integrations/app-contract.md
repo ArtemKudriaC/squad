@@ -651,6 +651,9 @@ A message squad posts for the owner at a time. `<when>` is `in <n>m|h|d`, `every
   `every` is the repeat in seconds or null; `next` the next time it fires.
 - Any other action: exit 1, `usage: bin/squad schedule <project> add <when> <text> | list | rm <id>`; a bad `<when>`:
   `a schedule is `every <n>m|h|d [HH:MM] <text>`, `in <n>m|h|d <text>` or `at <HH:MM|YYYY-MM-DD[THH:MM]> <text>``.
+- `--thread <t>` (a known thread) stores `thread` in the entry, and the message lands there when it fires. A lead or
+  coordinator must give it: without one `add` exits 1 with the `ERROR [squad-lead-thread]` message (as `post -`), and
+  an unknown thread exits 1 with `squad: no thread <t> in #<p>`. The owner may omit it.
 - Write: `<project>/schedules.json`, `{"items": [entry]}`. When one fires, a message lands in a thread of the project.
 
 ## Asks and decisions
@@ -670,7 +673,10 @@ absent without the flag), and one event is appended to the thread after the feed
 caller (`lead-<p>`, `owner`, ...), `text` the question, `mentions: ["owner"]` and
 `ask: {"id": "q1", "options": ["yes", "no"], "default": "yes"}`. An old app shows the text; a new one draws the options as
 buttons and answers with `squad answer <id> <text>`. `squad answer` on such an item also appends a `message` event from
-`owner` to the thread with the answer as `text` and `answers: "<id>"`.
+`owner` to the thread with the answer as `text` and `answers: "<id>"`, but only while the thread still exists (if its
+file is gone the inbox file and the feed line are still written and no thread is recreated). Both first append a
+`reopen` event when the thread is resolved, as `post` does, and write the thread event before the feed line, so a failed
+thread write leaves no feed line.
 
 ```json
 {"n": 4, "ts": "2026-12-03T12:00:00Z", "thread": "t1", "actor": "lead-app", "type": "message", "text": "Ship the low one?",
@@ -841,7 +847,8 @@ answer, then each draft with the line to send it.
 `--attach <path>` (or `--attach=<path>`, repeatable) gives the chief a text file: the agent has no tools, so squad puts
 the file's text in the prompt after the question, one block per file named by its file name only. All files are checked
 before the agent starts, and a failed check exits 1 with one stderr line and runs no agent: `squad: chief: no file <path>`;
-`squad: chief: <name> is not text; the chief reads text only` (not valid UTF-8); `squad: chief: <name> is over 64 KB; attach
+`squad: chief: <name> is not text; the chief reads text only` (not valid UTF-8); `squad: chief: <name> holds control
+characters; attach plain text` (any control character except line feed and tab); `squad: chief: <name> is over 64 KB; attach
 the part that matters` (64 KB each); `squad: chief: <name> takes the files over 200 KB in all; attach less` (200 KB in all);
 `squad: chief: <name> holds a secret (<kinds>); attach it without the value`. `--attach` with no value, or on another
 `chief` subcommand, exits 2 with the usage line. The stored turn keeps the question as typed and, only when files were

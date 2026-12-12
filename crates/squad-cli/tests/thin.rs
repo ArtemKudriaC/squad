@@ -59,7 +59,7 @@ const ADAPTER_NAMES: [&str; 14] = [
 ];
 
 // ponytail: these main.rs functions still wire adapters by hand; ceiling: each moves behind an Api method.
-const WIRED_BY_HAND: [&str; 20] = [
+const WIRED_BY_HAND: [&str; 19] = [
     "lease",
     "tick",
     "status",
@@ -74,7 +74,6 @@ const WIRED_BY_HAND: [&str; 20] = [
     "board_cmd",
     "routed",
     "state_engine",
-    "caller",
     "project_cmd",
     "verdict_cmd",
     "run_info",
