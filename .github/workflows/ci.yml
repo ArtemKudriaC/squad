@@ -15,6 +15,10 @@ jobs:
         os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os == 'ubuntu-latest' && fromJSON('["self-hosted","agent-box"]') || matrix.os }}
     steps:
+      - name: clear old temp directories on the self-hosted runner
+        if: runner.environment == 'self-hosted'
+        run: |
+          case "${TMPDIR:-}" in ""|/|/tmp) ;; *) find "$TMPDIR" -mindepth 1 -maxdepth 1 -mmin +90 -exec rm -rf {} + || true ;; esac
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
