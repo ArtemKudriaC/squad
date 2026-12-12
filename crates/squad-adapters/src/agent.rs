@@ -24,7 +24,13 @@ pub struct ClaudeCode {
     pub effort: Option<String>,
     pub log: PathBuf,
     pub jail: Vec<String>,
-    pub tools: Option<String>,
+    pub readonly: Option<Readonly>,
+}
+
+pub struct Readonly {
+    pub tools: String,
+    pub system_prompt: String,
+    pub schema: String,
 }
 
 pub fn state_paths(home: &std::path::Path, drop_env: &[String]) -> Vec<PathBuf> {
@@ -51,20 +57,26 @@ impl AgentRunner for ClaudeCode {
             }
             None => Command::new("claude"),
         };
-        cmd.args(["-p", &spec.prompt])
-            .args([
-                if resume.is_some() {
-                    "--resume"
-                } else {
-                    "--session-id"
-                },
-                &session,
-            ])
-            .args(["--permission-mode", &self.permission_mode])
-            .args(["--output-format", "json"]);
-        if let Some(tools) = &self.tools {
-            cmd.args(["--tools", tools]);
+        cmd.arg("-p");
+        match &self.readonly {
+            Some(r) => {
+                cmd.args(["--no-session-persistence", "--tools", &r.tools]);
+                cmd.args(["--system-prompt", &r.system_prompt]);
+                cmd.args(["--json-schema", &r.schema]);
+            }
+            None => {
+                cmd.arg(&spec.prompt).args([
+                    if resume.is_some() {
+                        "--resume"
+                    } else {
+                        "--session-id"
+                    },
+                    &session,
+                ]);
+            }
         }
+        cmd.args(["--permission-mode", &self.permission_mode])
+            .args(["--output-format", "json"]);
         if !self.settings.is_empty() {
             cmd.args(["--settings", &self.settings]);
         }
@@ -80,13 +92,22 @@ impl AgentRunner for ClaudeCode {
         let err = out.try_clone().map_err(|e| e.to_string())?;
         cmd.envs(ws.env.iter().map(|(k, v)| (k, v)))
             .current_dir(&ws.id)
-            .stdin(Stdio::null())
+            .stdin(match self.readonly {
+                Some(_) => Stdio::piped(),
+                None => Stdio::null(),
+            })
             .stdout(out)
             .stderr(err)
             .process_group(0);
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("claude did not start: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            let input = spec.prompt.clone();
+            std::thread::spawn(move || {
+                let _ = std::io::Write::write_all(&mut stdin, input.as_bytes());
+            });
+        }
         events(AgentEvent::Started {
             session: session.clone(),
         });

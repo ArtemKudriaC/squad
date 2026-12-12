@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 pub const PR_URL: &str = "https://forge.example/fx/pull/7";
+pub const NO_ISSUES: &str = r#"cat > "$FAKE_LOG/review.in"; echo '{"structured_output":{"status":"NO_ISSUES","issues":[]}}'"#;
+
 pub const PASSES: &str = r#"[sh, -c, "test -f done.txt"]"#;
 
 pub struct Fx {
@@ -69,7 +71,7 @@ pub fn fixture(c: &Setup) -> Fx {
     for d in [&root, &bin, &dir.join("home"), &dir.join("log")] {
         fs::create_dir_all(d).unwrap();
     }
-    for tool in ["git", "sh", "bash", "caffeinate", "mkdir"] {
+    for tool in ["git", "sh", "bash", "caffeinate", "mkdir", "cat"] {
         let found = real(tool);
         if found.is_absolute() {
             std::os::unix::fs::symlink(found, bin.join(tool)).unwrap();
@@ -119,7 +121,7 @@ pub fn base<'a>(name: &'a str) -> Setup<'a> {
         name,
         first: "echo done > done.txt",
         resumed: "echo ok > fixed.txt",
-        review: "echo '{\"result\":\"AI review: no blocking issues\"}'",
+        review: NO_ISSUES,
         test: PASSES,
         options: "    fixRounds: 2\n",
         ship: "",
