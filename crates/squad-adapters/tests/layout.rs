@@ -71,6 +71,7 @@ fn a_good_squad_yaml_parses() {
             lead: "claude-lead".into(),
             test_command: s(&["bin/test-all", "--pr", "origin/main"]),
             test_fix_rounds: 0,
+            test_steps: false,
             ship_sections: false,
             secrets: vec![("GITLAB_TOKEN".into(), "env:GITLAB_TOKEN".into())],
             limits: Limits {

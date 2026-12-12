@@ -13,6 +13,7 @@ pub struct Config {
     pub lead: String,
     pub test_command: Vec<String>,
     pub test_fix_rounds: u32,
+    pub test_steps: bool,
     pub ship_sections: bool,
     pub secrets: Vec<(String, String)>,
     pub rust: bool,
@@ -262,6 +263,7 @@ impl Default for Config {
             lead: String::new(),
             test_command: Vec::new(),
             test_fix_rounds: 0,
+            test_steps: false,
             ship_sections: false,
             secrets: Vec::new(),
             rust: false,
@@ -1069,7 +1071,24 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
             "test" => {
                 for (no, k, v) in fields(v, no, "spec.test")? {
                     match k.as_str() {
-                        "command" => cfg.test_command = argv(v, no, "spec.test.command")?,
+                        "command" => {
+                            if cfg.test_steps {
+                                return fail(no, STEPS_OR_COMMAND);
+                            }
+                            cfg.test_command = argv(v, no, "spec.test.command")?
+                        }
+                        "steps" => {
+                            match bare(v, no, "spec.test.steps")?.as_str() {
+                                "repo" => cfg.test_steps = true,
+                                t => {
+                                    let why = format!("spec.test.steps is {t}, not repo");
+                                    return fail(no, why);
+                                }
+                            }
+                            if !cfg.test_command.is_empty() {
+                                return fail(no, STEPS_OR_COMMAND);
+                            }
+                        }
                         "fixRounds" => {
                             let t = bare(v, no, "spec.test.fixRounds")?;
                             match t.parse::<u32>() {
@@ -1180,6 +1199,9 @@ pub struct VerifyStep {
     pub run: String,
     pub timeout_s: u64,
 }
+
+const STEPS_OR_COMMAND: &str =
+    "spec.test.steps: repo and spec.test.command are two ways to test; set one";
 
 pub const STEP_TIMEOUT_S: u64 = 900;
 

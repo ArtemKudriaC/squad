@@ -1,4 +1,5 @@
 use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
+use crate::evidence::{self, RepoChecks, TIMED_OUT};
 use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
 use squad_core::fence::{self, Want};
@@ -16,6 +17,7 @@ const NO_FORGE: &str =
     "ship stopped: neither gh nor glab is on PATH; install one, then run the card again";
 const TAIL_LINES: usize = 20;
 const FIX_LINES: usize = 80;
+const STEP_BUDGET: usize = 100;
 
 type End = (&'static str, Vec<(&'static str, Value)>);
 
@@ -219,10 +221,27 @@ impl Worker<'_> {
     ) -> Result<End, String> {
         let title = card.get("title").unwrap_or(self.key);
         let test_command = &cfg.test_command;
-        let test = test_command.join(" ");
-        let after = match test.as_str() {
-            "" => "squad commits your changes and opens a pull request.".to_string(),
-            t => format!("squad then runs `{t}` here and opens a pull request when it passes."),
+        let mut test = test_command.join(" ");
+        let checks = match cfg.test_steps {
+            true => Some(self.repo_checks(card)?),
+            false => None,
+        };
+        if let Some(Ok((_, c))) = &checks {
+            test = c
+                .steps
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        let after = match (test.as_str(), &checks) {
+            ("", _) => "squad commits your changes and opens a pull request.".to_string(),
+            (t, Some(_)) => {
+                format!("squad then runs the repo's checks ({t}) here and opens a pull request when they pass.")
+            }
+            (t, None) => {
+                format!("squad then runs `{t}` here and opens a pull request when it passes.")
+            }
         };
         let task = match card_prompt::read(&self.engine, self.p, self.key) {
             Ok(full) => card_prompt::prompt(&self.engine, self.p, self.key, &full),
@@ -329,17 +348,19 @@ impl Worker<'_> {
         }
 
         git(wt, &["add", "-A"])?;
-        let test_log = run.join("test.log");
-        let (mut status, mut why) = run_test(test_command, wt, &test_log);
+        let judge = || self.judge(wt, run, test_command, &test, checks.as_ref());
+        let mut judged = judge()?;
         let mut summary = summary_block(&text);
         let (mut rounds, mut spent) = (0u32, usage.clone());
-        while status == "UNMET" && rounds < cfg.test_fix_rounds {
+        while rounds < cfg.test_fix_rounds {
+            let Some(message) = judged.red.take() else {
+                break;
+            };
             let fix = AgentSpec {
-                prompt: fix_message(
-                    &test,
-                    &fs::read_to_string(&test_log).unwrap_or_default(),
-                    cfg.ship_sections,
-                ),
+                prompt: match cfg.ship_sections {
+                    true => format!("{message} {}", card_prompt::SUMMARY_ASK),
+                    false => message,
+                },
                 ..spec.clone()
             };
             let mut more = Usage::default();
@@ -361,7 +382,7 @@ impl Worker<'_> {
             }
             rounds += 1;
             git(wt, &["add", "-A"])?;
-            (status, why) = run_test(test_command, wt, &test_log);
+            judged = judge()?;
         }
         let mut fields = Vec::new();
         if cfg.test_fix_rounds > 0 {
@@ -381,8 +402,9 @@ impl Worker<'_> {
             true => criterion("change", "MET", "the worker changed files"),
             false => criterion("change", "UNMET", "the worker changed no file"),
         };
-        let criteria = vec![change, criterion("test", status, &why)];
-        let mut verdict = self.verdict(criteria, status == "not-verified");
+        let mut criteria = vec![change];
+        criteria.append(&mut judged.criteria);
+        let mut verdict = self.verdict(criteria, judged.unverified);
         if cfg.test_fix_rounds > 0 {
             verdict.set("fix_rounds", Value::int(rounds.into()));
         }
@@ -427,7 +449,121 @@ impl Worker<'_> {
         self.ship(wt, branch, title, &body, run)
     }
 
-    fn verdict(&self, criteria: Vec<Value>, untested: bool) -> Value {
+    /// The repo file's checks for this card's repo: `Err` is a file that is unusable (the card fails before
+    /// the worker starts), the inner `Err` a file that is missing or lists no steps (the card is not-verified).
+    fn repo_checks(&self, card: &Card) -> Result<Result<(String, RepoChecks), String>, String> {
+        let repo = match (
+            card.get("repo"),
+            &self.engine.config(self.p).map_err(|e| e.to_string())?.repos[..],
+        ) {
+            (Some(r), _) => r.to_string(),
+            (None, [only]) => only.clone(),
+            _ => return Err("spec.test.steps: the card names no repo: line".into()),
+        };
+        if repo.is_empty() || repo.contains('/') || repo.starts_with('.') {
+            return Err(format!("repo {repo:?} is not a plain name"));
+        }
+        let file = evidence::repo_file(self.root, self.p, &repo);
+        let shown = format!("{STATE_DIR}/{}/repos/{repo}.yaml", self.p);
+        let Ok(text) = fs::read_to_string(&file) else {
+            return Ok(Err(format!(
+                "no {shown}: its `verify:` list names the repo's checks"
+            )));
+        };
+        let checks = evidence::parse_repo(Path::new(&shown), &text)?;
+        match checks.steps.is_empty() {
+            true => Ok(Err(format!("{shown} lists no `verify:` steps"))),
+            false => Ok(Ok((repo, checks))),
+        }
+    }
+
+    /// Runs what judges the card, once: the test command, or the repo file's steps and control-file gates.
+    fn judge(
+        &self,
+        wt: &Path,
+        run: &Path,
+        command: &[String],
+        shown: &str,
+        checks: Option<&Result<(String, RepoChecks), String>>,
+    ) -> Result<Judged, String> {
+        let (repo, checks) = match checks {
+            None => {
+                let log = run.join("test.log");
+                let (status, why) = run_test(command, wt, &log);
+                let red = (status == "UNMET")
+                    .then(|| fix_message(shown, &fs::read_to_string(&log).unwrap_or_default()));
+                let unverified = (status == "not-verified")
+                    .then(|| "test: no spec.test.command in squad.yaml".to_string());
+                return Ok(Judged {
+                    criteria: vec![criterion("test", status, &why)],
+                    red,
+                    unverified,
+                });
+            }
+            Some(Err(why)) => {
+                return Ok(Judged {
+                    criteria: vec![criterion("verify", "not-verified", why)],
+                    red: None,
+                    unverified: Some(format!("verify: {why}")),
+                })
+            }
+            Some(Ok(found)) => found,
+        };
+        let base = evidence::base_of(self.root, wt)?;
+        let (failed, _) =
+            evidence::control_files(wt, &base, &checks.protected, &checks.immutable, repo, &[])?;
+        let logs = run.join("verify");
+        fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
+        let (mut criteria, mut red) = (Vec::new(), Vec::new());
+        for s in &checks.steps {
+            let log = logs.join(format!("{}.log", s.name));
+            let r = evidence::step(&s.run, wt, &log, s.timeout_s)?;
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            if r.exit == 0 {
+                criteria.push(criterion(&s.name, "MET", &format!("`{}` exited 0", s.run)));
+                continue;
+            }
+            let how = match r.timed_out {
+                true => format!(
+                    "timed out after {}s and was killed (exit {TIMED_OUT})",
+                    s.timeout_s
+                ),
+                false => format!("exited {}", r.exit),
+            };
+            let why = format!("`{}` {how}; its last lines:\n{}", s.run, tail(&text));
+            criteria.push(criterion(&s.name, "UNMET", &why));
+            red.push((s, how, text));
+        }
+        for (gate, _, detail) in &failed {
+            criteria.push(criterion(&format!("gate:{gate}"), "UNMET", detail));
+        }
+        let lines = (STEP_BUDGET / red.len().max(1)).saturating_sub(4).max(1);
+        let parts: Vec<String> = red
+            .iter()
+            .map(|(s, how, text)| {
+                format!(
+                    "Step `{}`: `{}` {how}. Its last {lines} lines:\n{}",
+                    s.name,
+                    s.run,
+                    last_lines(text, lines)
+                )
+            })
+            .collect();
+        let red = (!parts.is_empty()).then(|| {
+            format!(
+                "The repo's checks failed after your change. Only the failed steps are shown.\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs all the checks again.",
+                parts.join("\n\n")
+            )
+        });
+        Ok(Judged {
+            criteria,
+            red,
+            unverified: None,
+        })
+    }
+
+    fn verdict(&self, criteria: Vec<Value>, unverified: Option<String>) -> Value {
+        let untested = unverified.is_some();
         let unmet = criteria
             .iter()
             .any(|c| c.get("status").and_then(Value::as_str) == Some("UNMET"));
@@ -436,10 +572,7 @@ impl Worker<'_> {
             (false, true) => "met-with-unverified",
             (false, false) => "met",
         };
-        let not_verified = match untested {
-            true => vec![Value::str("test: no spec.test.command in squad.yaml")],
-            false => Vec::new(),
-        };
+        let not_verified: Vec<Value> = unverified.iter().map(|u| Value::str(u)).collect();
         Value::Obj(vec![
             ("schema".into(), Value::str("squad.verdict/v1")),
             ("task_id".into(), Value::str(&self.task)),
@@ -513,6 +646,14 @@ impl Worker<'_> {
     }
 }
 
+/// What one pass of the checks found: the criteria, a fix-round message when something is red, and why
+/// nothing could be verified.
+struct Judged {
+    criteria: Vec<Value>,
+    red: Option<String>,
+    unverified: Option<String>,
+}
+
 fn criterion(name: &str, status: &str, why: &str) -> Value {
     Value::Obj(vec![
         ("name".into(), Value::str(name)),
@@ -538,13 +679,9 @@ fn last_lines(text: &str, n: usize) -> String {
 }
 
 /// What a fix round tells the resumed worker: that the tests failed, the command, the failing tail.
-fn fix_message(command: &str, log: &str, ask: bool) -> String {
-    let ask = match ask {
-        true => format!(" {}", card_prompt::SUMMARY_ASK),
-        false => String::new(),
-    };
+fn fix_message(command: &str, log: &str) -> String {
     format!(
-        "The repo's tests failed after your change. Command: `{command}`. The last {FIX_LINES} lines of its output:\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs the tests again.{ask}",
+        "The repo's tests failed after your change. Command: `{command}`. The last {FIX_LINES} lines of its output:\n\n{}\n\nFix the cause, then stop. Do not commit or push; squad runs the tests again.",
         last_lines(log, FIX_LINES)
     )
 }
@@ -598,8 +735,9 @@ fn pr_sections(pr: &Pr) -> String {
             let g = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
             match (g("name"), g("status")) {
                 ("change", _) => {}
-                (_, "MET") => {
-                    let cmd = g("why").split('`').nth(1).unwrap_or(g("name"));
+                (name, "MET") if name.starts_with("gate:") => {}
+                (name, "MET") => {
+                    let cmd = g("why").split('`').nth(1).unwrap_or(name);
                     checks.push(format!(
                         "- Run `{cmd}`: expected exit 0 (squad ran it: passed)"
                     ));
@@ -607,7 +745,7 @@ fn pr_sections(pr: &Pr) -> String {
                 (name, "not-verified") => {
                     risks.push(format!("- Not verified, {name}: {}", g("why")))
                 }
-                _ => {}
+                (name, _) => risks.push(format!("- Not met, {name}: {}", g("why"))),
             }
         }
     }

@@ -342,6 +342,175 @@ fn validate_refuses_fix_rounds_above_two_with_its_line() {
     );
 }
 
+fn steps_fixture(name: &str, repo_file: Option<&str>) -> Fx {
+    let fx = fix_rounds_fixture(name, PASSES, "2");
+    for tool in ["bash", "caffeinate"] {
+        let found = real(tool);
+        if found.is_absolute() {
+            std::os::unix::fs::symlink(found, fx.bin.join(tool)).unwrap();
+        }
+    }
+    let state = fx.root.join(".claude/squad/fx");
+    let f = state.join("squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        yaml.replace(&format!("    command: {PASSES}\n"), "    steps: repo\n"),
+    )
+    .unwrap();
+    if let Some(text) = repo_file {
+        fs::create_dir_all(state.join("repos")).unwrap();
+        fs::write(state.join("repos/fx.yaml"), text).unwrap();
+    }
+    fx
+}
+
+const TWO_STEPS: &str = "verify:\n  - name: lint\n    run: echo GREEN-LINT-OUTPUT; test -f done.txt\n  - name: unit\n    run: test -f fixed.txt || { echo UNIT-FAIL-TAIL; exit 1; }\n";
+const GREEN_STEPS: &str = "verify:\n  - name: lint\n    run: echo GREEN-LINT-OUTPUT; test -f done.txt\n  - name: unit\n    run: test -f done.txt\n";
+
+fn criteria(v: &Value) -> Vec<Value> {
+    match v.get("criteria") {
+        Some(Value::Arr(all)) => all.clone(),
+        _ => panic!("no criteria: {v:?}"),
+    }
+}
+
+fn criterion_of(v: &Value, name: &str) -> Value {
+    criteria(v)
+        .iter()
+        .find(|c| s(c, "name") == name)
+        .unwrap_or_else(|| panic!("no criterion {name}: {v:?}"))
+        .clone()
+}
+
+#[test]
+fn steps_repo_runs_every_step_and_opens_a_pull_request_when_all_are_green() {
+    let fx = steps_fixture("steps-green", Some(GREEN_STEPS));
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Met), "{verdict:?}");
+    for name in ["change", "lint", "unit"] {
+        assert_eq!(s(&criterion_of(&verdict, name), "status"), "MET", "{name}");
+    }
+    assert_eq!(criteria(&verdict).len(), 3);
+    assert_eq!(log(&fx, "calls").matches("CALL ").count(), 1);
+    assert!(log(&fx, "gh").contains("pr create"));
+}
+
+#[test]
+fn a_red_step_goes_back_to_the_worker_by_name_with_its_tail_and_not_the_green_steps_output() {
+    let fx = steps_fixture("steps-fix", Some(TWO_STEPS));
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    assert_eq!(w.get("fix_rounds").and_then(Value::as_f64), Some(1.0));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::Met), "{verdict:?}");
+    assert_eq!(s(&criterion_of(&verdict, "unit"), "status"), "MET");
+    let calls = log(&fx, "calls");
+    assert_eq!(calls.matches("CALL ").count(), 2, "{calls}");
+    let resumed = calls.split("CALL ").nth(2).unwrap();
+    assert!(resumed.contains("Step `unit`"), "{resumed}");
+    assert!(resumed.contains("UNIT-FAIL-TAIL"), "{resumed}");
+    assert!(!resumed.contains("lint"), "{resumed}");
+    assert!(!resumed.contains("GREEN-LINT-OUTPUT"), "{resumed}");
+}
+
+#[test]
+fn a_step_still_red_after_the_rounds_is_unmet_with_its_tail_as_why() {
+    let fx = steps_fixture(
+        "steps-red",
+        Some("verify:\n  - name: unit\n    run: echo STILL-RED; exit 4\n"),
+    );
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    let unit = criterion_of(&verdict, "unit");
+    assert_eq!(s(&unit, "status"), "UNMET");
+    assert!(s(&unit, "why").contains("STILL-RED"), "{unit:?}");
+    assert_eq!(log(&fx, "gh"), "");
+}
+
+#[test]
+fn a_protected_path_touched_by_the_worker_is_unmet() {
+    let fx = steps_fixture(
+        "steps-protected",
+        Some("verify:\n  - name: lint\n    run: test -f done.txt\nprotected:\n  - done.txt\n"),
+    );
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "unmet", "{w:?}\n{}", worker_log(&fx));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(s(&criterion_of(&verdict, "lint"), "status"), "MET");
+    let gate = criterion_of(&verdict, "gate:protected");
+    assert_eq!(s(&gate, "status"), "UNMET");
+    assert!(s(&gate, "why").contains("done.txt"), "{gate:?}");
+}
+
+#[test]
+fn steps_repo_with_no_repo_file_is_met_with_unverified_naming_the_file() {
+    let fx = steps_fixture("steps-missing", None);
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(schema::verdict(&verdict), Ok(Overall::MetWithUnverified));
+    let c = criterion_of(&verdict, "verify");
+    assert_eq!(s(&c, "status"), "not-verified");
+    assert!(
+        s(&c, "why").contains(".claude/squad/fx/repos/fx.yaml"),
+        "{c:?}"
+    );
+}
+
+#[test]
+fn without_the_steps_key_the_repo_file_is_ignored() {
+    let fx = steps_fixture(
+        "steps-off",
+        Some("verify:\n  - name: lint\n    run: exit 1\n"),
+    );
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        yaml.replace("    steps: repo\n", &format!("    command: {PASSES}\n")),
+    )
+    .unwrap();
+    let w = run_card_and_stop_the_watcher(&fx);
+    assert_eq!(s(&w, "status"), "waits_owner", "{w:?}\n{}", worker_log(&fx));
+    let verdict = run_json(&fx, &w, "verdict.json");
+    assert_eq!(s(&criterion_of(&verdict, "test"), "status"), "MET");
+}
+
+#[test]
+fn validate_refuses_steps_with_a_command_and_a_word_other_than_repo() {
+    let fx = steps_fixture("steps-validate", None);
+    ok(&squad(&fx, &["validate", "fx"]));
+    let f = fx.root.join(".claude/squad/fx/squad.yaml");
+    let yaml = fs::read_to_string(&f).unwrap();
+    fs::write(
+        &f,
+        yaml.replace(
+            "    steps: repo\n",
+            &format!("    steps: repo\n    command: {PASSES}\n"),
+        ),
+    )
+    .unwrap();
+    let o = squad(&fx, &["validate", "fx"]);
+    assert_eq!(o.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.ends_with("squad.yaml:10: spec.test.steps: repo and spec.test.command are two ways to test; set one\n"),
+        "{err}"
+    );
+    fs::write(&f, yaml.replace("steps: repo", "steps: all")).unwrap();
+    let o = squad(&fx, &["validate", "fx"]);
+    assert!(
+        String::from_utf8_lossy(&o.stderr)
+            .ends_with("squad.yaml:9: spec.test.steps is all, not repo\n"),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
 fn git_out(dir: &Path, args: &[&str]) -> String {
     let o = Command::new(real("git"))
         .args(args)
@@ -521,6 +690,25 @@ fn the_builtin_example_in_the_config_doc_validates() {
         .and_then(|rest| rest.split("```").next())
         .expect("docs/config.md has a ```yaml builtin block");
     let home = setup_home("doc");
+    fs::create_dir_all(home.join("blog/.claude/squad/blog")).unwrap();
+    fs::write(home.join("blog/.claude/squad/blog/squad.yaml"), block).unwrap();
+    let v = Command::new(env!("CARGO_BIN_EXE_squad"))
+        .args(["validate", "blog"])
+        .env("SQUAD_ROOT", home.join("blog"))
+        .output()
+        .unwrap();
+    assert!(v.status.success(), "{}", String::from_utf8_lossy(&v.stderr));
+}
+
+#[test]
+fn the_builtin_steps_example_in_the_config_doc_validates() {
+    let doc = include_str!("../../../docs/config.md");
+    let block = doc
+        .split("```yaml builtin-steps\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .expect("docs/config.md has a ```yaml builtin-steps block");
+    let home = setup_home("doc-steps");
     fs::create_dir_all(home.join("blog/.claude/squad/blog")).unwrap();
     fs::write(home.join("blog/.claude/squad/blog/squad.yaml"), block).unwrap();
     let v = Command::new(env!("CARGO_BIN_EXE_squad"))
