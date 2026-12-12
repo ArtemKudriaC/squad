@@ -59,7 +59,10 @@ pub const ALLOWED: &[Allowed] = &[
     plain(&["start"]),
     plain(&["stop"]),
     plain(&["model"]),
-    plain(&["chief", "ask"]),
+    Allowed {
+        words: &["chief", "ask"],
+        paths: &[("--attach", false)],
+    },
     plain(&["chief", "send"]),
     plain(&["chief", "goals"]),
     plain(&["chief", "memory"]),

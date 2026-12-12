@@ -816,7 +816,7 @@ JSON event per line, appended), and `.claude/squad/<lead project>/inbox/` (one f
 The chief answers questions from squad's state and proposes messages to leads. It never messages a lead on its own:
 an app shows each draft and sends it only when the owner says so.
 
-### `squad chief ask <text> [--json]`
+### `squad chief ask <text> [--attach <file>]... [--json]`
 
 `<text>` is the question; several words are joined by one space. The command builds a read-only digest of squad,
 runs one agent and stores the turn. The agent gets the digest in its prompt and no tools: `claude -p --permission-mode plan --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --setting-sources "" --no-session-persistence`, from a new empty temporary folder with an unguessable name and mode 0700 (flags taken from `claude --help`, `--bare` is
@@ -838,7 +838,18 @@ agent proposed them, and `turn` the id of this question and answer. A reply that
 `dropped draft for <project>: <reason>` for each. The plain form drops terminal control characters; `--json` keeps the text as is. Without `--json` it prints the
 answer, then each draft with the line to send it.
 
-Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, or a project named `chief` exists (message on stderr); 2 no question.
+`--attach <path>` (or `--attach=<path>`, repeatable) gives the chief a text file: the agent has no tools, so squad puts
+the file's text in the prompt after the question, one block per file named by its file name only. All files are checked
+before the agent starts, and a failed check exits 1 with one stderr line and runs no agent: `squad: chief: no file <path>`;
+`squad: chief: <name> is not text; the chief reads text only` (not valid UTF-8); `squad: chief: <name> is over 64 KB; attach
+the part that matters` (64 KB each); `squad: chief: <name> takes the files over 200 KB in all; attach less` (200 KB in all);
+`squad: chief: <name> holds a secret (<kinds>); attach it without the value`. `--attach` with no value, or on another
+`chief` subcommand, exits 2 with the usage line. The stored turn keeps the question as typed and, only when files were
+attached, `"attachments": [{"name": "notes.txt", "bytes": 21}]`; `squad chief history --json` returns it as stored. A
+local file cannot travel over ssh, so in remote mode the client refuses `--attach` with the same message as `post --attach`
+(use `squad --local chief ask ...` on the server's machine).
+
+Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, a project named `chief` exists, or an attachment is refused (message on stderr); 2 no question.
 It writes no lead's inbox or thread.
 
 ### `squad chief history [--since <n>] [--json]`
@@ -850,7 +861,7 @@ the files). Every text value in the output is scrubbed of secrets. It works when
 prints one line:
 
 ```json
-{"turns": [{"id": "t2", "ts": "2026-12-11T12:05:00Z", "question": "what next?", "answer": "Ship the export next.", "drafts": ["d1"], "kind": "ask"}],
+{"turns": [{"id": "t2", "ts": "2026-12-11T12:05:00Z", "kind": "ask", "question": "what next?", "attachments": [{"name": "notes.txt", "bytes": 21}], "answer": "Ship the export next.", "drafts": ["d1"]}],
  "drafts": [{"id": "d1", "project": "app", "text": "Ship the export next.", "created_at": "2026-12-11T12:05:00Z", "status": "draft"}],
  "last": 2}
 ```

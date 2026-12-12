@@ -941,3 +941,132 @@ fn identical_note_lines_share_an_id_and_forgetting_it_removes_the_first_one() {
     assert_eq!(code, "0", "{se}");
     assert_eq!(state(&root, "chief/memory.md"), "- y\n- x\n");
 }
+
+#[test]
+fn attached_text_reaches_the_agent_and_the_turn_records_the_files() {
+    let root = world("attach");
+    reply(&root, TWO_DRAFTS);
+    fs::write(root.join("notes.txt"), "the plan\nsecond line\n").unwrap();
+    fs::write(root.join("b.md"), "# heading\n").unwrap();
+    let (n, b) = (root.join("notes.txt"), root.join("b.md"));
+    let (n, b) = (n.to_str().unwrap(), b.to_str().unwrap());
+    let o = squad(
+        &root,
+        &[
+            "chief",
+            "ask",
+            "read",
+            "this",
+            "--attach",
+            n,
+            &format!("--attach={b}"),
+            "--json",
+        ],
+    );
+    let v = parse(out(&o).trim()).unwrap();
+    assert_eq!(field(&v, "answer"), "app is idle");
+    let prompt = fs::read_to_string(root.join("stub/prompt.txt")).unwrap();
+    let q = prompt.find("== question ==\nread this\n").unwrap();
+    let at = prompt.find("== attached file: notes.txt").unwrap();
+    assert!(at > q, "{prompt}");
+    assert!(
+        prompt.contains("```text\nthe plan\nsecond line\n```"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("== attached file: b.md"), "{prompt}");
+    assert!(!prompt.contains(n), "{prompt}");
+    let h = squad(&root, &["chief", "history", "--json"]);
+    let h = parse(out(&h).trim()).unwrap();
+    let Some(Value::Arr(turns)) = h.get("turns") else {
+        panic!("{h:?}")
+    };
+    assert_eq!(field(&turns[0], "question"), "read this");
+    assert_eq!(
+        turns[0].get("attachments"),
+        Some(
+            &parse(r#"[{"name": "notes.txt", "bytes": 21}, {"name": "b.md", "bytes": 10}]"#)
+                .unwrap()
+        )
+    );
+    reply(&root, TWO_DRAFTS);
+    out(&squad(&root, &["chief", "ask", "again"]));
+    let h = parse(out(&squad(&root, &["chief", "history", "--json"])).trim()).unwrap();
+    let Some(Value::Arr(turns)) = h.get("turns") else {
+        panic!("{h:?}")
+    };
+    assert!(turns[1].get("attachments").is_none());
+}
+
+#[test]
+fn a_bad_attachment_exits_1_and_the_agent_never_runs() {
+    let root = world("attach-bad");
+    reply(&root, TWO_DRAFTS);
+    let p = |name: &str| root.join(name).display().to_string();
+    fs::write(root.join("bin.dat"), [0xffu8, 0xfe, 0x00]).unwrap();
+    fs::write(root.join("big.txt"), vec![b'a'; 64 * 1024 + 1]).unwrap();
+    fs::write(root.join("ok.txt"), vec![b'a'; 64 * 1024]).unwrap();
+    fs::write(
+        root.join("key.txt"),
+        concat!("token sk", "-abcdefghijklmnopqrstuvwxyz0123\n"),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("dir")).unwrap();
+    let cases = [
+        (
+            p("gone.txt"),
+            format!("squad: chief: no file {}\n", p("gone.txt")),
+        ),
+        (p("dir"), format!("squad: chief: no file {}\n", p("dir"))),
+        (
+            p("bin.dat"),
+            "squad: chief: bin.dat is not text; the chief reads text only\n".into(),
+        ),
+        (
+            p("big.txt"),
+            "squad: chief: big.txt is over 64 KB; attach the part that matters\n".into(),
+        ),
+    ];
+    for (path, want) in cases {
+        let (code, so, se) = owner(&root, &["chief", "ask", "q", "--attach", &path]);
+        assert_eq!(
+            (code.as_str(), so.as_str(), se.as_str()),
+            ("1", "", want.as_str())
+        );
+    }
+    let (code, _, se) = owner(&root, &["chief", "ask", "q", "--attach", &p("key.txt")]);
+    assert_eq!(code, "1");
+    assert!(
+        se.starts_with("squad: chief: key.txt holds a secret (")
+            && se.ends_with("); attach it without the value\n"),
+        "{se}"
+    );
+    let all = [p("ok.txt"), p("ok.txt"), p("ok.txt"), p("ok.txt")];
+    let mut argv = vec!["chief", "ask", "q"];
+    for f in &all {
+        argv.push("--attach");
+        argv.push(f);
+    }
+    let (code, _, se) = owner(&root, &argv);
+    assert_eq!(code, "1");
+    assert_eq!(
+        se,
+        "squad: chief: ok.txt takes the files over 200 KB in all; attach less\n"
+    );
+    assert_eq!(calls(&root), 0);
+    assert_eq!(
+        squad(&root, &["chief", "history", "--json"]).status.code(),
+        Some(0)
+    );
+    assert!(!root.join(".claude/squad/chief/conversation.jsonl").exists());
+    let (code, _, se) = owner(&root, &["chief", "ask", "q", "--attach"]);
+    assert_eq!(code, "2");
+    assert!(
+        se.starts_with("usage: squad chief ask <text> [--attach <file>]... [--json]"),
+        "{se}"
+    );
+    let (code, _, _) = owner(&root, &["chief", "ask", "q", "--attach="]);
+    assert_eq!(code, "2");
+    let (code, _, _) = owner(&root, &["chief", "status", "--attach", &p("ok.txt")]);
+    assert_eq!(code, "2");
+    assert_eq!(calls(&root), 0);
+}
