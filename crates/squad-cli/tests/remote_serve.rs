@@ -465,6 +465,8 @@ fn a_local_path_argument_is_refused_and_a_dash_reads_the_body_from_stdin() {
         vec!["post", "p", "-", "text", "--attach", "-"],
         vec!["post", "p", "-", "text", "--attach", "/tmp/x"],
         vec!["post", "p", "-", "text", "--attach=/tmp/x"],
+        vec!["chief", "ask", "q", "--attach", "/tmp/x"],
+        vec!["chief", "ask", "q", "--attach=/tmp/x"],
     ] {
         let e = refused(&call(&h, &argv, false));
         assert!(e.contains("local path"), "{argv:?}: {e}");

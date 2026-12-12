@@ -233,7 +233,7 @@ write the feed files without it, and a lead that asks gets its line at once.
 
 ### The chief conversation
 
-`squad chief ask <text> [--json]` answers a question from squad's state. It builds a read-only digest (status, queue,
+`squad chief ask <text> [--attach <file>]... [--json]` answers a question from squad's state. It builds a read-only digest (status, queue,
 needs-you, the three newest threads of each lead, as the matching commands print them, cut at 60000 characters), adds
 the last four turns (`chief/conversation.jsonl`) and the question, and runs one agent with that prompt on stdin:
 `SQUAD_CLAUDE` (default `claude`) as `-p --permission-mode plan --tools "" --strict-mcp-config --mcp-config
@@ -244,7 +244,7 @@ MCP server, skill, slash command or settings file. These flags come from `claude
 a stub agent. `--bare` (which would also skip CLAUDE.md discovery) is not used: it reads no OAuth or keychain login, only
 `ANTHROPIC_API_KEY`, so it would break an owner who signs in with a subscription; the empty folder and
 `--setting-sources ""` are what keep project memory out. It runs in its own process group, which is killed at the timeout (`spec.chief.timeoutSeconds`, default 300) and after it exits, and the read of its output waits at most 2 s more.
-squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
+`--attach <path>` puts a local text file in the prompt after the question (the agent has no tool to open it): each file must exist, be UTF-8, hold no secret (`secrets::secret_kinds`) and be at most 64 KB, 200 KB in all, checked before the agent starts (`chief_ask::attachments`); the turn stores `attachments: [{name, bytes}]` only when there are files, and the remote allow-list refuses the flag like `post --attach`. squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
 `squad_adapters::chief_ask`. The reply should be `{"answer": str, "drafts": [{"project": str, "text": str}]}`; any
 other text is the answer, with no drafts, and a non-string `answer` becomes `(the agent's reply had no text answer)`.
 A reply keeps at most 5 drafts (the rest are dropped), each text cut at 2000 characters, and the answer is cut at

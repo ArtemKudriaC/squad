@@ -5,6 +5,7 @@ use crate::board::{leads, leads_text};
 use crate::desk::SystemDesk;
 use crate::ops::SystemOps;
 use crate::{AdapterForge, FORGE_TIMEOUT};
+use squad_core::chief_talk::{Attached, MAX_FILES_BYTES, MAX_FILE_BYTES};
 use squad_core::cmds::Ops;
 use squad_core::config::ChiefTalk;
 use squad_core::feed::needs_you_text;
@@ -287,6 +288,7 @@ pub fn turn<S: Store, C: Clock>(
     root: &Path,
     kind: &str,
     question: &str,
+    files: &[Attached],
     cfg: &ChiefTalk,
 ) -> Result<Value, String> {
     use squad_core::chief_talk::{parse_reply, prompt, HISTORY};
@@ -298,6 +300,7 @@ pub fn turn<S: Store, C: Clock>(
         &e.chief_notes(cfg.memory),
         &e.chief_turns(HISTORY),
         question,
+        files,
     );
     let mut reply = parse_reply(&ask_agent(&text, cfg.timeout_seconds)?);
     if !cfg.memory {
@@ -308,6 +311,44 @@ pub fn turn<S: Store, C: Clock>(
     } else {
         question
     };
-    e.chief_record(kind, stored, &reply)
+    e.chief_record_with(kind, stored, files, &reply)
         .map_err(|e| format!("squad: chief: {e}"))
+}
+
+pub fn attachments(paths: &[String]) -> Result<Vec<Attached>, String> {
+    let (mut out, mut total) = (Vec::new(), 0);
+    for path in paths {
+        let name = Path::new(path)
+            .file_name()
+            .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+        let meta = std::fs::metadata(path)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .ok_or_else(|| format!("squad: chief: no file {path}"))?;
+        if meta.len() > MAX_FILE_BYTES as u64 {
+            return Err(format!(
+                "squad: chief: {name} is over {} KB; attach the part that matters",
+                MAX_FILE_BYTES / 1024
+            ));
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("squad: chief: {path}: {e}"))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| format!("squad: chief: {name} is not text; the chief reads text only"))?;
+        let kinds = crate::secrets::secret_kinds(&text);
+        if !kinds.is_empty() {
+            return Err(format!(
+                "squad: chief: {name} holds a secret ({}); attach it without the value",
+                kinds.join(", ")
+            ));
+        }
+        total += text.len();
+        if total > MAX_FILES_BYTES {
+            return Err(format!(
+                "squad: chief: {name} takes the files over {} KB in all; attach less",
+                MAX_FILES_BYTES / 1024
+            ));
+        }
+        out.push(Attached { name, text });
+    }
+    Ok(out)
 }
