@@ -161,6 +161,24 @@ reads `workers[].status` instead). Exit 1 with `usage: bin/squad status <project
 
 See [Snapshot: the first paint](#snapshot-the-first-paint).
 
+`squad snapshot --json` also puts `"lead_thread": "<id>"` (or `null`) on each project row: the lead chat
+`squad lead-chat` would name, read only (no recorded case pins the snapshot).
+
+### `squad lead-chat <project> [--json]`
+
+The project's one lead chat: a thread the owner and the lead talk in. The file `<project>/lead-thread` (plain text, one
+thread id) names it, and this command is the only thing that writes it: the first call adopts the project's oldest
+unresolved thread that is not a card's (sorted by `created`, then id), or else picks the id `lead`; the file is all it
+creates (the thread's own journal appears with its first event). Later calls only read. Text prints the id; `--json`
+prints `{"project": "app", "thread": "lead", "created": true}` (`created` is false when the file already existed).
+The owner and an agent may call it; it is on the remote allow-list. Exit 1 for an unknown project, 2 for bad arguments.
+
+- `squad tell` also appends a `message` event with `"tell": "<inbox file name>"` (actor the caller, text the line) to the
+  lead chat, but only when `<project>/lead-thread` exists; its output is unchanged, and without the file it works as before.
+- A lead or coordinator may not resolve the lead chat (`squad: resolve: the lead chat stays open`, exit 1); the owner may.
+  `post <p> -` from a lead refuses with a FIX line that names the lead chat id (or says to run `squad lead-chat <p>`).
+- Any thread named in the file is a known thread, so `post`, `history` and `ask --thread` accept it before its first event.
+
 ### `squad queue [--json]`: the owner's decision queue
 
 The things waiting for the owner across all projects: merge requests to approve, reviews, rule proposals, stuck cards,
@@ -544,7 +562,10 @@ usage line, not 2.
 
 ### `squad history <project> <thread> [--since <n>] [--json]`
 
-The events of one thread. `<thread>` is a thread id or a card key (a card's own thread). Read only, allowed for an
+The events of one thread. `<thread>` is a thread id or a card key (a card's own thread). A thread id is lowercase letters, digits and `-`;
+an older squad also named a thread after a tell file stamp (`20261210T110339-16776`), and such an id with capitals is
+known when `<p>/threads/<id>.events.jsonl` is exactly one of the folder's file names (the same rule for `post`, `read`,
+`react`, `resolve` and `ask --thread`). Read only, allowed for an
 agent caller, forwarded in remote mode, so an agent on a paired device can read the server's threads. Every text value
 in the output is scrubbed of secrets, not only `text`. `--json` prints one line:
 
@@ -590,6 +611,10 @@ string per member told (`<name>: <inbox file>`, or `<name>: not woken: <why>`); 
   your decision; a reply that reworks it is not supported by this binary`); a free
   channel's own thread session (`a free channel's thread session is not supported by this binary`, when no member is
   named and the channel has no responder).
+- A lead or coordinator may not open a thread: `-` from one exits 1 before anything is written, with
+  `ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.`,
+  a `FIX:` line (post in the thread the task named, or `squad ask <p> <question> --thread <thread> --option ...`) and
+  a `REF:` line. The owner, workers and other callers keep `-`.
 - Files: appends to the thread's journal; attachments go to `<project>/threads/<thread>/<name>`; `woke` files go to the
   lead's `inbox/`. A post to a resolved thread appends a `reopen` event first.
 
@@ -644,11 +669,14 @@ A message squad posts for the owner at a time. `<when>` is `in <n>m|h|d`, `every
   `every` is the repeat in seconds or null; `next` the next time it fires.
 - Any other action: exit 1, `usage: bin/squad schedule <project> add <when> <text> | list | rm <id>`; a bad `<when>`:
   `a schedule is `every <n>m|h|d [HH:MM] <text>`, `in <n>m|h|d <text>` or `at <HH:MM|YYYY-MM-DD[THH:MM]> <text>``.
+- `--thread <t>` (a known thread) stores `thread` in the entry, and the message lands there when it fires. A lead or
+  coordinator must give it: without one `add` exits 1 with the `ERROR [squad-lead-thread]` message (as `post -`), and
+  an unknown thread exits 1 with `squad: no thread <t> in #<p>`. The owner may omit it.
 - Write: `<project>/schedules.json`, `{"items": [entry]}`. When one fires, a message lands in a thread of the project.
 
 ## Asks and decisions
 
-### `squad ask <project> <question...> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]`
+### `squad ask <project> <question...> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]`
 
 A lead (or a script) asks the owner something. The app does not call it; it shows the result in `needs-you`. Prints the
 ask line and exits 0:
@@ -673,7 +701,22 @@ Its shape is fixed, so the app shows buttons: `card` is the card's key, `questio
 Any other answer text counts as `No` and is kept in the card's reason. The line has `"kind": "permission"`, and
 `squad answer` on it from an agent exits 1 with `squad: answer: only the owner answers a permission ask; an agent may not`.
 
-Exit 1: `ask: no project <p> or an empty question`, `<flag> needs a value`. Exit 2 with fewer than two words
+`--thread <t>` puts the question in that thread as well. The feed line then carries `"thread": "<t>"` (the field is
+absent without the flag), and one event is appended to the thread after the feed line: type `message`, `actor` the
+caller (`lead-<p>`, `owner`, ...), `text` the question, `mentions: ["owner"]` and
+`ask: {"id": "q1", "options": ["yes", "no"], "default": "yes"}`. An old app shows the text; a new one draws the options as
+buttons and answers with `squad answer <id> <text>`. `squad answer` on such an item also appends a `message` event from
+`owner` to the thread with the answer as `text` and `answers: "<id>"`, but only while the thread still exists (if its
+file is gone the inbox file and the feed line are still written and no thread is recreated). Both first append a
+`reopen` event when the thread is resolved, as `post` does, and write the thread event before the feed line, so a failed
+thread write leaves no feed line.
+
+```json
+{"n": 4, "ts": "2026-12-03T12:00:00Z", "thread": "t1", "actor": "lead-app", "type": "message", "text": "Ship the low one?",
+ "mentions": ["owner"], "ask": {"id": "q1", "options": ["yes", "no"], "default": "yes"}}
+```
+
+Exit 1: `ask: no project <p> or an empty question`, `ask: no thread <t> in #<p>` (nothing is written), `<flag> needs a value`. Exit 2 with fewer than two words
 (`usage: squad ask <project> <question> ...`). Write: appends to `needs-you.jsonl`.
 
 ### `squad answer <feed-id> <text...> [--via cli|cockpit|chief]`
@@ -689,7 +732,8 @@ surface recorded.
 - Exit codes: 0 done; 1 `answer: <id> is already answered` or `answer: no feed item <id>`; 2 an empty text
   (`usage: squad answer <feed-id> <text> [--via cli|cockpit|chief]`) or a `--via` outside the three
   (`answer: --via is cli, cockpit or chief`).
-- Write: appends a status line to `needs-you.jsonl` (the ask leaves `squad needs-you`), and writes the inbox file.
+- Write: appends a status line to `needs-you.jsonl` (the ask leaves `squad needs-you`), and writes the inbox file. When
+  the ask has a `thread`, it also appends the owner's `message` event with `answers: "<id>"` to that thread.
 
 ### `squad decide <id> approve|reject|rework|defer [<feedback...>] [--request-id <key>]`
 
@@ -811,7 +855,7 @@ JSON event per line, appended), and `.claude/squad/<lead project>/inbox/` (one f
 The chief answers questions from squad's state and proposes messages to leads. It never messages a lead on its own:
 an app shows each draft and sends it only when the owner says so.
 
-### `squad chief ask <text> [--json]`
+### `squad chief ask <text> [--attach <file>]... [--json]`
 
 `<text>` is the question; several words are joined by one space. The command builds a read-only digest of squad,
 runs one agent and stores the turn. The agent gets the digest in its prompt and no tools: `claude -p --permission-mode plan --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --disable-slash-commands --setting-sources "" --no-session-persistence`, from a new empty temporary folder with an unguessable name and mode 0700 (flags taken from `claude --help`, `--bare` is
@@ -833,7 +877,19 @@ agent proposed them, and `turn` the id of this question and answer. A reply that
 `dropped draft for <project>: <reason>` for each. The plain form drops terminal control characters; `--json` keeps the text as is. Without `--json` it prints the
 answer, then each draft with the line to send it.
 
-Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, or a project named `chief` exists (message on stderr); 2 no question.
+`--attach <path>` (or `--attach=<path>`, repeatable) gives the chief a text file: the agent has no tools, so squad puts
+the file's text in the prompt after the question, one block per file named by its file name only. All files are checked
+before the agent starts, and a failed check exits 1 with one stderr line and runs no agent: `squad: chief: no file <path>`;
+`squad: chief: <name> is not text; the chief reads text only` (not valid UTF-8); `squad: chief: <name> holds control
+characters; attach plain text` (any control character except line feed and tab); `squad: chief: <name> is over 64 KB; attach
+the part that matters` (64 KB each); `squad: chief: <name> takes the files over 200 KB in all; attach less` (200 KB in all);
+`squad: chief: <name> holds a secret (<kinds>); attach it without the value`. `--attach` with no value, or on another
+`chief` subcommand, exits 2 with the usage line. The stored turn keeps the question as typed and, only when files were
+attached, `"attachments": [{"name": "notes.txt", "bytes": 21}]`; `squad chief history --json` returns it as stored. A
+local file cannot travel over ssh, so in remote mode the client refuses `--attach` with the same message as `post --attach`
+(use `squad --local chief ask ...` on the server's machine).
+
+Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, a project named `chief` exists, or an attachment is refused (message on stderr); 2 no question.
 It writes no lead's inbox or thread.
 
 ### `squad chief history [--since <n>] [--json]`
@@ -845,7 +901,7 @@ the files). Every text value in the output is scrubbed of secrets. It works when
 prints one line:
 
 ```json
-{"turns": [{"id": "t2", "ts": "2026-12-11T12:05:00Z", "question": "what next?", "answer": "Ship the export next.", "drafts": ["d1"], "kind": "ask"}],
+{"turns": [{"id": "t2", "ts": "2026-12-11T12:05:00Z", "kind": "ask", "question": "what next?", "attachments": [{"name": "notes.txt", "bytes": 21}], "answer": "Ship the export next.", "drafts": ["d1"]}],
  "drafts": [{"id": "d1", "project": "app", "text": "Ship the export next.", "created_at": "2026-12-11T12:05:00Z", "status": "draft"}],
  "last": 2}
 ```
@@ -1162,6 +1218,7 @@ refused, so the server never reads a file the client named.
 |---|---|
 | `status` | none |
 | `snapshot` | none |
+| `lead-chat` | none |
 | `needs-you` | none |
 | `show` | none |
 | `sources` | none |

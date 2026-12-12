@@ -466,8 +466,10 @@ pub fn snapshot<S: Store, C: Clock>(
             continue;
         }
         let status = e.status(&p, forge, asleep_lead(e, &p, &listed, &known))?;
+        let lead_thread = e.lead_thread_peek(&p).map_or(Value::Null, Value::Str);
         projects.push(Value::Obj(vec![
             ("project".into(), Value::str(&p)),
+            ("lead_thread".into(), lead_thread),
             ("status".into(), status),
             ("cards".into(), Value::Arr(e.cards_list(&p))),
             ("queue".into(), Value::Arr(e.queue_in_order(&p))),

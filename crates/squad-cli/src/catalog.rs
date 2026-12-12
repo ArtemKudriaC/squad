@@ -13,6 +13,11 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "--json",
         "Every project, lead, card, queue, ask and thread head in one call",
     ),
+    (
+        "lead-chat",
+        "<project> [--json]",
+        "The id of the project's lead chat thread; the first call picks or creates it",
+    ),
     ("queue", "[--json]", "The queue of every project"),
     (
         "queue move",

@@ -68,6 +68,7 @@ fn dispatch(a: Vec<String>) -> ExitCode {
         Some("commands") => commands(),
         Some("card") => card::run(&a),
         Some("status") => status(&a),
+        Some("lead-chat") => lead_chat(&a),
         Some("snapshot") if a.len() == 2 && a[1] == "--json" => snapshot(),
         Some("config") => config(&a),
         Some("show") => show_config(&a),
@@ -112,7 +113,7 @@ fn dispatch(a: Vec<String>) -> ExitCode {
         Some(cmd) if api::ROUTED.contains(&cmd) => routed(&a),
         _ => {
             eprintln!(
-                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> [--json] | squad history <project> <thread> [--since <n>] [--json] | squad telemetry <project> [--last <n>] | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad snapshot --json | squad devices [--json] | squad devices add <name> <public key> | squad devices rm <name> | squad pair <name> [--json] | squad remote [--json] | squad remote-serve --device <name>"
+                "usage: squad lease <project> <key> | squad record <project> <key> [--dispatch <id> --attempt <n>] [--status <s>[,<s>...]] --json <fields> | squad run <project> <key>... | squad ship <project> <run> | squad run-info <project> <key> --json | squad harness check <project> [--timeout <seconds>] | squad end <project> <card> <outcome> [reason] | squad tell <project> <text> | squad inbox <project> [--json] | squad history <project> <thread> [--since <n>] [--json] | squad telemetry <project> [--last <n>] | squad watch <project> [--loop] | squad tick <project> [--loop] | squad status [<project>] [--json] | squad config <project> [--json] | squad show <project> --json | squad sources <project> --json | squad intake <project> [--json] [--dry-run] | squad tracker comment <project> <draft-id> [--text-file <f>] [--status in-progress] | squad verdict <project> <task_id> [--also <repo>]... [--captures <dir>] | squad evidence <project> <task_id> [--repo <repo>] | squad setup [--answers <file>] | squad plan | squad apply [--force] | squad doctor [--json] | squad validate <project> | squad plan <project> | squad diff <project> | squad apply <project> | squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>] | squad now <project> [<text> | --clear] | squad needs-you [--json] | squad undo <id> | squad answer <feed-id> <text> [--via cli|cockpit|chief] | squad chief [--once] | squad chief ask <text> [--attach <file>]... [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json] | squad gc [--days <n>] [--apply] | squad update [--check] [--json] [--source <git url>] | squad lead-chat <project> [--json] | squad snapshot --json | squad devices [--json] | squad devices add <name> <public key> | squad devices rm <name> | squad pair <name> [--json] | squad remote [--json] | squad remote-serve --device <name>"
             );
             ExitCode::from(2)
         }
@@ -889,6 +890,34 @@ fn status(a: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn lead_chat(a: &[String]) -> ExitCode {
+    let json = a.len() == 3 && a[2] == "--json";
+    if !(a.len() == 2 || json) || !slug(&a[1], 61) {
+        eprintln!("usage: squad lead-chat <project> [--json]");
+        return ExitCode::from(2);
+    }
+    let (engine, _) = match state_engine() {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let p = &a[1];
+    if !engine.exists(&format!("{p}/SQUAD.md")) {
+        return fail(Exit(format!("squad: no project {p}")));
+    }
+    match engine.lead_thread(p) {
+        Ok((id, created)) if json => {
+            let mut v = Value::Obj(Vec::new());
+            v.set("project", Value::str(p));
+            v.set("thread", Value::str(&id));
+            v.set("created", Value::Bool(created));
+            println!("{}", dumps(&v, None));
+        }
+        Ok((id, _)) => println!("{id}"),
+        Err(e) => return fail(Exit(format!("squad: lead-chat: {e}"))),
+    }
+    ExitCode::SUCCESS
+}
+
 fn snapshot() -> ExitCode {
     let Some(root) = state_root() else {
         return no_root();
@@ -970,6 +999,7 @@ fn ask(a: &[String]) -> ExitCode {
             "--session" => &mut q.session,
             "--default" => &mut q.default,
             "--link" => &mut q.link,
+            "--thread" => &mut q.thread,
             "--option" => {
                 q.options.push(String::new());
                 q.options.last_mut().unwrap()
@@ -985,15 +1015,16 @@ fn ask(a: &[String]) -> ExitCode {
         *slot = v.clone();
     }
     if words.len() < 2 {
-        eprintln!("usage: squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]");
+        eprintln!("usage: squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]");
         return ExitCode::from(2);
     }
     q.project = words[0].to_string();
     q.question = words[1..].join(" ");
-    let (engine, _) = match state_engine() {
+    let (engine, root) = match state_engine() {
         Ok(e) => e,
         Err(code) => return code,
     };
+    q.actor = chief_ask::actor(&root, &root.join(STATE_DIR));
     match engine.ask(&q) {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(Exit(format!("squad: ask: {e}"))),
@@ -1087,10 +1118,21 @@ fn undo(id: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-const CHIEF_USAGE: &str = "usage: squad chief ask <text> [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json]";
+const CHIEF_USAGE: &str = "usage: squad chief ask <text> [--attach <file>]... [--json] | squad chief send <draft-id> [--json] | squad chief goals [<text> | --clear] [--json] | squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json] | squad chief wake [--json] | squad chief status [--json] | squad chief history [--since <n>] [--json]";
 
 fn chief_talk(a: &[String]) -> ExitCode {
     let sub = a[1].as_str();
+    let (a, attach) = match squad_core::chief_talk::split_attach(&a[2..]) {
+        Some((rest, paths)) if sub == "ask" || paths.is_empty() => (
+            a[..2].iter().chain(&rest).cloned().collect::<Vec<_>>(),
+            paths,
+        ),
+        _ => {
+            eprintln!("{CHIEF_USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let a = a.as_slice();
     let flag = |f: &str| a.iter().any(|x| x == f);
     let (json, clear) = (flag("--json"), flag("--clear"));
     let forget = a.iter().position(|x| x == "--forget");
@@ -1166,6 +1208,10 @@ fn chief_talk(a: &[String]) -> ExitCode {
                     ));
                 }
             }
+            let files = match chief_ask::attachments(&attach) {
+                Ok(f) => f,
+                Err(e) => return fail(e),
+            };
             let _wake = if sub == "wake" {
                 match chief_ask::wake_lock(&state) {
                     Ok(Some(l)) => Some(l),
@@ -1187,7 +1233,7 @@ fn chief_talk(a: &[String]) -> ExitCode {
             if sub == "wake" && !goals {
                 eprintln!("squad: chief: no goals set (squad chief goals \"<text>\"); the heartbeat has nothing to compare against");
             }
-            let mut turn = chief_ask::turn(&engine, &root, kind, &question, &cfg);
+            let mut turn = chief_ask::turn(&engine, &root, kind, &question, &files, &cfg);
             if let (Ok(v), "wake") = (&mut turn, sub) {
                 v.set("goals", Value::Bool(goals));
             }

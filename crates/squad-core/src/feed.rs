@@ -19,6 +19,8 @@ pub struct Ask {
     pub default: String,
     pub link: String,
     pub kind: String,
+    pub thread: String,
+    pub actor: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +59,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 format!("no project {} or an empty question", a.project),
             ));
         }
+        if !a.thread.is_empty() && !self.known_thread(&a.project, &a.thread) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no thread {} in #{}", a.thread, a.project),
+            ));
+        }
         let _lock = self.store.lock(FEED)?;
         let n = self
             .feed()?
@@ -78,6 +86,25 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("link", Value::str(&a.link));
         if !a.kind.is_empty() {
             line.set("kind", Value::str(&a.kind));
+        }
+        if !a.thread.is_empty() {
+            line.set("thread", Value::str(&a.thread));
+            let mut offer = obj();
+            offer.set("id", Value::str(text(&line, "id")));
+            offer.set("options", line.get("options").cloned().unwrap_or_else(obj));
+            offer.set("default", Value::str(&a.default));
+            self.reopen_if_resolved(&a.project, &a.thread, &a.actor)?;
+            self.event(
+                &a.project,
+                &a.thread,
+                "message",
+                &a.actor,
+                Value::Str(a.question.trim().to_string()),
+                vec![
+                    ("mentions", Value::Arr(vec![Value::str("owner")])),
+                    ("ask", offer),
+                ],
+            )?;
         }
         self.append_feed(&line)?;
         Ok(line)
@@ -147,6 +174,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .collect();
         let inbox = format!("{p}/inbox/{}-answer-{safe}.md", self.clock.stamp(now));
         self.store.write(&inbox, words.as_bytes())?;
+        let thread = text(item, "thread");
+        if !thread.is_empty() && self.known_thread(p, thread) {
+            self.reopen_if_resolved(p, thread, "owner")?;
+            self.event(
+                p,
+                thread,
+                "message",
+                "owner",
+                Value::str(words),
+                vec![("answers", Value::str(id))],
+            )?;
+        }
         let mut line = obj();
         for (k, s) in [
             ("id", id),

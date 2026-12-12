@@ -1821,6 +1821,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.store
             .write(&format!("{p}/inbox/{name}"), format!("{said}\n").as_bytes())?;
         let rel = ops.shown(&format!("{p}/inbox/{name}"));
+        if let Some(thread) = self.lead_file(p) {
+            let who = ops.actor();
+            self.reopen_if_resolved(p, &thread, &who)?;
+            self.event(
+                p,
+                &thread,
+                "message",
+                &who,
+                Value::str(said),
+                vec![("tell", Value::str(&name))],
+            )?;
+        }
         // ponytail: an agent's tell never counts as the owner's words; the owner's turn in its transcript is not read.
         if !ops.agent() {
             let row = Value::Obj(vec![
@@ -2999,6 +3011,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if !crate::result::finished(w) || !slug(key, 81) {
             return Ok(());
         }
+        let card = format!("{p}/cards/{key}");
+        if !self.exists(&format!("{card}.md")) && !self.exists(&format!("{card}.events.jsonl")) {
+            return Ok(());
+        }
         let events = self.events(p, key);
         if crate::result::label_of(w, &events).is_some() {
             return Ok(());
@@ -3264,14 +3280,40 @@ impl<S: Store, C: Clock> Engine<S, C> {
                     ("removed".into(), Value::str(id)),
                 ]))
             }
-            ("add", _) => self.schedule_add(p, &args.join(" "), ops),
+            ("add", _) => self.schedule_add(p, args, ops),
             _ => Err(Exit(
                 "usage: bin/squad schedule <project> add <when> <text> | list | rm <id>".into(),
             )),
         }
     }
 
-    fn schedule_add(&self, p: &str, spec: &str, ops: &dyn Ops) -> Result<Value, Exit> {
+    fn schedule_add(&self, p: &str, args: &[String], ops: &dyn Ops) -> Result<Value, Exit> {
+        let mut words = Vec::new();
+        let mut thread = String::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if a == "--thread" {
+                let Some(t) = it.next() else {
+                    return Err(Exit("squad: --thread needs a value".into()));
+                };
+                thread = t.clone();
+            } else {
+                words.push(a.as_str());
+            }
+        }
+        let spec = words.join(" ");
+        let spec = spec.as_str();
+        let who = ops.actor();
+        let lead = matches!(who.split('-').next(), Some("lead" | "coordinator"));
+        if lead && thread.is_empty() {
+            return Err(crate::board::lead_thread(
+                ops,
+                "squad schedule <p> add <when> <text> --thread <thread> in the thread the task named.",
+            ));
+        }
+        if !thread.is_empty() && !self.known_thread(p, &thread) {
+            return Err(Exit(format!("squad: no thread {thread} in #{p}")));
+        }
         let bad = || {
             Exit(
                 "squad: a schedule is `every <n>m|h|d [HH:MM] <text>`, `in <n>m|h|d <text>` or \
@@ -3350,7 +3392,14 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 every.map_or(Value::Null, |e| Value::int(e as i64)),
             ),
             ("next".into(), Value::Str(iso(first))),
-            ("thread".into(), Value::Null),
+            (
+                "thread".into(),
+                if thread.is_empty() {
+                    Value::Null
+                } else {
+                    Value::Str(thread)
+                },
+            ),
             ("remind".into(), Value::Bool(false)),
         ]);
         self.locked(&format!("{p}/schedules.json"), |s| {
