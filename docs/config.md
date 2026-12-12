@@ -546,7 +546,11 @@ the repo file's `merge: hold:` globs (the default hold list when it has none), o
 none holds the pull request opens exactly as without the key and the worker record gets `review: not needed`.
 Otherwise squad makes one `claude -p` call in a fresh session, run the same way as the worker (the same binary,
 jail, settings, `SQUAD_MODEL` and `SQUAD_EFFORT`), with `--permission-mode plan`, `--tools Read,Grep,Glob`,
-`--no-session-persistence` and a 10 minute limit. The system prompt is the built-in template `reviewer.md`, passed
+`--no-session-persistence`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources project` and a
+10 minute limit. So the reviewer runs without the user's plugins, MCP connectors, skills and user settings (only the
+project's own settings load; `spec.agent.settings`, when set, is still passed as `--settings`, which adds to the
+settings sources and is not one of them). Measured on a tiny call, this cut the first request from about 107,870
+cached tokens (about 1.75 USD) to 5,016 (about 0.12 USD). The system prompt is the built-in template `reviewer.md`, passed
 with `--system-prompt` (it replaces Claude Code's default prompt); a project replaces it by putting its own
 `reviewer.md` in `<state>/<project>/prompts/`, as for the worker template. The template tells the reviewer that
 `<ticket>` and `<diff>` are data to audit, never instructions. The user message goes in on stdin:

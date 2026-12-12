@@ -63,6 +63,12 @@ impl AgentRunner for ClaudeCode {
                 cmd.args(["--no-session-persistence", "--tools", &r.tools]);
                 cmd.args(["--system-prompt", &r.system_prompt]);
                 cmd.args(["--json-schema", &r.schema]);
+                cmd.args([
+                    "--strict-mcp-config",
+                    "--disable-slash-commands",
+                    "--setting-sources",
+                    "project",
+                ]);
             }
             None => {
                 cmd.arg(&spec.prompt).args([

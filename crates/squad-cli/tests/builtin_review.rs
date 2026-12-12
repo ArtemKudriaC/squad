@@ -39,6 +39,9 @@ fn a_sensitive_path_gets_exactly_one_read_only_review_and_its_findings_reach_the
         "--system-prompt",
         "--json-schema",
         "--no-session-persistence",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--setting-sources project",
     ] {
         assert!(review.contains(flag), "{flag} missing: {review}");
     }
