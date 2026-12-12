@@ -117,7 +117,7 @@ fn assigned(who: &[String], handles: &[&str]) -> bool {
             .any(|h| !h.is_empty() && who.iter().any(|w| w.eq_ignore_ascii_case(h)))
 }
 
-fn secret_value(reference: &str) -> Option<String> {
+pub(crate) fn secret_value(reference: &str) -> Option<String> {
     let v = match reference.split_once(':')? {
         ("env", name) => std::env::var(name).ok()?,
         ("keychain", name) => {

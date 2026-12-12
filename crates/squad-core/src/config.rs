@@ -1,4 +1,4 @@
-use crate::json::Value;
+use crate::json::{parse as parse_json, Value};
 use std::fmt;
 use std::path::Path;
 
@@ -36,6 +36,7 @@ pub struct Agent {
     pub timeout_minutes: f64,
     pub drop_env: Vec<String>,
     pub test_first: bool,
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for Agent {
@@ -46,6 +47,7 @@ impl Default for Agent {
             timeout_minutes: 120.0,
             drop_env: Vec::new(),
             test_first: false,
+            env: Vec::new(),
         }
     }
 }
@@ -989,6 +991,7 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
     };
     let (mut pl, mut own_worker) = (Pipeline::default(), false);
     let (mut quiet_line, mut sources) = (0, None);
+    let mut agent_seen = None;
     for (no, k, v) in spec {
         match k.as_str() {
             "pipeline" => own_worker = pipeline(&mut pl, v, no)?,
@@ -1185,7 +1188,7 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                 }
             }
             "secrets" => cfg.secrets = secrets(v, no)?,
-            "agent" => drop(agent_block(v, no)?),
+            "agent" => agent_seen = Some(agent_block(v, no)?),
             "rust" => {
                 cfg.rust = match bare(v, no, "spec.rust")?.as_str() {
                     "true" => true,
@@ -1194,6 +1197,18 @@ fn squad_sources(yaml: Yaml, text: &str) -> Result<Parsed, ConfigError> {
                 }
             }
             _ => return fail(no, format!("unknown key spec.{k}")),
+        }
+    }
+    if let Some((a, lines)) = &agent_seen {
+        for ((var, secret), no) in a.env.iter().zip(lines) {
+            let at = format!("spec.agent.env.{var}");
+            if !cfg.secrets.iter().any(|(name, _)| name == secret) {
+                let why = format!("{at} is {secret}, not a name in spec.secrets");
+                return fail(*no, why);
+            }
+            if a.drop_env.contains(var) {
+                return fail(*no, format!("{at} is also in spec.agent.dropEnv"));
+            }
         }
     }
     let l = &cfg.limits;
@@ -1247,7 +1262,7 @@ fn jail_key(j: &mut Jail, k: &str, v: Node, no: usize) -> Result<(), ConfigError
 pub fn agent(yaml: Yaml, text: &str) -> Result<Agent, ConfigError> {
     let (_, spec) = resource(checked(yaml, text)?, "Squad")?;
     match spec.into_iter().find(|(_, k, _)| k == "agent") {
-        Some((no, _, v)) => agent_block(v, no),
+        Some((no, _, v)) => agent_block(v, no).map(|(a, _)| a),
         None => Ok(Agent::default()),
     }
 }
@@ -1410,13 +1425,26 @@ pub fn test_files_command(yaml: Yaml, text: &str) -> Result<Option<String>, Conf
     }
 }
 
-fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
+fn env_name(n: &str) -> bool {
+    n.starts_with(|c: char| c.is_ascii_uppercase() || c == '_')
+        && n.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn agent_block(v: Node, no: usize) -> Result<(Agent, Vec<usize>), ConfigError> {
     let mut a = Agent::default();
+    let mut env_lines = Vec::new();
     for (no, k, v) in fields(v, no, "spec.agent")? {
         let at = format!("spec.agent.{k}");
         match k.as_str() {
             "permissionMode" => a.permission_mode = filled(v, no, &at)?,
-            "settings" => a.settings = filled(v, no, &at)?,
+            "settings" => {
+                a.settings = filled(v, no, &at)?;
+                let inline = a.settings.trim_start().starts_with('{');
+                if inline && !matches!(parse_json(a.settings.trim()), Ok(Value::Obj(_))) {
+                    return fail(no, format!("{at} starts with {{ but is not a JSON object"));
+                }
+            }
             "timeoutMinutes" => {
                 let t = bare(v, no, &at)?;
                 let decimal = t.bytes().all(|b| b.is_ascii_digit() || b == b'.');
@@ -1445,10 +1473,27 @@ fn agent_block(v: Node, no: usize) -> Result<Agent, ConfigError> {
                     t => return fail(no, format!("{at} is {t}, not true or false")),
                 }
             }
+            "env" => {
+                for (no, var, v) in fields(v, no, &at)? {
+                    let at = format!("{at}.{var}");
+                    if !env_name(&var) {
+                        let why = format!(
+                            "{at}: {var} is not an environment variable name ([A-Z_][A-Z0-9_]*)"
+                        );
+                        return fail(no, why);
+                    }
+                    if a.env.iter().any(|(have, _)| *have == var) {
+                        return fail(no, format!("{at} is set twice"));
+                    }
+                    let secret = bare(v, no, &at)?;
+                    a.env.push((var, secret));
+                    env_lines.push(no);
+                }
+            }
             _ => return fail(no, format!("unknown key {at}")),
         }
     }
-    Ok(a)
+    Ok((a, env_lines))
 }
 
 fn pipeline(pl: &mut Pipeline, v: Node, no: usize) -> Result<bool, ConfigError> {

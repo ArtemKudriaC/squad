@@ -18,6 +18,7 @@ pub mod builtin;
 pub mod cache;
 pub mod card_prompt;
 pub mod chief_ask;
+pub mod denied;
 pub mod desk;
 pub mod doctor;
 pub mod evidence;

@@ -6,6 +6,7 @@ use crate::{iso, slug, Clock, Engine, Store};
 use std::io;
 
 pub const FEED: &str = "needs-you.jsonl";
+pub const PERMISSION: &str = "permission";
 pub const SURFACES: [&str; 3] = ["cli", "cockpit", "chief"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -17,6 +18,17 @@ pub struct Ask {
     pub options: Vec<String>,
     pub default: String,
     pub link: String,
+    pub kind: String,
+    pub thread: String,
+    pub actor: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AskState {
+    Open,
+    Answered(String),
+    Closed(String),
+    Missing,
 }
 
 fn item(id: String, ts: &str, p: &str, card: &str, question: String) -> Value {
@@ -47,6 +59,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 format!("no project {} or an empty question", a.project),
             ));
         }
+        if !a.thread.is_empty() && !self.known_thread(&a.project, &a.thread) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("no thread {} in #{}", a.thread, a.project),
+            ));
+        }
         let _lock = self.store.lock(FEED)?;
         let n = self
             .feed()?
@@ -66,6 +84,28 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("options", Value::Arr(options));
         line.set("default", Value::str(&a.default));
         line.set("link", Value::str(&a.link));
+        if !a.kind.is_empty() {
+            line.set("kind", Value::str(&a.kind));
+        }
+        if !a.thread.is_empty() {
+            line.set("thread", Value::str(&a.thread));
+            let mut offer = obj();
+            offer.set("id", Value::str(text(&line, "id")));
+            offer.set("options", line.get("options").cloned().unwrap_or_else(obj));
+            offer.set("default", Value::str(&a.default));
+            self.reopen_if_resolved(&a.project, &a.thread, &a.actor)?;
+            self.event(
+                &a.project,
+                &a.thread,
+                "message",
+                &a.actor,
+                Value::Str(a.question.trim().to_string()),
+                vec![
+                    ("mentions", Value::Arr(vec![Value::str("owner")])),
+                    ("ask", offer),
+                ],
+            )?;
+        }
         self.append_feed(&line)?;
         Ok(line)
     }
@@ -79,6 +119,16 @@ impl<S: Store, C: Clock> Engine<S, C> {
     }
 
     pub fn answer(&self, id: &str, words: &str, surface: &str) -> Result<Value, Exit> {
+        self.answer_as(id, words, surface, false)
+    }
+
+    pub fn answer_as(
+        &self,
+        id: &str,
+        words: &str,
+        surface: &str,
+        agent: bool,
+    ) -> Result<Value, Exit> {
         let _lock = self.store.lock(FEED)?;
         let groups = match self.needs_you()? {
             Value::Arr(groups) => groups,
@@ -105,6 +155,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 None => format!("squad: answer: no feed item {id}"),
             }));
         };
+        if agent && text(item, "kind") == PERMISSION {
+            return Err(Exit(
+                "squad: answer: only the owner answers a permission ask; an agent may not".into(),
+            ));
+        }
         let (p, card) = (text(item, "project"), text(item, "card"));
         let now = self.clock.now();
         let safe: String = id
@@ -119,6 +174,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .collect();
         let inbox = format!("{p}/inbox/{}-answer-{safe}.md", self.clock.stamp(now));
         self.store.write(&inbox, words.as_bytes())?;
+        let thread = text(item, "thread");
+        if !thread.is_empty() && self.known_thread(p, thread) {
+            self.reopen_if_resolved(p, thread, "owner")?;
+            self.event(
+                p,
+                thread,
+                "message",
+                "owner",
+                Value::str(words),
+                vec![("answers", Value::str(id))],
+            )?;
+        }
         let mut line = obj();
         for (k, s) in [
             ("id", id),
@@ -134,6 +201,27 @@ impl<S: Store, C: Clock> Engine<S, C> {
         self.append_feed(&line)?;
         line.set("inbox", Value::Str(inbox));
         Ok(line)
+    }
+
+    pub fn ask_state(&self, id: &str) -> io::Result<AskState> {
+        let lines = self.feed()?;
+        if !lines
+            .iter()
+            .any(|l| text(l, "id") == id && l.get("question").is_some())
+        {
+            return Ok(AskState::Missing);
+        }
+        let closed = lines
+            .iter()
+            .rev()
+            .find(|l| text(l, "id") == id && l.get("status").is_some());
+        Ok(
+            match closed.map(|l| (text(l, "status"), text(l, "answer"))) {
+                None | Some(("open", _)) => AskState::Open,
+                Some(("answered", said)) => AskState::Answered(said.to_string()),
+                Some((other, _)) => AskState::Closed(other.to_string()),
+            },
+        )
     }
 
     pub(crate) fn feed(&self) -> io::Result<Vec<Value>> {

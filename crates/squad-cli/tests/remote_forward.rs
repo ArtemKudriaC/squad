@@ -315,6 +315,18 @@ fn an_attach_path_is_refused_on_this_machine_and_nothing_is_sent() {
 }
 
 #[test]
+fn a_chief_ask_attach_is_refused_on_this_machine_like_a_post_attach() {
+    let h = lab("chief-attach");
+    let o = squad(&h, &["chief", "ask", "see this", "--attach", "/tmp/x.txt"]);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(text(&o.stdout), "");
+    let e = text(&o.stderr);
+    assert!(e.contains("--attach") && e.contains("squad --local"), "{e}");
+    assert_eq!(e.matches('\n').count(), 1, "{e}");
+    assert_eq!(calls(&h), 0);
+}
+
+#[test]
 fn local_skips_the_forward() {
     let h = lab("local");
     let o = squad(&h, &["--local", "status", "--json"]);

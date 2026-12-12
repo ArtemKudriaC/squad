@@ -247,3 +247,14 @@ fn the_end_verb_outcome_and_the_status_stay_as_they_were() {
     }
     assert_eq!(s(&after, "outcome_label"), "blocked");
 }
+
+#[test]
+fn a_finished_worker_with_no_card_gets_no_label_and_no_thread() {
+    let c = case("nocard", &fixtures().join("done"), record_of("done"));
+    let sd = c.squad_dir();
+    fs::remove_file(sd.join(format!("cards/{}.md", c.key))).unwrap();
+    let _ = fs::remove_file(sd.join(format!("cards/{}.events.jsonl", c.key)));
+    c.run(&["watch", "p"]);
+    assert!(!sd.join(format!("threads/{}.events.jsonl", c.key)).exists());
+    assert!(!sd.join("threads").exists());
+}

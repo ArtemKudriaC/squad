@@ -193,6 +193,74 @@ impl<S: Store, C: Clock> Engine<S, C> {
         slug(k, 81) && self.exists(&format!("{p}/cards/{k}.md"))
     }
 
+    pub(crate) fn lead_file(&self, p: &str) -> Option<String> {
+        let raw = self.store.read(&format!("{p}/lead-thread")).ok()?;
+        let id = String::from_utf8_lossy(&raw).trim().to_string();
+        let b = id.as_bytes();
+        let plain = !b.is_empty()
+            && b.len() <= 81
+            && b[0].is_ascii_alphanumeric()
+            && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-');
+        plain.then_some(id)
+    }
+
+    fn adoptable(&self, p: &str) -> Option<String> {
+        let mut rows: Vec<(String, String)> = self
+            .thread_rows(p)
+            .ok()?
+            .iter()
+            .filter(|r| !r.get("card").is_some_and(Value::truthy))
+            .filter(|r| !r.get("resolved").is_some_and(Value::truthy))
+            .map(|r| (text(r, "created").to_string(), text(r, "id").to_string()))
+            .collect();
+        rows.sort();
+        rows.into_iter().next().map(|(_, id)| id)
+    }
+
+    pub fn lead_thread_peek(&self, p: &str) -> Option<String> {
+        self.lead_file(p).or_else(|| self.adoptable(p))
+    }
+
+    pub fn lead_thread(&self, p: &str) -> io::Result<(String, bool)> {
+        if let Some(id) = self.lead_file(p) {
+            return Ok((id, false));
+        }
+        let _lock = self.store.lock(&format!("{p}/lead-thread"))?;
+        if let Some(id) = self.lead_file(p) {
+            return Ok((id, false));
+        }
+        let id = self.adoptable(p).unwrap_or_else(|| "lead".to_string());
+        self.store
+            .write(&format!("{p}/lead-thread"), format!("{id}\n").as_bytes())?;
+        Ok((id, true))
+    }
+
+    pub fn known_thread(&self, p: &str, t: &str) -> bool {
+        if self.lead_file(p).as_deref() == Some(t) {
+            return true;
+        }
+        if slug(t, 81) {
+            return self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md"));
+        }
+        let b = t.as_bytes();
+        let plain = !b.is_empty()
+            && b.len() <= 81
+            && b[0].is_ascii_alphanumeric()
+            && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-');
+        plain
+            && self
+                .store
+                .list(&format!("{p}/threads"))
+                .is_ok_and(|names| names.iter().any(|n| *n == format!("{t}.events.jsonl")))
+    }
+
+    pub fn reopen_if_resolved(&self, p: &str, t: &str, who: &str) -> io::Result<()> {
+        if resolved(&self.events(p, t)) {
+            self.event(p, t, "reopen", who, Value::Null, Vec::new())?;
+        }
+        Ok(())
+    }
+
     pub fn journal(&self, p: &str, t: &str) -> String {
         let t = self.thread(p, t);
         let card = format!("{p}/cards/{t}");

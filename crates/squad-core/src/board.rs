@@ -150,6 +150,13 @@ fn with_project(p: &str, ev: Value) -> Value {
     Value::Obj(out)
 }
 
+pub(crate) fn lead_thread(ops: &dyn Ops, fix: &str) -> Exit {
+    Exit(format!(
+        "ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.\nFIX: {fix}\nREF: {}",
+        ops.head_ref()
+    ))
+}
+
 fn strs(v: Option<&Value>) -> Vec<String> {
     match v {
         Some(Value::Arr(a)) => a
@@ -180,9 +187,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             let at = self.clock.stamp(self.clock.now()).replacen('T', "-", 1);
             return Ok(format!("t-{at}-{}", ops.hex4()));
         }
-        let known = slug(t, 81)
-            && (self.exists(&self.journal(p, t)) || self.exists(&format!("{p}/cards/{t}.md")));
-        if !known {
+        if !self.known_thread(p, t) {
             let hint = if new { "; `-` opens a new one" } else { "" };
             return Err(Exit(format!("squad: no thread {t} in #{p}{hint}")));
         }
@@ -586,6 +591,16 @@ impl<S: Store, C: Clock> Engine<S, C> {
             return Err(Exit(POST_USAGE.into()));
         }
         let role = who.split('-').next().unwrap_or("");
+        if t == "-" && matches!(role, "lead" | "coordinator") {
+            let to = match self.lead_file(p) {
+                Some(id) => format!("answer the owner in the lead chat: squad post <p> {id} \"<text>\""),
+                None => "find the lead chat with squad lead-chat <p>, then answer the owner there: squad post <p> <lead chat> \"<text>\"".to_string(),
+            };
+            return Err(lead_thread(
+                ops,
+                &format!("{to}; a card's talk goes in the card's thread; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>."),
+            ));
+        }
         if matches!(role, "lead" | "coordinator")
             && said.chars().count() > 140
             && !opens_with_state(&said)
@@ -632,9 +647,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             )));
         }
         let files = self.attachments(p, &t, &attach, ops)?;
-        if resolved(&self.events(p, &t)) {
-            self.event(p, &t, "reopen", &who, Value::Null, Vec::new())?;
-        }
+        self.reopen_if_resolved(p, &t, &who)?;
         let data = vec![
             ("mentions", list(&named)),
             ("attachments", Value::Arr(files)),
@@ -766,6 +779,12 @@ impl<S: Store, C: Clock> Engine<S, C> {
     pub fn resolve(&self, p: &str, t: &str, ops: &dyn Ops) -> Result<Value, Exit> {
         self.need_project(p)?;
         let t = self.thread_arg(p, t, false, ops)?;
+        let role = ops.actor();
+        if matches!(role.split('-').next(), Some("lead" | "coordinator"))
+            && self.lead_file(p).as_deref() == Some(t.as_str())
+        {
+            return Err(Exit("squad: resolve: the lead chat stays open".into()));
+        }
         if self.is_card(p, &t) {
             return Err(Exit(format!(
                 "squad: {t} is a card's thread; it ends with an outcome: bin/squad end {p} {t} \

@@ -23,6 +23,7 @@ const fn plain(words: &'static [&'static str]) -> Allowed {
 pub const ALLOWED: &[Allowed] = &[
     plain(&["status"]),
     plain(&["snapshot"]),
+    plain(&["lead-chat"]),
     plain(&["needs-you"]),
     plain(&["show"]),
     plain(&["sources"]),
@@ -60,7 +61,10 @@ pub const ALLOWED: &[Allowed] = &[
     plain(&["start"]),
     plain(&["stop"]),
     plain(&["model"]),
-    plain(&["chief", "ask"]),
+    Allowed {
+        words: &["chief", "ask"],
+        paths: &[("--attach", false)],
+    },
     plain(&["chief", "send"]),
     plain(&["chief", "goals"]),
     plain(&["chief", "memory"]),

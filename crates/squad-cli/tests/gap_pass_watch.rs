@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const PYTHON_ADD_EVERY: &str = "{\n \"id\": \"s-1796299200-HEX4\",\n \"spec\": \"every 1d 09:30 standup @lead-app\",\n \"text\": \"standup @lead-app\",\n \"actor\": \"owner\",\n \"every\": 86400,\n \"next\": \"2026-12-04T09:30:00Z\",\n \"thread\": null,\n \"remind\": false\n}\n";
 const PYTHON_ADD_IN: &str = "{\n \"id\": \"s-1796299200-HEX4\",\n \"spec\": \"in 2h check ci\",\n \"text\": \"check ci\",\n \"actor\": \"owner\",\n \"every\": null,\n \"next\": \"2026-12-03T14:00:00Z\",\n \"thread\": null,\n \"remind\": false\n}\n";
-const PYTHON_ADD_AT: &str = "{\n \"id\": \"s-1796299200-HEX4\",\n \"spec\": \"at 2026-12-24T10:00 gifts\",\n \"text\": \"gifts\",\n \"actor\": \"lead-app\",\n \"every\": null,\n \"next\": \"2026-12-24T10:00:00Z\",\n \"thread\": null,\n \"remind\": false\n}\n";
+const PYTHON_ADD_AT: &str = "{\n \"id\": \"s-1796299200-HEX4\",\n \"spec\": \"at 2026-12-24T10:00 gifts\",\n \"text\": \"gifts\",\n \"actor\": \"lead-app\",\n \"every\": null,\n \"next\": \"2026-12-24T10:00:00Z\",\n \"thread\": \"t1\",\n \"remind\": false\n}\n";
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("squad-gapw-{}-{name}", std::process::id()));
@@ -113,7 +113,7 @@ fn schedule_add_prints_what_bin_squad_printed_but_its_random_id() {
         ),
         (&["add", "in", "2h", "check", "ci"], &[], PYTHON_ADD_IN),
         (
-            &["add", "at", "2026-12-24T10:00", "gifts"],
+            &["add", "at", "2026-12-24T10:00", "gifts", "--thread", "t1"],
             &[
                 (
                     "CLAUDE_CODE_SESSION_ID",
@@ -132,6 +132,7 @@ fn schedule_add_prints_what_bin_squad_printed_but_its_random_id() {
             "# squad: app\n\nrepos: app\n",
         );
         put(&root, ".claude/squad/app/watch.pid", "1\n");
+        put(&root, ".claude/squad/app/threads/t1.events.jsonl", "{}\n");
         let mut env = env.to_vec();
         env.push(("SQUAD_NOW", "2026-12-03T12:00:00Z"));
         let o = squad(&root, &[&["schedule", "app"], args].concat(), &env);

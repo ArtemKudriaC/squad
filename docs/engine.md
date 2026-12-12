@@ -137,12 +137,18 @@ threads yet, so Cockpit reads them as absent until those cards land.
 Every lead writes its owner questions to one file, `needs-you.jsonl` in the state root. The owner, Agent Cockpit and
 the chief read it there. No daemon or chief has to run: `squad needs-you` reads the files.
 
-`squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>]`
+`squad ask <project> <question> [--card <key>] [--session <id>] [--option <text>]... [--default <text>] [--link <url>] [--thread <thread>]`
 appends one line under `needs-you.jsonl.lock` and prints it:
 `{"id", "ts", "project", "card", "session", "question", "options", "default", "link", "status": "open"}`.
 The id is `q<n>`, one more than the highest `q` id in the file; it never changes. An unknown project or an empty
 question exits 1 and writes nothing, as does a flag with no value. A last line with no newline (a crash mid-write) gets one first, so the new line
 stays whole.
+
+`--thread <t>` names a known thread (the rule under `squad history`): the line gets `"thread": "<t>"` (only then), and
+after it one `message` event goes into the thread from the caller (`Ops::actor()`), with `mentions: ["owner"]` and
+`ask: {"id", "options", "default"}` so an app can draw buttons. An unknown thread exits 1 with `squad: ask: no thread <t>
+in #<p>` and writes nothing. `squad answer` on that item appends the owner's answer to the thread as a `message` with
+`answers: "<id>"`.
 
 A status change is a new line with the same id and a `status` (`answered`, `resolved`); the last line per id sets it.
 So a closed question drops out of the list and stays in the file. `squad answer` writes the `answered` line.
@@ -227,7 +233,7 @@ write the feed files without it, and a lead that asks gets its line at once.
 
 ### The chief conversation
 
-`squad chief ask <text> [--json]` answers a question from squad's state. It builds a read-only digest (status, queue,
+`squad chief ask <text> [--attach <file>]... [--json]` answers a question from squad's state. It builds a read-only digest (status, queue,
 needs-you, the three newest threads of each lead, as the matching commands print them, cut at 60000 characters), adds
 the last four turns (`chief/conversation.jsonl`) and the question, and runs one agent with that prompt on stdin:
 `SQUAD_CLAUDE` (default `claude`) as `-p --permission-mode plan --tools "" --strict-mcp-config --mcp-config
@@ -238,7 +244,7 @@ MCP server, skill, slash command or settings file. These flags come from `claude
 a stub agent. `--bare` (which would also skip CLAUDE.md discovery) is not used: it reads no OAuth or keychain login, only
 `ANTHROPIC_API_KEY`, so it would break an owner who signs in with a subscription; the empty folder and
 `--setting-sources ""` are what keep project memory out. It runs in its own process group, which is killed at the timeout (`spec.chief.timeoutSeconds`, default 300) and after it exits, and the read of its output waits at most 2 s more.
-squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
+`--attach <path>` puts a local text file in the prompt after the question (the agent has no tool to open it): each file must exist, be UTF-8, hold no secret (`secrets::secret_kinds`) and be at most 64 KB, 200 KB in all, checked before the agent starts (`chief_ask::attachments`); the turn stores `attachments: [{name, bytes}]` only when there are files, and the remote allow-list refuses the flag like `post --attach`. squad-core only writes the prompt (`chief_talk::prompt`) and reads the reply (`chief_talk::parse_reply`); the launch is
 `squad_adapters::chief_ask`. The reply should be `{"answer": str, "drafts": [{"project": str, "text": str}]}`; any
 other text is the answer, with no drafts, and a non-string `answer` becomes `(the agent's reply had no text answer)`.
 A reply keeps at most 5 drafts (the rest are dropped), each text cut at 2000 characters, and the answer is cut at
@@ -880,6 +886,15 @@ the `Text` (`agent::limit_hit`, `agent::limit_until`), so the port carries no li
 `bin/drain` (`launch`, `worker_env`, `LIMIT`, `limit_reset_until`, `cost`) without its plugin flags, token cap
 or transcript-based "before any work" test: here no work means the worktree is as it was before claude started.
 
+Two more things happen around the call. The secrets named in `spec.agent.env` are resolved at the start and set in
+the agent's environment only; after the agent exits every occurrence of their values in `claude.log` becomes
+`[secret removed]` (`ClaudeCode.env`, `ClaudeCode.notes`). And the worker reads `permission_denials` from the final
+JSON in the log (`squad_adapters::denied`): a denial that is not yet allowed becomes one owner ask on the card
+(`Engine::ask`, options `Allow once`, `Always for this project`, `No`), the record turns `queued` with `hold: ask` and
+`ask: <id>`, `ask_rules` and `ask_lines` (session and worktree kept; the worker never reads a rule back from the run folder), and the tick holds it with the blocker `ask` while `Engine::ask_state(<id>)`
+is `Open`. Once the ask is answered the tick starts the card as for any retry, and `squad work` reads the answer from
+the feed before it resumes the session, or ends the card `failed` on `No`. config.md has the rules and files.
+
 ### The worker jail
 
 On Linux `squad work` starts the agent under bubblewrap (`bwrap`), built by `squad_adapters::jail` (macOS: below). The whole
@@ -1060,7 +1075,17 @@ scrub is `secrets::scrub`, shared with intake.
 
 `squad lead-live <p> [--json]` prints the lead's current turn (tool steps and the reply so far) from the tail of its
 Claude Code transcript, read only; it lives in `crates/squad-adapters/src/live.rs` and finds the file with
-`lead::transcript_path`.
+`lead::transcript_exact`.
+
+`squad lead-chat <p> [--json]` (`journal.rs`: `lead_thread`, `lead_thread_peek`) names the project's lead chat in
+`<p>/lead-thread`: the oldest unresolved non-card thread (by `created`, then id) or `lead`, written once under the file's
+lock; it is the only writer. `squad tell` appends a `message` event with `tell: <inbox name>` to that thread only when the
+file exists, a lead or coordinator cannot resolve it, and `squad snapshot --json` reports the id without writing.
+
+A thread id is known when it is a lowercase slug with a journal or card, or when it is made of ASCII letters, digits
+and `-` (an old tell-stamp name such as `20261210T110339-16776`) and `<p>/threads/<id>.events.jsonl` is exactly one of the
+names the folder lists (`Engine::known_thread`). A lead or coordinator cannot open a thread with `squad post <p> -`: only
+the owner or the chief opens a topic (`squad-lead-thread`).
 
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
 `queue --json`, `decide`,
