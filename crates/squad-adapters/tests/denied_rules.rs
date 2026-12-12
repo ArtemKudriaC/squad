@@ -1,20 +1,11 @@
 use squad_adapters::agent::scrubbed;
 use squad_adapters::denied::{answer, fit, from_log, question, Answer};
-use std::fs;
-use std::path::PathBuf;
-
-fn wt() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("squad-denied-rules-{}", std::process::id()));
-    fs::create_dir_all(d.join("scripts")).unwrap();
-    fs::write(d.join("scripts/ok.py"), "print(1)\n").unwrap();
-    d
-}
 
 fn found(tool: &str, input: &str) -> Vec<(String, String)> {
     let log = format!(
         "{{\"permission_denials\":[{{\"tool_name\":\"{tool}\",\"tool_use_id\":\"x\",\"tool_input\":{input}}}]}}"
     );
-    from_log(&log, "app", &wt())
+    from_log(&log, "app")
         .into_iter()
         .map(|d| (d.rule, d.line))
         .collect()
@@ -33,23 +24,36 @@ fn rule(r: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_plain_command_keeps_a_prefix_rule_shown_as_the_rule_itself() {
-    assert_eq!(bash("ls -la src"), rule("Bash(ls:*)"));
-    assert_eq!(bash("npm run build"), rule("Bash(npm run:*)"));
-    assert_eq!(bash("git status --short"), rule("Bash(git status:*)"));
-    assert_eq!(bash("cargo test -p x"), rule("Bash(cargo test:*)"));
-    assert_eq!(
-        bash("python -m pytest -q"),
-        rule("Bash(python -m pytest:*)")
-    );
-    assert_eq!(
-        bash(".venv/bin/python -m pytest tests"),
-        rule("Bash(.venv/bin/python -m pytest:*)")
-    );
-    assert_eq!(
-        bash("python scripts/ok.py --x"),
-        rule("Bash(python scripts/ok.py:*)")
-    );
+fn only_listed_commands_keep_a_prefix_rule_shown_as_the_rule_itself() {
+    for (cmd, prefix) in [
+        ("ls -la src", "ls"),
+        ("cat a.txt", "cat"),
+        ("grep -rn x .", "grep"),
+        ("rg x", "rg"),
+        ("echo hi", "echo"),
+        ("test -f x", "test"),
+        ("stat x", "stat"),
+        ("git status --short", "git status"),
+        ("git log -n 3", "git log"),
+        ("git rev-parse HEAD", "git rev-parse"),
+        ("npm test", "npm test"),
+        ("pnpm ci", "pnpm ci"),
+        ("yarn install", "yarn install"),
+        ("npm run build -- --x", "npm run build"),
+        ("cargo test -p x", "cargo test"),
+        ("cargo clippy --all", "cargo clippy"),
+        ("go vet ./...", "go vet"),
+        (".venv/bin/pytest -q", ".venv/bin/pytest"),
+        ("../../x/.venv/bin/ruff check .", "../../x/.venv/bin/ruff"),
+        (".venv/bin/lint-imports", ".venv/bin/lint-imports"),
+        ("python -m pytest -q", "python -m pytest"),
+        (".venv/bin/python -m mypy src", ".venv/bin/python -m mypy"),
+        ("python3 -m unittest", "python3 -m unittest"),
+        ("npx vitest run", "npx vitest"),
+        ("npx playwright test --headed", "npx playwright test"),
+    ] {
+        assert_eq!(bash(cmd), rule(&format!("Bash({prefix}:*)")), "{cmd}");
+    }
 }
 
 #[test]
@@ -79,8 +83,33 @@ fn a_command_that_runs_other_code_is_stored_whole_and_shown_whole() {
         "watch ls",
         "git -c core.x=y status",
         "tool -e x",
-        "python script_missing.py",
+        "python script.py",
+        "python -m pip install x",
         "python -m \"x y\"",
+        "setsid ls",
+        "stdbuf -o0 ls",
+        "busybox ls",
+        "parallel ls",
+        "sed -i s/a/b/ f",
+        "tar xf a.tar",
+        "ssh host ls",
+        "curl http://x",
+        "git config user.name x",
+        "git -C other status",
+        "git --version",
+        "git commit -m x",
+        "npm exec foo",
+        "npm run -x",
+        "npm publish",
+        "make -f other.mk",
+        "make",
+        "FOO=1 ls",
+        "cargo run",
+        "go run x.go",
+        "npx playwright install",
+        "unknownthing --x",
+        "../x/.venv/bin/other",
+        "/abs/.venv/bin/pytest",
         "node evil.js",
         "uv run pytest",
         "npx cowsay",
@@ -164,8 +193,8 @@ fn only_what_fits_the_question_is_kept() {
 
 #[test]
 fn a_clean_log_has_none_and_answers_map_to_three_cases() {
-    assert!(from_log("{\"permission_denials\":[]}", "app", &wt()).is_empty());
-    assert!(from_log("not json", "app", &wt()).is_empty());
+    assert!(from_log("{\"permission_denials\":[]}", "app").is_empty());
+    assert!(from_log("not json", "app").is_empty());
     assert_eq!(answer("Allow once"), Answer::Once);
     assert_eq!(answer(" always for this project "), Answer::Always);
     assert_eq!(answer("No"), Answer::No(None));

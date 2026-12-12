@@ -20,6 +20,12 @@ for a in "$@"; do
   if [ "$prev" = "--settings" ]; then cp "$a" "$STUB_LOG/settings.$N"; fi
   prev="$a"
 done
+if [ "$STUB_MODE" = "long" ] && [ "$N" = "1" ]; then
+  c=""; i=0
+  while [ $i -lt 40 ]; do c="${c}xxxxxxxxxx"; i=$((i+1)); done
+  echo "{\"permission_denials\":[{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"sed -i $c\"}}]}"
+  exit 0
+fi
 if [ "$STUB_MODE" = "many" ] && [ "$N" = "1" ]; then
   d=""; i=0
   while [ $i -lt 40 ]; do i=$((i+1)); d="$d{\"tool_name\":\"WebFetch\",\"tool_input\":{\"url\":\"https://host$i.example.com/\"}},"; done
@@ -520,4 +526,30 @@ fn only_the_lines_that_fit_the_question_are_asked_and_stored() {
         assert!(question.contains(host), "{r} is stored but was not shown");
     }
     assert!(!rules.contains(&"WebFetch(domain:host40.example.com)".to_string()));
+}
+
+#[test]
+fn a_single_denial_too_long_to_show_ends_the_card_failed_with_its_start() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("long", "");
+    std::env::set_var("STUB_MODE", "long");
+    start(&fx);
+    assert_eq!(
+        builtin::work(&fx.root, "app", "add-file"),
+        ExitCode::SUCCESS
+    );
+    let w = record(&fx);
+    assert_eq!(s(&w, "status"), "failed", "{w:?}");
+    let why = s(&w, "reason");
+    assert!(
+        why.starts_with("the worker was denied: Allow: Bash(sed -i xxx"),
+        "{why}"
+    );
+    assert_eq!(
+        why.chars().count(),
+        "the worker was denied: ".len() + 200,
+        "{why}"
+    );
+    assert!(feed(&fx).is_empty());
+    assert!(w.get("ask").is_none_or(|a| a == &Value::Null));
 }

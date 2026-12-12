@@ -184,7 +184,10 @@ fn the_tick_holds_a_card_that_waits_for_an_answer_and_resumes_it_when_answered()
         needs.contains("options: Allow once | Always for this project | No (default: No)"),
         "{needs}"
     );
-    assert!(needs.contains("Allow: Bash(npm run:*) in fx"), "{needs}");
+    assert!(
+        needs.contains("Allow: Bash(npm run build:*) in fx"),
+        "{needs}"
+    );
 
     let engine = squad_core::Engine {
         store: squad_adapters::FileStore::new(fx.root.join(".claude/squad")),
@@ -207,5 +210,5 @@ fn the_tick_holds_a_card_that_waits_for_an_answer_and_resumes_it_when_answered()
     assert_eq!(calls.matches("CALL ").count(), 2, "{calls}");
     assert!(calls.contains("--resume"), "{calls}");
     let allow = fs::read_to_string(fx.root.join(".claude/squad/fx/worker-allow.json")).unwrap();
-    assert!(allow.contains("Bash(npm run:*)"), "{allow}");
+    assert!(allow.contains("Bash(npm run build:*)"), "{allow}");
 }

@@ -169,18 +169,22 @@ impl Worker<'_> {
         log: &str,
         card: &Card,
         cfg: &squad_core::config::Config,
-        wt: &Path,
         run: &Path,
     ) -> Result<Option<End>, String> {
         let repo = card_repo(card, cfg).unwrap_or_else(|| self.p.to_string());
         let known = self.allowed();
-        let found: Vec<denied::Denied> = denied::from_log(log, &repo, wt)
+        let found: Vec<denied::Denied> = denied::from_log(log, &repo)
             .into_iter()
             .filter(|d| !known.contains(&d.rule))
             .collect();
-        let found = denied::fit(found);
         if found.is_empty() {
             return Ok(None);
+        }
+        let all: Vec<String> = found.iter().map(|d| d.line.clone()).collect();
+        let found = denied::fit(found);
+        if found.is_empty() {
+            let said: String = denied::question(&all).chars().take(200).collect();
+            return Err(format!("the worker was denied: {said}"));
         }
         let lines: Vec<String> = found.iter().map(|d| d.line.clone()).collect();
         let rules: Vec<String> = found.iter().map(|d| d.rule.clone()).collect();
@@ -564,12 +568,12 @@ impl Worker<'_> {
             self.record(None, vec![("agent_session", Value::Null)])?;
             return Err(format!("claude {}", ended(Some(exit.exit))));
         }
-        if let Some(end) = self.ask_denials(&text, card, cfg, wt, run)? {
+        if let Some(end) = self.ask_denials(&text, card, cfg, run)? {
             return Ok(end);
         }
 
         git(wt, &["add", "-A"])?;
-        if let Some(var) = leaked(wt, &runner.env) {
+        if let Some(var) = leaked(wt, &runner.env)? {
             return Err(format!("the worker wrote a secret ({var}) into the change"));
         }
         let judge = || {
@@ -616,7 +620,7 @@ impl Worker<'_> {
             }
             rounds += 1;
             git(wt, &["add", "-A"])?;
-            if let Some(var) = leaked(wt, &runner.env) {
+            if let Some(var) = leaked(wt, &runner.env)? {
                 return Err(format!("the worker wrote a secret ({var}) into the change"));
             }
             judged = judge()?;
@@ -1257,14 +1261,67 @@ fn agent_env(
     (env, notes)
 }
 
-fn leaked(wt: &Path, env: &[(String, String)]) -> Option<String> {
-    if env.is_empty() {
-        return None;
+fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let o = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    match o.status.success() {
+        true => Ok(o.stdout),
+        false => Err(format!(
+            "{}: {}",
+            ended(o.status.code()),
+            tail(&String::from_utf8_lossy(&o.stderr))
+        )),
     }
-    let diff = git(wt, &["diff", "--cached", "--no-color", "--no-ext-diff"]).unwrap_or_default();
-    env.iter()
-        .find(|(_, v)| agent::forms(v).iter().any(|f| diff.contains(f.as_str())))
-        .map(|(var, _)| var.clone())
+}
+
+fn has(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+fn leaked(wt: &Path, env: &[(String, String)]) -> Result<Option<String>, String> {
+    if env.is_empty() {
+        return Ok(None);
+    }
+    let unchecked = |e: String| format!("could not check the change for secrets: {e}");
+    let mut hay = vec![git_bytes(
+        wt,
+        &[
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-color",
+            "--no-ext-diff",
+        ],
+    )
+    .map_err(unchecked)?];
+    let names = git_bytes(
+        wt,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--diff-filter=ACMR",
+        ],
+    )
+    .map_err(unchecked)?;
+    for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let name = String::from_utf8_lossy(name).into_owned();
+        let blob = git_bytes(wt, &["show", &format!(":{name}")]).map_err(unchecked)?;
+        hay.push(blob);
+    }
+    Ok(env
+        .iter()
+        .find(|(_, v)| {
+            agent::forms(v)
+                .iter()
+                .any(|f| hay.iter().any(|h| has(h, f.as_bytes())))
+        })
+        .map(|(var, _)| var.clone()))
 }
 
 fn card_repo(card: &Card, cfg: &squad_core::config::Config) -> Option<String> {

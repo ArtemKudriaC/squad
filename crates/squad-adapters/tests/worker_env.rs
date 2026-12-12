@@ -20,6 +20,7 @@ esac
 case "$*" in *--resume*) echo ok > fixed.txt ;; esac
 case "$STUB_MODE" in
   leak) echo "$GEMINI_API_KEY" > done.txt ;;
+  bin) printf '\\000%s\\000' "$GEMINI_API_KEY" > done.txt ;;
   *) echo done > done.txt ;;
 esac
 echo '{"type":"result","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}'
@@ -395,4 +396,41 @@ fn spec_agent_settings_that_is_not_json_is_refused_at_validate_time() {
             "spec.agent.settings starts with { but is not a JSON object"
         )
     );
+}
+
+#[test]
+fn a_secret_inside_a_binary_file_fails_the_card_too() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("binleak", &format!("{SECRETS}{AGENT_ENV}"));
+    std::env::set_var("KEYCHAIN_VALUE", VALUE);
+    let w = work(&fx, "bin");
+    assert_eq!(s(&w, "status"), "failed", "{w:?}");
+    assert_eq!(
+        s(&w, "reason"),
+        "the worker wrote a secret (GEMINI_API_KEY) into the change"
+    );
+}
+
+#[test]
+fn a_failed_secret_check_fails_the_card_closed() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let fx = fixture("failclosed", &format!("{SECRETS}{AGENT_ENV}"));
+    let real = format!("{}/git", real_dir("git"));
+    script(
+        &fx.dir.join("bin/git"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in *\"diff --cached\"*) echo boom >&2; exit 5 ;; esac\nexec {real} \"$@\"\n"
+        ),
+    );
+    std::env::set_var("KEYCHAIN_VALUE", VALUE);
+    let w = work(&fx, "");
+    assert_eq!(s(&w, "status"), "failed", "{w:?}");
+    let why = s(&w, "reason");
+    assert!(
+        why.starts_with("could not check the change for secrets: exited 5"),
+        "{why}"
+    );
+    assert!(why.contains("boom"), "{why}");
+    let run = fx.root.join("runs").join(s(&w, "task_id"));
+    assert!(!run.join("verdict.json").exists());
 }

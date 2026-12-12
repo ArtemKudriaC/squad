@@ -734,7 +734,8 @@ spec:
   occurrence of it in `runs/<task_id>/claude.log` with `[secret removed]`, also its JSON-escaped form and each line
   of a multi-line value, longest first. Before the commit squad scans the staged change for each value and its escaped
   forms: a hit ends the card `failed` with `the worker wrote a secret (<VAR>) into the change`, and nothing is
-  committed, pushed or reviewed.
+  committed, pushed or reviewed. The scan covers the binary diff and every staged file's bytes; if git cannot be
+  read the card fails closed with `could not check the change for secrets: <reason>`.
 - **A denied action is an owner ask.** The agent runs headless, so every action its settings do not allow is denied,
   and the final JSON in `claude.log` lists them in `permission_denials`. When the list holds something not yet
   allowed, the card does not end unmet. squad turns each distinct denial into a permission rule and one plain line and
@@ -742,24 +743,23 @@ spec:
 
   | denied | rule | line in the question |
   |---|---|---|
-  | a plain Bash command | a prefix rule, `Bash(<first word>:*)`; two words after `npm`, `cargo`, `go`, `git`, `make`, `poetry`, `pnpm`, `yarn`; `python -m <module>` or `python <script inside the worktree>` for an interpreter | `Allow: <the rule> in <repo>` |
+  | a Bash command on the list | a prefix rule `Bash(<words>:*)`: `cat`, `ls`, `head`, `tail`, `wc`, `grep`, `rg`, `diff`, `sort`, `cut`, `pwd`, `echo`, `test`, `which`, `stat`, `file`; `git` plus `status`, `diff`, `log`, `show`, `blame`, `rev-parse` or `ls-files` as the very next word; `npm`, `pnpm`, `yarn` plus `test`, `ci`, `install` or `run <script>`; `cargo` plus `test`, `build`, `check`, `clippy`, `fmt`; `go` plus `test`, `build`, `vet`; `.venv/bin/<tool>` (also `../../x/.venv/bin/<tool>`) for `pytest`, `ruff`, `mypy`, `lint-imports`; `python -m <pytest, ruff, mypy or unittest>`; `npx` plus `vitest`, `eslint`, `tsc`, `prettier` or `playwright test` | `Allow: <the rule> in <repo>` |
   | any other Bash command | the whole command, `Bash(<full command>)`, no `:*` | `Allow: <the rule> in <repo>` |
   | WebFetch | `WebFetch(domain:<host>)` | `Open pages on <host>` |
   | WebSearch | `WebSearch` | `Search the web` |
   | a tool with a path | `<Tool>(<path>)`, an absolute path as `//<path>` | `<Tool> <path>` |
   | anything else | `<tool_name>` | `Use <tool_name>` |
 
-  A Bash command is stored whole, never as a prefix, when it contains `;`, `&`, `|`, a backtick, `(`, `)`, `${`,
-  `>`, `<`, a backslash or a line break, when its command is one that runs other commands (`env`, `xargs`, `find`,
-  `sh`, `bash`, `zsh`, `sudo`, `nohup`, `timeout`, `nice`, `exec`, `eval`, `command`, `time`, `watch`) or has `-c`
-  or `-e` as its next word, or when it is an interpreter (`python`, `node`, `ruby`, `perl`, `npx`, `uv run`) that is
-  not given `-m <module>` or a script file inside the worktree. A denial whose rule would hold `(`, `)`, `,`, a
+  Everything not on that list (`sed`, `tar`, `ssh`, `curl`, `env`, `git -C`, `git config`, `npm exec`, `python -m pip`,
+  `FOO=1 ...`, an unknown command) is stored and shown whole, and so is any command with `;`, `&`, `|`, a backtick, `(`,
+  `)`, `${`, `>`, `<`, a backslash or a line break. A denial whose rule would hold `(`, `)`, `,`, a
   wildcard or `[`, `]`, a path with a glob character, an odd host name, or a tool name that is not letters, digits and
   `_` is dropped: no ask for it. A rule that is already in the project's allow file (below) or allowed once for this
   run is skipped; when nothing is left the card ends as before.
 
   The question is the lines joined by `; `, never cut. squad asks about the lines that fit in 300 characters and
-  stores only those rules; the rest are not stored and come back on the next run if the agent is denied again. The
+  stores only those rules; the rest are not stored and come back on the next run if the agent is denied again. When
+  no line fits, the card ends `failed` with `the worker was denied: <first 200 characters>` and no ask is raised. The
   options are exactly `Allow once`, `Always for this project` and `No`, the default is `No`, and the feed line has
   `kind: permission`. Example: `Allow: Bash(npm run:*) in blog; Open pages on docs.example.com`. The card goes back to
   `queued` with `hold: ask`, keeps `agent_session` and its worktree, and the worker record keeps `ask` (the id),

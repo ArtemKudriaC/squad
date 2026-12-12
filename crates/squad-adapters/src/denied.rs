@@ -1,5 +1,4 @@
 use squad_core::json::{dumps, parse, Value};
-use std::fs;
 use std::path::{Component, Path};
 
 pub const ONCE: &str = "Allow once";
@@ -34,13 +33,27 @@ pub fn answer(said: &str) -> Answer {
 const METAS: [&str; 12] = [
     ";", "&", "|", "`", "(", ")", "${", "\n", "\r", ">", "<", "\\",
 ];
-const RUNNING: [&str; 15] = [
-    "env", "xargs", "find", "sh", "bash", "zsh", "sudo", "nohup", "timeout", "nice", "exec",
-    "eval", "command", "time", "watch",
+const PLAIN: [&str; 14] = [
+    "cat", "ls", "head", "tail", "wc", "grep", "rg", "diff", "sort", "cut", "pwd", "echo", "test",
+    "which",
 ];
-const RUNNERS: [&str; 8] = [
-    "npm", "cargo", "go", "git", "make", "poetry", "pnpm", "yarn",
+const PLAIN_MORE: [&str; 2] = ["stat", "file"];
+const GIT: [&str; 7] = [
+    "status",
+    "diff",
+    "log",
+    "show",
+    "blame",
+    "rev-parse",
+    "ls-files",
 ];
+const PKG: [&str; 3] = ["npm", "pnpm", "yarn"];
+const PKG_SUB: [&str; 3] = ["test", "ci", "install"];
+const CARGO: [&str; 5] = ["test", "build", "check", "clippy", "fmt"];
+const GO: [&str; 3] = ["test", "build", "vet"];
+const VENV_TOOLS: [&str; 4] = ["pytest", "ruff", "mypy", "lint-imports"];
+const PY_MODULES: [&str; 4] = ["pytest", "ruff", "mypy", "unittest"];
+const NPX: [&str; 4] = ["vitest", "eslint", "tsc", "prettier"];
 const BAD_IN_RULE: [char; 7] = ['(', ')', ',', '*', '?', '[', ']'];
 
 enum Bash {
@@ -49,53 +62,80 @@ enum Bash {
     Reject,
 }
 
-fn plain_module(m: &str) -> bool {
-    !m.is_empty()
-        && m.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+fn script_name(w: &str) -> bool {
+    !w.is_empty()
+        && !w.starts_with('-')
+        && w.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_:.-".contains(&b))
 }
 
-fn script_in(wt: &Path, word: &str) -> bool {
-    let path = Path::new(word);
-    let clean = !word.starts_with('-')
-        && path.is_relative()
-        && !path.components().any(|c| matches!(c, Component::ParentDir));
-    let (Ok(root), Ok(file)) = (fs::canonicalize(wt), fs::canonicalize(wt.join(word))) else {
-        return false;
-    };
-    clean && file.is_file() && file.starts_with(root)
+fn venv_tool(first: &str, tools: &[&str]) -> bool {
+    let path = Path::new(first);
+    let parts: Vec<_> = path.components().collect();
+    path.is_relative()
+        && parts.len() >= 3
+        && parts[..parts.len() - 3].iter().all(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::CurDir | Component::Normal(_)
+            )
+        })
+        && parts[parts.len() - 3..]
+            .iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .eq([
+                ".venv",
+                "bin",
+                path.file_name().map_or("", |n| n.to_str().unwrap_or("")),
+            ])
+        && path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| tools.contains(&n))
 }
 
-fn bash(cmd: &str, wt: &Path) -> Bash {
-    let cmd = cmd.trim();
-    let words: Vec<&str> = cmd.split_whitespace().collect();
-    let Some(first) = words.first() else {
-        return Bash::Reject;
-    };
-    let base = first.rsplit('/').next().unwrap_or(first);
-    let compound = METAS.iter().any(|m| cmd.contains(m));
-    let runs_code = RUNNING.contains(&base) || matches!(words.get(1), Some(&"-c" | &"-e"));
-    let interpreter = match base {
-        b if b.starts_with("python") => Some(1),
-        "node" | "ruby" | "perl" | "npx" => Some(1),
-        "uv" if words.get(1) == Some(&"run") => Some(2),
-        _ => None,
-    };
-    let exact = compound || runs_code;
-    let prefix = match (exact, interpreter) {
-        (true, _) => None,
-        (false, Some(skip)) => match (words.get(skip), words.get(skip + 1)) {
-            (Some(&"-m"), Some(m)) if base.starts_with("python") && plain_module(m) => {
-                Some(words[..=skip + 1].join(" "))
-            }
-            (Some(script), _) if script_in(wt, script) => Some(words[..=skip].join(" ")),
+fn allowed_prefix(w: &[&str]) -> Option<String> {
+    let first = *w.first()?;
+    let at = |i: usize| w.get(i).copied();
+    let two = |ok: bool| ok.then(|| w[..2].join(" "));
+    match first {
+        f if PLAIN.contains(&f) || PLAIN_MORE.contains(&f) => Some(f.to_string()),
+        "git" => two(at(1).is_some_and(|s| GIT.contains(&s))),
+        f if PKG.contains(&f) => match (at(1), at(2)) {
+            (Some(s), _) if PKG_SUB.contains(&s) => two(true),
+            (Some("run"), Some(sc)) if script_name(sc) => Some(w[..3].join(" ")),
             _ => None,
         },
-        (false, None) if RUNNERS.contains(&base) => {
-            Some(words.iter().take(2).copied().collect::<Vec<_>>().join(" "))
-        }
-        (false, None) if !first.contains('/') => Some(first.to_string()),
-        (false, None) => None,
+        "cargo" => two(at(1).is_some_and(|s| CARGO.contains(&s))),
+        "go" => two(at(1).is_some_and(|s| GO.contains(&s))),
+        "npx" => match (at(1), at(2)) {
+            (Some("playwright"), Some("test")) => Some(w[..3].join(" ")),
+            (Some(t), _) if NPX.contains(&t) => two(true),
+            _ => None,
+        },
+        "python" | "python3" => match (at(1), at(2)) {
+            (Some("-m"), Some(m)) if PY_MODULES.contains(&m) => Some(w[..3].join(" ")),
+            _ => None,
+        },
+        f if venv_tool(f, &VENV_TOOLS) => Some(f.to_string()),
+        f if venv_tool(f, &["python", "python3"]) => match (at(1), at(2)) {
+            (Some("-m"), Some(m)) if PY_MODULES.contains(&m) => Some(w[..3].join(" ")),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn bash(cmd: &str) -> Bash {
+    let cmd = cmd.trim();
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    if words.is_empty() {
+        return Bash::Reject;
+    }
+    let compound = METAS.iter().any(|m| cmd.contains(m));
+    let prefix = match compound {
+        true => None,
+        false => allowed_prefix(&words),
     };
     let text = prefix.clone().unwrap_or_else(|| cmd.to_string());
     match (text.contains(BAD_IN_RULE), prefix) {
@@ -112,13 +152,13 @@ fn host_of(url: &str) -> String {
     host.split(':').next().unwrap_or("").to_string()
 }
 
-fn one(tool: &str, input: &Value, repo: &str, wt: &Path) -> Option<Denied> {
+fn one(tool: &str, input: &Value, repo: &str) -> Option<Denied> {
     let field = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     let named = !tool.is_empty() && tool.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     match tool {
         _ if !named => None,
         "Bash" => {
-            let rule = match bash(field("command"), wt) {
+            let rule = match bash(field("command")) {
                 Bash::Prefix(p) => format!("Bash({p}:*)"),
                 Bash::Exact(c) => format!("Bash({c})"),
                 Bash::Reject => return None,
@@ -167,7 +207,7 @@ fn one(tool: &str, input: &Value, repo: &str, wt: &Path) -> Option<Denied> {
     }
 }
 
-pub fn from_log(log: &str, repo: &str, wt: &Path) -> Vec<Denied> {
+pub fn from_log(log: &str, repo: &str) -> Vec<Denied> {
     let list = log
         .lines()
         .rev()
@@ -181,7 +221,7 @@ pub fn from_log(log: &str, repo: &str, wt: &Path) -> Vec<Denied> {
     for d in &list {
         let tool = d.get("tool_name").and_then(Value::as_str).unwrap_or("");
         let input = d.get("tool_input").cloned().unwrap_or(Value::Null);
-        if let Some(found) = one(tool, &input, repo, wt) {
+        if let Some(found) = one(tool, &input, repo) {
             if !out.iter().any(|o| o.rule == found.rule) {
                 out.push(found);
             }
