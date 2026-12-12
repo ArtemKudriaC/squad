@@ -872,6 +872,10 @@ squad.yaml is config as code: the committed file is the wish, and the engine rea
   `config.applied` event to `<state>/<project>/events.jsonl` ([observability.md](observability.md)): `actor` is who ran
   it, `from` and `to` name the old and new snapshot, `data.diff` holds the plan lines. With no squad.yaml the snapshot
   is a minimal resource that keeps every default. An apply with no change writes nothing.
+- `plan` and `apply` compare every key squad.yaml can hold: besides the factory and worker keys, each `spec.agent`
+  key (`agent.settings`, `agent.testFirst`, `agent.permissionMode`, `agent.timeoutMinutes`, `agent.dropEnv`),
+  `spec.worker.jail` (`worker.jail`), `spec.worker.hide` (`worker.hide`) and `spec.records` (`records`). A key left out
+  of the file is its default, so a default shows as `(none)` on either side of the arrow.
 
 A change under `watch` or `lease`, or to `retries.restartMax` or `retries.maxFailures`, affects every running worker
 of the project: the watcher and the tick read it on their next pass. Any other change acts at the next start, or is

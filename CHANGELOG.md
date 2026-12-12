@@ -8,6 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- `squad plan` and `squad apply` now see every `spec.agent` key, `spec.worker.jail`, `spec.worker.hide` and `spec.records`: an edit of any of them shows as `<path> <old> -> <new>` and is written to the applied snapshot that `squad work` reads, instead of `no change`.
 - Built-in pipeline acceptance tests wait for the watcher to exit before counting agent calls, remove their temp directory when they pass, and CI clears temp directories older than 90 minutes on the self-hosted runner.
 - Built-in pipeline ship picks `gh` or `glab` by the repo's origin (the rule `squad ship` uses), not the first one on PATH, so a GitLab repo gets a merge request on a machine with both; when that CLI is missing the card ends `verified` naming it to install.
 

@@ -230,10 +230,48 @@ pub fn pipeline_values(pl: &Pipeline) -> Vec<(String, Value)> {
         .collect()
 }
 
+pub fn agent_values(a: &config::Agent) -> Vec<(String, Value)> {
+    let was = config::Agent::default();
+    let list = |l: &[String]| Value::Arr(l.iter().map(|s| Value::str(s)).collect());
+    let mut out = Vec::new();
+    if a.permission_mode != was.permission_mode {
+        out.push((
+            "agent.permissionMode".to_string(),
+            Value::str(&a.permission_mode),
+        ));
+    }
+    if !a.settings.is_empty() {
+        out.push(("agent.settings".into(), Value::str(&a.settings)));
+    }
+    if a.timeout_minutes != was.timeout_minutes {
+        out.push(("agent.timeoutMinutes".into(), number(a.timeout_minutes)));
+    }
+    if !a.drop_env.is_empty() {
+        out.push(("agent.dropEnv".into(), list(&a.drop_env)));
+    }
+    if a.test_first {
+        out.push(("agent.testFirst".into(), Value::Bool(true)));
+    }
+    out
+}
+
 fn rows(yaml: Yaml, text: &str) -> Result<Vec<(String, Value)>, ConfigError> {
     let (cfg, pl) = config::parse_with_pipeline(yaml, text)?;
     let mut out = values(&cfg);
     out.extend(pipeline_values(&pl));
+    let jail = config::jail(yaml, text)?;
+    if !jail.on {
+        out.push(("worker.jail".into(), Value::str("off")));
+    }
+    if !jail.hide.is_empty() {
+        let hide = jail.hide.iter().map(|s| Value::str(s)).collect();
+        out.push(("worker.hide".into(), Value::Arr(hide)));
+    }
+    if let Some(records) = config::records(yaml, text)? {
+        let list = records.iter().map(|s| Value::str(s)).collect();
+        out.push(("records".into(), Value::Arr(list)));
+    }
+    out.extend(agent_values(&config::agent(yaml, text)?));
     let cards_only = config::with_sources(Value::Obj(Vec::new()), yaml, None)?;
     let sources = config::with_sources(Value::Obj(Vec::new()), yaml, Some(text))?;
     if let (true, Value::Obj(s)) = (sources != cards_only, sources) {
