@@ -486,7 +486,9 @@ changed paths cannot be checked.
    `spec.test.steps: repo` there is one criterion per step in place of `test` (named like the step, `why` its
    command and last 20 lines when UNMET) and one `gate:protected` or `gate:immutable` UNMET criterion per finding;
 6. commits the staged change on the branch; when the verdict passes, pushes the branch to `origin`, opens a pull
-   request with `gh pr create`, else `glab mr create`, and writes `runs/<task_id>/SHIPPED.json`
+   request with `gh pr create` or a merge request with `glab mr create`, by the forge the origin names (a host
+   with `github` or `gitlab` in its name, or `git config squad.forge github|gitlab`; the same rule `squad ship`
+   uses), else the first of `gh`, `glab` on PATH, and writes `runs/<task_id>/SHIPPED.json`
    ([squad.shipped/v1](schemas/shipped.v1.md));
 7. removes the worktree at every end but `failed`, which keeps it for a look; the branch keeps the commit, and a
    branch with no commit is deleted.
@@ -497,7 +499,7 @@ The card ends in one of these states, with its reason:
 |---|---|---|
 | `waits_owner` | the pull request is open; `mr_url` holds its URL | `opened <url>` |
 | `unmet` | a criterion is UNMET | `verdict unmet: <criteria>` |
-| `verified` | the verdict passed and the ship stopped; the commit stays on its local branch | `ship stopped: neither gh nor glab is on PATH; install one, then run the card again`, or the failed push or create |
+| `verified` | the verdict passed and the ship stopped; the commit stays on its local branch | `ship stopped: neither gh nor glab is on PATH; install one, then run the card again`, `ship stopped: origin is a GitLab repo but glab is not on PATH; install glab, then run the card again` (or the GitHub and `gh` twin), or the failed push or create |
 | `failed` | no card, no worktree, claude did not start, exited non-zero or ran past `spec.agent.timeoutMinutes`, or the commit failed | what failed, such as `claude ran past its 120-minute limit (spec.agent.timeoutMinutes) and was stopped`; the worktree stays |
 | `queued`, `hold: limit` | claude exited non-zero, its output says the account's usage limit was hit (`hit your <word> limit`), and the worktree is as it was before claude started | `the usage limit before any work; it starts again after <until>`; `until` holds the time; the worker exits 75 |
 

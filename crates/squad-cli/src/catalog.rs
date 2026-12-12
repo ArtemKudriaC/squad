@@ -130,7 +130,7 @@ pub const CLI: &[(&str, &str, &str)] = &[
     ),
     (
         "chief memory",
-        "[--forget <n> | --clear] [--json]",
+        "[--forget <n> | --forget-id <id> | --clear] [--json]",
         "Show the chief's memory (owner only to edit)",
     ),
     (

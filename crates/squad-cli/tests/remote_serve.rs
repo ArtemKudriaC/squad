@@ -517,6 +517,10 @@ fn an_agent_request_gets_every_agent_refusal() {
             "only the owner edits the memory; an agent may not",
         ),
         (
+            vec!["chief", "memory", "--forget-id", "0123456789abcdef"],
+            "only the owner edits the memory; an agent may not",
+        ),
+        (
             vec!["chief", "send", "d1"],
             "only the owner sends a draft; an agent may not",
         ),

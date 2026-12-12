@@ -385,6 +385,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
         Ok(gone)
     }
 
+    pub fn chief_forget_id(&self, id: &str) -> io::Result<String> {
+        let _lock = self.store.lock(LOCK)?;
+        let mut lines = self.chief_memory();
+        let Some(at) = lines.iter().position(|l| note_id(l) == id) else {
+            return refuse(format!("squad: chief: no memory note with id {id}"));
+        };
+        let gone = lines.remove(at);
+        self.store
+            .write(MEMORY, format!("{}\n", lines.join("\n")).as_bytes())?;
+        Ok(gone)
+    }
+
     pub fn chief_memory_clear(&self) -> io::Result<()> {
         let _lock = self.store.lock(LOCK)?;
         self.store.take(MEMORY).map(|_| ())
@@ -509,4 +521,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
     pub fn chief_unknown(&self, id: &str, why: &str) -> io::Result<()> {
         self.chief_set(id, "sent", "unknown", why).map(|_| ())
     }
+}
+
+pub fn note_id(line: &str) -> String {
+    let h = line.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{h:016x}")
 }

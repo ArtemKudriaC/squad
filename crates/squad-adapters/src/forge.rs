@@ -104,12 +104,16 @@ fn line(bytes: Vec<u8>) -> String {
 }
 
 impl CliForge {
-    fn cli(&self, args: &[&str]) -> Result<String, String> {
-        let prog = match self.kind {
+    /// The command line tool of this forge: `gh` or `glab`.
+    pub(crate) fn program(&self) -> &'static str {
+        match self.kind {
             Kind::Gitlab => "glab",
             Kind::Github => "gh",
-        };
-        run(&self.dir, &self.path, prog, args, None).map(line)
+        }
+    }
+
+    fn cli(&self, args: &[&str]) -> Result<String, String> {
+        run(&self.dir, &self.path, self.program(), args, None).map(line)
     }
 
     fn get(&self, host: &str, query: &str) -> Result<Value, String> {

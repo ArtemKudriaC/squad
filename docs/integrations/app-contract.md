@@ -42,7 +42,7 @@ a line says "not verified".
 - **Who is "the owner".** Squad decides by looking at the process: a call is the owner's unless an environment
   variable `CLAUDE_CODE_SESSION_ID`, `CLAUDECODE` or `CLAUDE_CODE_ENTRYPOINT` is set, or an ancestor process is
   `claude`. Then the actor is an agent (`desktop`, `lead-<p>`, `worker-<key>`). These commands refuse an agent with
-  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--clear`, `devices add`, `devices rm`, `pair` and `card rm`; `card edit` and
+  exit 1 (`decide` allows an agent only a few cases): `decide`, `snooze`, `rename`, `archive`, `unarchive`, opening a channel or changing its responder, `chief ask`, `chief send`, `chief goals <text>`, `chief memory --forget|--forget-id|--clear`, `devices add`, `devices rm`, `pair` and `card rm`; `card edit` and
   `card archive` too while the card's worker record can still move; `chief wake` except as the watch's own heartbeat; and
   `update` except `update --check` with the default source. The app must start `squad` without those variables, and
   not from inside a Claude Code process.
@@ -812,10 +812,16 @@ No text prints the goals; text replaces them (at most 4000 characters), `--clear
 owner: from an agent it exits 1 and writes nothing. `--json`: `{"goals": str}` (empty when none). Exit codes: 0 ok;
 1 refused (agent caller, too long); 2 bad arguments.
 
-### `squad chief memory [--forget <n> | --clear] [--json]`
+### `squad chief memory [--forget <n> | --forget-id <id> | --clear] [--json]`
 
-Prints the chief's notes. `--forget <n>` drops line `n` (1-based), `--clear` drops all; both are owner only (agent: exit 1,
-nothing written; unknown line: exit 1). `--json`: `{"memory": ["- 2026-12-11 t3 text", ...]}`, oldest first, at most 60. Only an owner's `ask` writes memory
+Prints the chief's notes. `--forget <n>` drops line `n` (1-based), `--forget-id <id>` drops the note with that id, `--clear`
+drops all; all three are owner only (agent: exit 1, nothing written; unknown line or id: exit 1, and an unknown id prints
+`squad: chief: no memory note with id <id>` on stderr). With `--forget` or `--forget-id` the list after the change is printed.
+`--json`: `{"memory": ["- 2026-12-11 t3 text", ...], "notes": [{"id": "0123456789abcdef", "text": "- 2026-12-11 t3 text"}, ...]}`,
+oldest first, at most 60; `notes` has the same order and length as `memory`, and `memory` is unchanged. An `id` is 16 hex
+digits (FNV-1a 64 of the whole line) and does not change when the file is rewritten, so it survives other notes being
+forgotten or added. Two lines with identical text share an id, and `--forget-id` then drops the oldest of them. An app
+must use `--forget-id`, not `--forget <n>`: a chief turn can add a note between the app's read and its call and shift the line numbers. Only an owner's `ask` writes memory
 (each line carries the turn id; older lines have none); a `wake` turn's `remember` lines are dropped.
 
 ### `squad chief wake [--json]`
