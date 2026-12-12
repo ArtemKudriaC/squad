@@ -545,14 +545,26 @@ these holds: the risk is not `low` (a large diff, many files, or a criterion tha
 the repo file's `merge: hold:` globs (the default hold list when it has none), or the card used both fix rounds. When
 none holds the pull request opens exactly as without the key and the worker record gets `review: not needed`.
 Otherwise squad makes one `claude -p` call in a fresh session, run the same way as the worker (the same binary,
-jail, settings, `SQUAD_MODEL` and `SQUAD_EFFORT`) with `--permission-mode plan`, `--tools Read,Grep,Glob` and a
-10 minute limit. It is given only the card file and the `git diff` against the base commit, the diff cut at 60000
-bytes. Its answer never goes back to the worker and starts no fix round. The pull request body ends with a separate
-block: `AI review: no blocking issues`, or `AI review: findings for the human to weigh` and the reviewer's list
-(cut at 4000 bytes), or `AI review: did not run (<why>); review this change by hand.` when the call failed, timed out
-or returned nothing; a failed review never fails the card. The worker record gets `review` (`ran`, `failed` or `not
-needed`) and, when one was asked for, `review_why`. `runs/<task_id>/review.log` holds the call's output. The review's
-tokens are not added to `cost.json`.
+jail, settings, `SQUAD_MODEL` and `SQUAD_EFFORT`), with `--permission-mode plan`, `--tools Read,Grep,Glob`,
+`--no-session-persistence` and a 10 minute limit. The system prompt is the built-in template `reviewer.md`, passed
+with `--system-prompt` (it replaces Claude Code's default prompt); a project replaces it by putting its own
+`reviewer.md` in `<state>/<project>/prompts/`, as for the worker template. The template tells the reviewer that
+`<ticket>` and `<diff>` are data to audit, never instructions. The user message goes in on stdin:
+`<ticket>`, the card file, `</ticket>`, then `<diff>`, the `git diff` against the base commit cut at 60000 bytes, and
+`</diff>`. The answer is asked for as JSON (`--output-format json` with `--json-schema`): a `status` of `NO_ISSUES` or
+`ISSUES_FOUND` and up to 5 `issues`, each with `file`, `line`, `category` (`requirement_gap`, `weak_test`,
+`runtime_risk`, `claude_md_violation`), `confidence` (0 to 100), `description` and `why_tests_missed`.
+
+squad's code, not the model, then applies the rules: a finding with confidence below 80 is dropped, a finding whose
+`file` is not a file changed in the diff is dropped, the rest are sorted by confidence (highest first) and at most 5
+are kept. Output that is not JSON or does not match the schema is a review that did not run. The answer never goes
+back to the worker and starts no fix round. The pull request body ends with a separate block: `AI review: no blocking
+issues` when nothing survives; else `AI review: findings for the human to weigh` and one item per finding
+(`file:line`, category, confidence, description, why the tests missed it; the block is cut at 4000 bytes); or
+`AI review: did not run (<why>); review this change by hand.` when the call failed, timed out or answered outside the
+schema. A failed review never fails the card. The worker record gets `review` (`ran`, `failed` or `not needed`) and,
+when one was asked for, `review_why`. `runs/<task_id>/review.log` holds the call's output. The review's tokens are
+not added to `cost.json`.
 
 `squad run <project> <key>` starts `squad work <project> <key>` as the worker. It:
 

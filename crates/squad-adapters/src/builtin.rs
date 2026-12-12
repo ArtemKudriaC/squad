@@ -270,7 +270,7 @@ impl Worker<'_> {
             effort: env::var("SQUAD_EFFORT").ok(),
             log: run.join("claude.log"),
             jail,
-            tools: None,
+            readonly: None,
         };
         let spec = AgentSpec {
             work_item_id: format!("{}/{}", self.p, self.key),
@@ -624,10 +624,14 @@ impl Worker<'_> {
                 effort: runner.effort.clone(),
                 log: run.join("review.log"),
                 jail: runner.jail.clone(),
-                tools: Some(review::TOOLS.into()),
+                readonly: Some(agent::Readonly {
+                    tools: review::TOOLS.into(),
+                    system_prompt: card_prompt::template_text(&self.engine, self.p, "reviewer.md"),
+                    schema: review::SCHEMA.into(),
+                }),
             };
             let ask = AgentSpec {
-                prompt: review::prompt(&card_text, &diff),
+                prompt: review::input(&card_text, &diff),
                 ..spec.clone()
             };
             let mut said = String::new();
@@ -637,7 +641,7 @@ impl Worker<'_> {
                 }
             })?;
             match exit.exit {
-                0 => Ok(review::result_of(&said)),
+                0 => review::findings(&said, &files),
                 n => Err(format!("claude {}", ended(Some(n)))),
             }
         });
@@ -646,9 +650,7 @@ impl Worker<'_> {
             None,
             vec![("review", Value::str(ran)), ("review_why", Value::Str(why))],
         )?;
-        Ok(Some(review::block(
-            outcome.as_ref().map(String::as_str).map_err(String::as_str),
-        )))
+        Ok(Some(review::block(outcome)))
     }
 
     fn checkout(&self, card: &Card, cfg: &squad_core::config::Config) -> Result<PathBuf, String> {
