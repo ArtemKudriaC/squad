@@ -136,6 +136,9 @@ pub fn values(cfg: &Config) -> Vec<(String, Value)> {
             out.push((key.into(), Value::Bool(true)));
         }
     }
+    if cfg.ship_review {
+        out.push(("ship.review".into(), Value::str("risk")));
+    }
     if cfg.ship_sections {
         out.push(("ship.body".into(), Value::str("sections")));
     }

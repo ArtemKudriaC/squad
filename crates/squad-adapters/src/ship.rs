@@ -188,6 +188,33 @@ pub(crate) fn merge_check(
     }
 }
 
+pub fn hold_globs(custom: &[String]) -> Vec<String> {
+    match custom.is_empty() {
+        true => DEFAULT_HOLD.iter().map(|g| g.to_string()).collect(),
+        false => custom.to_vec(),
+    }
+}
+
+pub fn needs_review(
+    risk: &(&str, String),
+    files: &[String],
+    hold: &[String],
+    rounds: u32,
+) -> Option<String> {
+    if risk.0 != "low" {
+        return Some(risk.1.clone());
+    }
+    for name in files {
+        if let Some(g) = hold
+            .iter()
+            .find(|g| record_path(name, std::slice::from_ref(g)))
+        {
+            return Some(format!("{name} is a sensitive path ({g})"));
+        }
+    }
+    (rounds >= 2).then(|| "the worker used both fix rounds".to_string())
+}
+
 pub fn risk_by_code(verdict: &Value, lines: u64, files: u64) -> (&'static str, String) {
     let overall = verdict.get("overall").and_then(Value::as_str).unwrap_or("");
     if let Some(Value::Arr(cs)) = verdict.get("criteria") {
@@ -264,10 +291,7 @@ fn decide(
             "{owner} is not in merge.owners: its owner merges it"
         ));
     }
-    let hold: Vec<String> = match rules.hold.is_empty() {
-        true => DEFAULT_HOLD.iter().map(|g| g.to_string()).collect(),
-        false => rules.hold.clone(),
-    };
+    let hold = hold_globs(&rules.hold);
     for name in forge::changed(&wt, path, run.commit, run.target)? {
         if let Some(g) = hold
             .iter()
@@ -380,5 +404,51 @@ fn ci_wait(gate: &Gate, rules: &MergeRules, wt: &Path, url: &str, sha: &str) -> 
         }
         last = read;
         std::thread::sleep(CI_POLL.min(end - now));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn low() -> (&'static str, String) {
+        ("low", "low: 3 changed lines in 1 files".into())
+    }
+
+    fn check(risk: &(&str, String), files: &[&str], rounds: u32) -> Option<String> {
+        let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+        needs_review(risk, &files, &hold_globs(&[]), rounds)
+    }
+
+    #[test]
+    fn a_small_safe_change_with_fewer_than_two_rounds_needs_no_review() {
+        assert_eq!(check(&low(), &["src/a.rs", "README.md"], 0), None);
+        assert_eq!(check(&low(), &["src/a.rs"], 1), None);
+    }
+
+    #[test]
+    fn each_trigger_alone_asks_for_a_review_and_names_why() {
+        let big = ("medium", "medium: 300 changed lines, above 200".to_string());
+        assert_eq!(check(&big, &["src/a.rs"], 0), Some(big.1.clone()));
+        let high = ("high", "high: criterion x is UNMET".to_string());
+        assert_eq!(check(&high, &[], 0), Some(high.1.clone()));
+        let path = check(&low(), &["src/a.rs", "db/migration/1.sql"], 0).unwrap();
+        assert!(
+            path.starts_with("db/migration/1.sql is a sensitive path ("),
+            "{path}"
+        );
+        assert_eq!(
+            check(&low(), &["src/a.rs"], 2),
+            Some("the worker used both fix rounds".into())
+        );
+    }
+
+    #[test]
+    fn the_repo_hold_globs_replace_the_default_ones() {
+        let files = vec![".github/ci.yml".to_string()];
+        let own = vec!["secrets/**".to_string()];
+        assert_eq!(needs_review(&low(), &files, &hold_globs(&own), 0), None);
+        let hit = vec!["secrets/key".to_string()];
+        assert!(needs_review(&low(), &hit, &hold_globs(&own), 0).is_some());
     }
 }

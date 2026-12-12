@@ -24,6 +24,7 @@ pub struct ClaudeCode {
     pub effort: Option<String>,
     pub log: PathBuf,
     pub jail: Vec<String>,
+    pub tools: Option<String>,
 }
 
 pub fn state_paths(home: &std::path::Path, drop_env: &[String]) -> Vec<PathBuf> {
@@ -61,6 +62,9 @@ impl AgentRunner for ClaudeCode {
             ])
             .args(["--permission-mode", &self.permission_mode])
             .args(["--output-format", "json"]);
+        if let Some(tools) = &self.tools {
+            cmd.args(["--tools", tools]);
+        }
         if !self.settings.is_empty() {
             cmd.args(["--settings", &self.settings]);
         }
