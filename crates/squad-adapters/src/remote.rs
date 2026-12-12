@@ -29,6 +29,7 @@ pub const ALLOWED: &[Allowed] = &[
     plain(&["config"]),
     plain(&["commands"]),
     plain(&["inbox"]),
+    plain(&["history"]),
     plain(&["queue"]),
     plain(&["answer"]),
     plain(&["ask"]),
@@ -63,6 +64,7 @@ pub const ALLOWED: &[Allowed] = &[
     plain(&["chief", "goals"]),
     plain(&["chief", "memory"]),
     plain(&["chief", "status"]),
+    plain(&["chief", "history"]),
 ];
 
 const TAG: &str = "squad-device:";
@@ -411,15 +413,31 @@ fn parse_request(line: &[u8]) -> Result<(Vec<String>, bool), String> {
     Ok((argv, *agent))
 }
 
-fn enter_project(argv: &[String]) -> Result<(), String> {
-    if std::env::var_os("SQUAD_ROOT").is_some_and(|r| !r.is_empty()) {
-        return Ok(());
+fn path_with(first: &str, old: &str) -> String {
+    match old.is_empty() {
+        true => first.to_string(),
+        false => format!("{first}:{old}"),
     }
+}
+
+fn enter_project(argv: &[String]) -> Result<(), String> {
+    let pinned = std::env::var_os("SQUAD_ROOT").is_some_and(|r| !r.is_empty());
     let file = machine_file().0;
     let Ok(text) = fs::read_to_string(&file) else {
         return Ok(());
     };
-    let m = parse_machine(&text).map_err(|e| e.in_file(file.display().to_string()).to_string())?;
+    let m = match parse_machine(&text) {
+        Ok(m) => m,
+        Err(_) if pinned => return Ok(()),
+        Err(e) => return Err(e.in_file(file.display().to_string()).to_string()),
+    };
+    if !m.path.is_empty() {
+        let old = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", path_with(&m.path, &old));
+    }
+    if pinned {
+        return Ok(());
+    }
     let named = argv[1..]
         .iter()
         .find_map(|a| m.projects.iter().find(|p| &p.name == a));
@@ -474,4 +492,15 @@ pub fn serve(device: &str, run: impl FnOnce(Vec<String>) -> ExitCode) -> ExitCod
     note_call(device);
     judge_caller_as(agent || local_agent);
     run(argv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_with;
+
+    #[test]
+    fn the_machine_path_goes_in_front_of_the_old_one() {
+        assert_eq!(path_with("/a:/b", "/usr/bin"), "/a:/b:/usr/bin");
+        assert_eq!(path_with("/a", ""), "/a");
+    }
 }

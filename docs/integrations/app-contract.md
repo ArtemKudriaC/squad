@@ -15,11 +15,11 @@ a line says "not verified".
 3. [Read the state](#read-the-state): `status`, `snapshot`, `queue`, `needs-you`, `show`, `sources`, `doctor`
 4. [The project queue: `squad queue move`](#the-project-queue-squad-queue-move)
 5. [Cards](#cards)
-6. [The lead](#the-lead): `start`, `stop`, `model`, `now`, `tell`
-7. [Threads](#threads): `post`, `read`, `unread`, `react`, `resolve`, `settle`, `snooze`, `schedule`
+6. [The lead](#the-lead): `start`, `stop`, `model`, `now`, `tell`, `inbox`
+7. [Threads](#threads): `history`, `post`, `read`, `unread`, `react`, `resolve`, `settle`, `snooze`, `schedule`
 8. [Asks and decisions](#asks-and-decisions): `ask`, `answer`, `decide`, `ship`
 9. [Projects and channels](#projects-and-channels): `rename`, `archive`, `unarchive`, group chats
-10. [Talk to the chief](#talk-to-the-chief)
+10. [Talk to the chief](#talk-to-the-chief): `ask`, `send`, `history`, `status`, `goals`, `memory`, `wake`
 11. [Review loop](#review-loop-squad-show-project-card---json)
 12. [Update squad](#update-squad)
 13. [Switches](#switches)
@@ -136,7 +136,9 @@ no workers
 ```
 
 - `lead` is null without a lead; `now` is added inside it while a line exists. `pid`, `status`, `since`, `waiting`
-  are null when the agent list gave no answer.
+  are null when the agent list gave no answer. On a server that is reached over ssh, null `pid`, `status`, `alive`,
+  `login` and `since` mean the server could not list the lead sessions (the `claude` program was not on the PATH of the
+  call); `spec.path` in the server's machine.yaml fixes it, see [Remote calls](#remote-calls).
 - `workers[]` has one row per card. Strings or null unless noted: `key`, `repo`, `status` (values seen in the code:
   `queued`, `running`, `stopping`, `stopped`, `waits_owner`, `needs_owner`, `done`, `failed`, `unmet`, `verified`,
   `cancelled`, `stalled`, `interrupted`, and `orphaned` for a card with no record; not verified as complete, see
@@ -474,6 +476,23 @@ channel refuses it (`<p> is a free channel with no lead to read inbox/; post in 
 - The app treats 0 and 3 as "sent", and shows `message` on 3.
 - Write: `<project>/inbox/<stamp>-<pid>.md`, the text and a newline.
 
+### `squad inbox <project> [--json]`
+
+The lines sent to the project's lead (the files in `<project>/inbox/`). Without `--json` it is the lead's own reader:
+it prints each message the lead has not read as `## <file>`, a blank line and the text, and marks them read
+(`inbox/.read`); with none it prints `inbox: nothing new`. An app uses `--json`, which marks nothing read:
+
+```json
+[{"file": "20261203T120000-60898.md", "ts": "2026-12-03T12:00:00Z", "read": false, "text": "ship the export next"}]
+```
+
+One object per `*.md` file, sorted by file name. `file` is the name in `inbox/`; `ts` is the time the file name
+starts with (`20261203T120000` is `2026-12-03T12:00:00Z`), null for a name with no such stamp; `read` is true when the
+lead has read it; `text` is the file's text without surrounding blank space, with secret-looking tokens replaced by
+`[secret removed]` (as `squad intake` does; the file itself is not changed). The list is `[]` when there are none, and
+also for a project that does not exist. Exit 0. `squad status --json` `inbox` is not this list: it holds the owner's
+threads, and `leads[].unread` is the owner's unread thread events. Remote: forwards like every command here.
+
 ## `squad now`
 
 The lead's one-line "what I do right now" status.
@@ -511,8 +530,9 @@ A thread is a conversation in a project or channel, kept as `<project>/threads/<
 thread is `<project>/cards/<key>.events.jsonl` and its id is the card key. An event is one JSON line,
 `{"n": int, "ts": str, "thread": str, "actor": str, "type": str, "text": str, ...}`, with `n` counting from 1.
 Types seen: `message` (also `mentions`: list, `attachments`: list), `reaction` (`target`, `emoji`), `resolve`,
-`reopen`, `state`, `summary`, `outcome`, `decision`, `rework`. An app reads these files to show a thread; no command
-prints one. Fields of the types written by squad itself (`state`, `summary`, `outcome`, `decision`, `rework`) are
+`reopen`, `state`, `summary`, `outcome`, `decision`, `rework`. `squad history` prints a thread's events. An app on the
+server's own machine may also read the files, but in remote mode (ADR-0011) they are on the server and `history` is
+the way to get them. Fields of the types written by squad itself (`state`, `summary`, `outcome`, `decision`, `rework`) are
 not all verified.
 
 `actor` is `owner`, `desktop` (an agent session outside a project), `lead-<project>`, `coordinator-<project>`,
@@ -521,6 +541,29 @@ not all verified.
 All of the commands below print one line of JSON, exit 0 when done, and exit 1 with one stderr line when refused (an
 unknown thread: `no thread <t> in #<p>`; an unknown project: `no project <p>: ...`). A missing argument is exit 1 with a
 usage line, not 2.
+
+### `squad history <project> <thread> [--since <n>] [--json]`
+
+The events of one thread. `<thread>` is a thread id or a card key (a card's own thread). Read only, allowed for an
+agent caller, forwarded in remote mode, so an agent on a paired device can read the server's threads. Every text value
+in the output is scrubbed of secrets, not only `text`. `--json` prints one line:
+
+```json
+{"project": "p", "thread": "t1", "events": [{"n": 2, "ts": "2026-12-03T12:00:02Z", "thread": "t1", "actor": "owner", "type": "message", "text": "two"}, {"n": 3, "ts": "2026-12-03T12:00:03Z", "thread": "t1", "actor": "owner", "type": "message", "text": "three"}], "last": 3}
+```
+
+- `events` are the stored event objects, in order, with every field the file has (see above); the only change is that
+  secret-looking tokens in any text value are replaced by `[secret removed]` (the stored file keeps them).
+- `last` is the `n` of the thread's newest event, 0 when it has none. `--since <n>` (or `--since=<n>`, a whole number
+  from 0) keeps only the events whose `n` is greater than `n`; `last` is still the thread's newest `n`, so an app
+  passes the `last` it got as the next `--since`, and an empty `events` means nothing is new.
+- Without `--json` it prints `no events`, or per event a line `#<n> <ts> <actor> <type>` and, when it has text, the
+  text indented by two spaces (control characters dropped). An app uses `--json`.
+- A card key whose card has no events gives `events: []` and `last: 0`. A card that continues another card's thread
+  gives that thread's events.
+- Exit 0; 1 with one stderr line: `squad: no thread <t> in #<p>` or `squad: no project <p>: start it with ...`;
+  2 with `usage: squad history <project> <thread> [--since <n>] [--json]` for a missing or extra argument or a `--since`
+  that is not a whole number.
 
 ### `squad post <project> <thread|-> <text...> [--attach <file>]...`
 
@@ -778,6 +821,33 @@ answer, then each draft with the line to send it.
 Exit codes: 0 ok; 1 the agent did not answer, squad could not store the turn, or a project named `chief` exists (message on stderr); 2 no question.
 It writes no lead's inbox or thread.
 
+### `squad chief history [--since <n>] [--json]`
+
+The stored conversation and the drafts, for an app that cannot read `chief/` (remote mode). Read only, allowed for an
+agent caller, forwarded in remote mode: an agent on a paired device can therefore read the whole chief conversation and
+every draft of the server, which it could not before (on the server itself an agent of the same user could always read
+the files). Every text value in the output is scrubbed of secrets. It works when the chief is off in machine.yaml and runs no agent. `--json`
+prints one line:
+
+```json
+{"turns": [{"id": "t2", "ts": "2026-12-11T12:05:00Z", "question": "what next?", "answer": "Ship the export next.", "drafts": ["d1"], "kind": "ask"}],
+ "drafts": [{"id": "d1", "project": "app", "text": "Ship the export next.", "created_at": "2026-12-11T12:05:00Z", "status": "draft"}],
+ "last": 2}
+```
+
+- `turns` are the objects of `chief/conversation.jsonl` as stored, oldest first, so `kind` is missing on older lines.
+  A turn id is `t<n>`; `--since <n>` (or `--since=<n>`, a whole number from 0) keeps the turns with a number greater
+  than `n`. `last` is the number of the newest turn, 0 when there is none, whatever `--since` says: pass it back as the
+  next `--since`.
+- `drafts` is every draft of `chief/drafts/*.json` as stored, ordered by their number (`d1`, `d2`, `d10`), whatever
+  `--since` says: a draft is replaced whole (`status` changes), so a cursor does not fit it. A file that does not parse
+  is left out.
+- Secret-looking tokens in a turn's `question` and `answer` and a draft's `text` are replaced by `[secret removed]`;
+  the files keep them.
+- Without `--json` it prints `no turns`, or per turn `<id> <ts> <kind>` with the question and the answer indented,
+  then per draft `draft <id> for <project> (<status>):` and its text indented.
+- Exit 0; 2 with `usage: squad chief history [--since <n>] [--json]` for an extra argument or a bad `--since`.
+
 ### `squad chief send <draft-id> [--json]`
 
 Sends the draft to its lead through `squad tell <project> <text>` and marks it sent. Only the owner may run it: from an agent (Claude Code's environment variables, or a `claude` ancestor) it exits 1 and writes nothing. `--json` prints the draft as
@@ -859,7 +929,8 @@ Under `.claude/squad/chief/`, read only:
 - `drafts/<id>.json`: one JSON object per draft, replaced whole by rename: `{"id", "project", "text", "created_at",
   "status": "draft"|"sent"|"unknown"}`, plus `sent_at` while sent and `error` when unknown.
 
-A sent draft also shows as the new line in the lead's inbox (see `squad tell`).
+A sent draft also shows as the new line in the lead's inbox (see `squad tell`). In remote mode these files are on the
+server: use `squad chief history` instead.
 
 ## Review loop: `squad show <project> <card> --json`
 
@@ -966,7 +1037,9 @@ renaming it over the target, so a file can be replaced under a watcher: watch th
 the path after each event. Files ending in `.jsonl` are appended to in place under a lock: read whole lines, and skip a last
 line that does not parse (a writer may have died mid-line). Ignore `*.lock`, `.*.tmp`, `*.taken-*` and `inbox/.read`.
 A watcher event says "something changed"; the app then re-runs the command in the last column and takes its answer, not
-the file's, as the truth where the two differ.
+the file's, as the truth where the two differ. In remote mode ([Remote calls](#remote-calls)) the files are on the
+server and there is nothing to watch on the app's machine: the app polls the commands instead, `squad history` for a
+thread (with `--since <last>`), `squad chief history` for the chief, `squad inbox <p> --json` for the lead's inbox.
 
 Paths are relative to `.claude/squad/`. `<p>` is a project or channel, `<key>` a card key.
 
@@ -978,21 +1051,21 @@ Paths are relative to `.claude/squad/`. `<p>` is a project or channel, `<key>` a
 | `<p>/workers/<key>.json` | JSON object, the card's worker record (`key`, `status`, `queued_at`, `mr_url`, `task_id`, `risk`, `reason`, ...) | the tick, workers, `squad end`, `squad record` | `squad status <p> --json` (`workers[]`) |
 | `<p>/cards/*.md` | Markdown with a front matter block | `squad card ...`, the lead | `squad card list <p> --json` |
 | `<p>/cards/archive/*.md` | same, archived cards | `squad card archive` | `squad card list <p> --archived --json` |
-| `<p>/cards/<key>.events.jsonl` | JSON lines appended: the card's thread events | workers, leads, `squad post`, `squad decide`, status sync | none: read the new lines; `squad status <p> --json` for `threads[]` |
-| `<p>/threads/*.events.jsonl` | JSON lines appended: one thread per file | `squad post`, `react`, `resolve`, leads | none: read the new lines; `squad status <p> --json` for `threads[]` |
+| `<p>/cards/<key>.events.jsonl` | JSON lines appended: the card's thread events | workers, leads, `squad post`, `squad decide`, status sync | none: read the new lines, or `squad history <p> <key> --since <n> --json`; `squad status <p> --json` for `threads[]` |
+| `<p>/threads/*.events.jsonl` | JSON lines appended: one thread per file | `squad post`, `react`, `resolve`, leads | none: read the new lines, or `squad history <p> <thread> --since <n> --json`; `squad status <p> --json` for `threads[]` |
 | `<p>/threads/<thread>/<file>` | attachments, any type | `squad post --attach` | none |
 | `<p>/reads.json` | JSON `{"<actor>": {"<thread>": n}}` | `squad read`, `unread`, `post` | `squad status <p> --json` (`threads[].unread`) |
 | `<p>/board.json` | JSON `{"settled": {...}, "snoozed": {...}}` | `squad settle`, `snooze` | `squad status --json` (`inbox`) |
 | `<p>/schedules.json` | JSON `{"items": [entry]}` | `squad schedule`, the watch | `squad schedule <p> list` |
-| `<p>/inbox/` | one text or Markdown file per message to the lead; `.read` lists those the lead read | `squad tell`, `post`, `answer`, the watch | `squad status --json` (`inbox`, `leads[].unread`) |
+| `<p>/inbox/` | one text or Markdown file per message to the lead; `.read` lists those the lead read | `squad tell`, `post`, `answer`, the watch | `squad inbox <p> --json` (the texts and which the lead read); `squad status --json` (`inbox`, `leads[].unread`) |
 | `<p>/reviews/<key>.json` | JSON object, see the review loop | the watch, when `spec.review.loop` is on | `squad show <p> <key> --json` |
 | `<p>/model.json` | JSON `{"model", "effort", "runner", "workers"}` | `squad model` | `squad model <p>` |
 | `<p>/SQUAD.md` | plain Markdown with `key: value` lines (`repos:`, `name:`, `channel: free`, `responder:`); owned by the owner | `squad start`, `channel`, `rename` | `squad status <p> --json` (`channel`) |
 | `<p>/lead.id` | plain text, the lead's session id and a newline | `squad start` | `squad status --json` (`leads[]`) |
 | `needs-you.jsonl` | JSON lines appended: an ask line, later status lines with the same `id` | `squad ask`, `answer`, `chief` | `squad needs-you --json` |
 | `decisions.jsonl` | JSON lines appended: `{ts, id, verb, feedback, kind, project, status, message, actor}` | `squad decide` | `squad queue --json` |
-| `chief/conversation.jsonl` | JSON lines appended: one chief turn (`kind` `ask` or `wake`) | `squad chief ask`, `wake` | none |
-| `chief/drafts/*.json` | JSON object per draft, replaced whole (`status` `draft`, `sent` or `unknown`) | `squad chief ask`, `wake`, `send` | none |
+| `chief/conversation.jsonl` | JSON lines appended: one chief turn (`kind` `ask` or `wake`) | `squad chief ask`, `wake` | `squad chief history --json` |
+| `chief/drafts/*.json` | JSON object per draft, replaced whole (`status` `draft`, `sent` or `unknown`) | `squad chief ask`, `wake`, `send` | `squad chief history --json` |
 | `chief/goals.md` | plain text, replaced whole | `squad chief goals` | `squad chief goals --json` |
 | `chief/memory.md` | plain text, one `- <date> <text>` line per note | `squad chief ask`, `wake`, `memory` | `squad chief memory --json` |
 | `chief/woke_at`, `chief/turn.count` | one line: an ISO time, a turn number | `squad chief wake`, `ask` | none |
@@ -1057,6 +1130,14 @@ local check: a local agent that pipes a request into `remote-serve` stays an age
 no such variable or ancestor, so it is the owner's. The client sets `agent` from its own caller check. This is best
 effort: a process on the client that can use the device key can send `false`.
 
+**The PATH.** `sshd` starts the forced command with a short PATH, often without the `claude` program, and then
+`squad status --json` cannot list the lead sessions and returns `pid`, `status`, `alive`, `login` and `since` of every
+lead as null. When `spec.path` in the server's machine.yaml is set, `remote-serve` puts it in front of the PATH it was
+started with before it runs the call, so the call and everything it starts find the programs there. Set it on the
+server to a PATH that holds `claude` and `git`, for example `/opt/homebrew/bin:/usr/bin:/bin`
+([config.md](../config.md#run-squad-on-a-server)). It applies only to a call that arrives through `remote-serve`, and
+not when `SQUAD_ROOT` is set in the server's environment (the machine file is not read then).
+
 **The allow-list.** One table in the code (`ALLOWED` in `crates/squad-adapters/src/remote.rs`); a command is allowed
 when its words start the `argv`, and everything not listed is refused. A path argument is a flag whose value is a file on
 the caller's machine: remotely its value must be `-` (the text on stdin) where the table says so, and anything else is
@@ -1072,6 +1153,7 @@ refused, so the server never reads a file the client named.
 | `config` | none |
 | `commands` | none |
 | `inbox` | none |
+| `history` | none |
 | `queue` | none |
 | `answer` | none |
 | `ask` | none |
@@ -1100,6 +1182,7 @@ refused, so the server never reads a file the client named.
 | `chief goals` | none |
 | `chief memory` | none |
 | `chief status` | none |
+| `chief history` | none |
 
 Refused remotely, by default deny and by name: `update`, `setup`, `doctor`, `apply`, `plan`, `validate`, `diff`, `gc`,
 `work`, `watch`, `tick`, `run`, `lease`, `record`, `ship`, `end`, `evidence`, `verdict`, `intake`, `propose`, `chief` alone,

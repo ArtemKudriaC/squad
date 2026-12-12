@@ -288,7 +288,8 @@ An experiment, small on purpose; it may be removed. All of it is plain files in 
 - **Switches**: machine.yaml `spec.chief` (docs/config.md), no environment variable. `enabled: false` makes every
   chief command above (ask, send, wake, goals, memory) exit 1 with `the chief is off in machine.yaml`. `memory: false`
   drops `remember` lines and keeps `memory.md` out of the prompt and unwritten. `squad chief status [--json]` prints the
-  four effective values.
+  four effective values. `squad chief history [--since <n>] [--json]` prints the stored turns and every draft (read only, an
+  agent may run it, it works when the chief is off and runs no agent); tokens that look like secrets in any text value are replaced. Forwarded in remote mode, it lets an agent on a paired device read the server's chief conversation.
 - **Schedule, off by default**: with `wakeMinutes: <n>` (0 or from 15), a `squad watch` pass starts
   `squad chief wake` as a detached process if `woke_at` is older than that. The due check and the `woke_at` write happen
   under one lock, so two passes cannot both start a wake, and the pass never waits for it. The stamp is written before
@@ -474,6 +475,8 @@ with no lead-needed card writes no wake and prints `batch <id> finished; nothing
 
 `squad inbox <p>` prints the unread files as before and marks them read, never consumed.
 `squad inbox <p> --consume <file>` appends one file name to `inbox/.consumed` and prints `consumed <file>`.
+`squad inbox <p> --json` lists every message file as `{file, ts, read, text}` without marking anything read, for an app
+that cannot read `inbox/` (remote mode); secret-looking tokens in `text` are replaced as intake does.
 
 ## Queue
 
@@ -1049,6 +1052,11 @@ their now line, model and effort, inbox), `asks` from `needs-you`, and per proje
 cards' front matter (a field longer than 300 characters is left out and named in the card's `long`), and its queue
 in start order with a 1-based `position`. Thread heads are in each project's `status.threads` only. It lists the
 launch agents once for all projects.
+
+`squad history <p> <thread> [--since <n>] [--json]` prints one thread's events (a card key names the card's own thread),
+read only, with the cursor `last`; with `squad chief history` and `squad inbox <p> --json` it gives an app on another
+machine the texts it would otherwise read from files. They live in `crates/squad-adapters/src/history.rs`; the secret
+scrub is `secrets::scrub`, shared with intake.
 
 Agent Cockpit reads squad state today through `status --json`, `status <p> --json`, `sources <p> --json`,
 `queue --json`, `decide`,

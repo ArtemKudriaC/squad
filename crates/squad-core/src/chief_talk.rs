@@ -202,6 +202,21 @@ impl<S: Store, C: Clock> Engine<S, C> {
         all[all.len().saturating_sub(n)..].to_vec()
     }
 
+    pub fn chief_drafts(&self) -> Vec<Value> {
+        let mut found: Vec<(u64, Value)> = self
+            .store
+            .list(DRAFTS)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|n| {
+                let d = parse(&self.text_of(&format!("{DRAFTS}/{n}"))).ok()?;
+                Some((number(n, 'd')?, d)).filter(|(_, d)| matches!(d, Value::Obj(_)))
+            })
+            .collect();
+        found.sort_by_key(|(n, _)| *n);
+        found.into_iter().map(|(_, d)| d).collect()
+    }
+
     /// The chief keeps its files in `chief/`: a project of that name would share them.
     pub fn chief_check(&self) -> io::Result<()> {
         if self.exists("chief/SQUAD.md") {

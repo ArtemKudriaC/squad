@@ -607,7 +607,7 @@ spec:
     path: ~/src/acme    # ~/ is $HOME; a relative path is read from this file's directory
   secrets:
     SLACK_TOKEN: keychain:squad-slack
-  path: /opt/homebrew/bin:/usr/bin:/bin   # the PATH every unit gets; default: the PATH of the shell
+  path: /opt/homebrew/bin:/usr/bin:/bin   # the PATH every unit gets, and put in front of the PATH of a call that arrives over ssh (squad remote-serve); default: the PATH of the shell
   chief:
     everyMinutes: 15                # 1 to 1440, minutes between chief passes; default 15
     notify: [bin/tell-owner]        # gets the owner list on stdin; default none: the list goes to stdout
@@ -852,6 +852,10 @@ On the server, once:
 3. Run `squad setup` (then `squad apply`), so the watch and the chief run there by themselves. `squad setup` also writes
    `spec.projects` to machine.yaml: a call that arrives over ssh starts in the home folder and finds the state through
    the project path listed there.
+4. Set `spec.path` in the server's machine.yaml to a PATH that holds `claude` and `git`, for example
+   `path: /opt/homebrew/bin:/usr/bin:/bin`. `sshd` starts the forced command with a short PATH; without `claude` on it
+   `squad status --json` cannot list the lead sessions and returns each lead's `pid`, `status`, `alive`, `login` and
+   `since` as null. A call that arrives through `squad remote-serve` puts `spec.path` in front of its PATH before it runs.
 
 On the laptop:
 

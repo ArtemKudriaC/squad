@@ -1,4 +1,4 @@
-use crate::secrets::secret_kinds;
+use crate::secrets::scrub;
 use crate::{FileStore, SystemClock, STATE_DIR};
 use squad_core::api::{
     Api, ApiError, IntakeRequest, IntakeResponse, Reply, TrackerRequest, TrackerResponse,
@@ -61,28 +61,6 @@ fn repo_name(r: &str) -> bool {
         && !r.is_empty()
         && r.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
-fn scrub(text: &str) -> String {
-    let removed = "[secret removed]";
-    let line = |l: &str| {
-        if secret_kinds(l).is_empty() {
-            return l.to_string();
-        }
-        let words: Vec<&str> = l
-            .split(' ')
-            .map(|w| match secret_kinds(w).is_empty() {
-                true => w,
-                false => removed,
-            })
-            .collect();
-        let words = words.join(" ");
-        match secret_kinds(&words).is_empty() {
-            true => words,
-            false => removed.to_string(),
-        }
-    };
-    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
 }
 
 fn cut(s: &str, max: usize) -> &str {

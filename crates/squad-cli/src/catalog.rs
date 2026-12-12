@@ -139,6 +139,21 @@ pub const CLI: &[(&str, &str, &str)] = &[
         "Run the chief's heartbeat once",
     ),
     (
+        "inbox",
+        "<project> [--json]",
+        "The messages sent to a project's lead; --json lists them without marking them read",
+    ),
+    (
+        "history",
+        "<project> <thread> [--since <n>] [--json]",
+        "The events of one thread or card",
+    ),
+    (
+        "chief history",
+        "[--since <n>] [--json]",
+        "The chief's conversation and its drafts",
+    ),
+    (
         "chief status",
         "[--json]",
         "The chief's switches from machine.yaml",

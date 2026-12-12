@@ -25,6 +25,7 @@ pub mod forge;
 pub mod forward;
 pub mod gaps;
 pub mod harness;
+pub mod history;
 pub mod intake;
 pub mod jail;
 mod jail_mac;
