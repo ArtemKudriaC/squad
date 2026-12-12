@@ -445,6 +445,22 @@ Starts the project's lead, or wakes the one that stopped. `--repos` is a comma l
 - Files: `<project>/lead.id` (the session id, plain text), plus the three above on first use. `status` shows
   `lead.alive`.
 
+### `squad start <project> --fresh [--why <text>] [--session <id>]`
+
+Replaces a lead whose context degraded (squad-guard calls it when the reply marker goes missing or the conversation
+grows too big). It stops the background lead (`claude stop`, workers keep running) and starts a new session without
+its conversation, told to read `SQUAD.md`, the skill and `memory.md`, then `inbox` and `status`.
+
+- Output (text): `<p>: the lead <old> stopped; a fresh lead <new> reads memory.md and goes on (claude attach <new>)`.
+  With `--session`, when the lead id is not the start of that id: `<p>: the lead is no longer <id>; the fresh restart
+  already happened`, and nothing changes.
+- When the 2 rows before in `lead-history.jsonl` are fresh restarts that ended at this lead, each degrading within 6
+  hours of its start (a fresh lead that ran longer helped), or the lead is the owner's own session (`lead-session`), nothing stops: one owner ask of kind `lead-health` (none while one is open for
+  that session) and `<p>: asked the owner: <question>`.
+- When the new session does not start after the old one stopped: exit 1 with the `claude --bg failed` line and one
+  owner ask of kind `lead-health` to run `squad start <p>`.
+- Files: `<project>/lead.id`, and a `lead-history.jsonl` row `{"ts", "from", "to", "kind": "fresh", "why"}`.
+
 ### `squad stop <project>`
 
 Stops the lead and every running worker of the project. Output (text), one line per thing stopped, for example

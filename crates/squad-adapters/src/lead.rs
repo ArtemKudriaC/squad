@@ -7,6 +7,7 @@ use crate::{
 use squad_core::api::*;
 use squad_core::cmds::{Exit, Ops};
 use squad_core::config::Machine;
+use squad_core::feed::{Ask, AskState};
 use squad_core::fence;
 use squad_core::json::{dumps, parse, py_str, Value};
 use squad_core::queue::{whole, Host};
@@ -23,6 +24,11 @@ const CHANNEL_MD: &str = "# squad: {p}\n\nchannel: free\n\n{instruction}\n";
 const START: &str = "You are squad-{p}. SQUAD.md, the skill it names and memory.md in .claude/squad/{p}/ come with every turn; read them now, then wait for the owner's tasks with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
 const PARTNER: &str = "You are the partner of the channel #{p}. SQUAD.md in .claude/squad/{p}/ holds the channel's instruction and comes with every turn. Run `bin/squad inbox {p}`, answer each message in its thread with `bin/squad post {p} <thread> \"<reply>\"`, then wait with a Monitor on `bin/squad wait {p}`.";
 const REVIVE: &str = "You are squad-{p}, back after a restart; this session holds your earlier conversation. Re-read LEAD.md and memory.md in .claude/squad/{p}/, run `bin/squad inbox {p}` and `bin/squad status {p}`, run each interrupted worker again once with `bin/squad run {p} <key>`, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
+const FRESH: &str = "You are squad-{p}, started fresh because the last lead's context degraded; you do not have its conversation. SQUAD.md, the skill it names and memory.md in .claude/squad/{p}/ come with every turn; read them now, run `bin/squad inbox {p}` and `bin/squad status {p}`, run each interrupted worker again once with `bin/squad run {p} <key>`, then wait with a Monitor on `bin/squad wait {p}`. After each step run `bin/squad now {p} \"<what you do now, one line>\"`.";
+/// Fresh restarts in a row, each flagged degraded again, after which `start --fresh` asks the owner instead.
+const FRESH_TRIES: usize = 2;
+/// A fresh lead that degraded within this many seconds of its start did not help; one that ran longer did.
+const FRESH_WINDOW: f64 = 6.0 * 3600.0;
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const RUNNERS: [&str; 2] = ["task", "run-task"];
 const PICK: [&str; 3] = ["model", "effort", "runner"];
@@ -399,6 +405,112 @@ impl Lead {
         if pid.is_some_and(|pid| runs(pid, "wait", p) && term(pid)) {
             let _ = fs::remove_file(pidf);
         }
+    }
+
+    /// The degraded lead's way back: stop it and start a new session that reads memory.md, unless the lead is the
+    /// owner's own session or FRESH_TRIES fresh restarts in a row ended at it; then one owner ask instead. With
+    /// `session` (the degraded transcript's id, which starts with the lead id) it acts only while that is the lead.
+    fn fresh(&self, p: &str, why: &str, session: &str) -> Result<String, ApiError> {
+        let (sid, kind) = self.engine.lead_ref(p);
+        if !session.is_empty() && (sid.is_empty() || !session.starts_with(sid.as_str())) {
+            return Ok(format!(
+                "{p}: the lead is no longer {session}; the fresh restart already happened"
+            ));
+        }
+        if sid.is_empty() {
+            return self.bg(p, &fill(START, p), &[]);
+        }
+        let history = self.read(p, "lead-history.jsonl");
+        let rows: Vec<Value> = history.lines().filter_map(|l| parse(l).ok()).collect();
+        let (mut at, mut tries, mut degraded_at) = (sid.as_str(), 0, self.engine.clock.now());
+        for r in rows.iter().rev() {
+            let field = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("");
+            let started = squad_core::journal::iso_epoch(field("ts"));
+            if field("kind") != "fresh"
+                || field("to") != at
+                || started <= 0.0
+                || degraded_at - started > FRESH_WINDOW
+            {
+                break;
+            }
+            tries += 1;
+            degraded_at = started;
+            at = r.get("from").and_then(Value::as_str).unwrap_or("");
+        }
+        let why_part = if why.is_empty() {
+            String::new()
+        } else {
+            format!(": {why}")
+        };
+        if kind == "interactive" || tries >= FRESH_TRIES {
+            let question = if kind == "interactive" {
+                format!("lead context degraded in your own session {sid}{why_part}; start a fresh session there, it reads .claude/squad/{p}/memory.md")
+            } else {
+                format!("lead context degraded and {tries} fresh restarts in a row did not help{why_part}; check .claude/squad/{p}/memory.md, then `squad stop {p}` and `squad start {p}`")
+            };
+            self.ask_lead_health(p, &sid, &question)?;
+            return Ok(format!("{p}: asked the owner: {question}"));
+        }
+        let stopped = self.stop_lead(p);
+        if stopped.iter().any(|l| l.starts_with("could not stop")) {
+            return refused(format!(
+                "squad: {p}: {}; no fresh lead starts, so two never run",
+                stopped.join("; ")
+            ));
+        }
+        let new = match self.bg(p, &fill(FRESH, p), &[]) {
+            Ok(new) => new,
+            Err(e) => {
+                let question = format!("lead context degraded{why_part}; the lead {sid} stopped but the fresh lead did not start; run `squad start {p}`");
+                self.ask_lead_health(p, &sid, &question)?;
+                return Err(e);
+            }
+        };
+        let mut row = obj(vec![
+            ("ts", Value::str(&iso(self.engine.clock.now()))),
+            ("from", Value::str(&sid)),
+            ("to", Value::str(&new)),
+            ("kind", Value::str("fresh")),
+        ]);
+        if !why.is_empty() {
+            row.set("why", Value::str(why));
+        }
+        let mut history = history;
+        if !history.is_empty() && !history.ends_with('\n') {
+            history.push('\n');
+        }
+        history.push_str(&format!("{}\n", dumps(&row, None)));
+        fs::write(self.dir(p).join("lead-history.jsonl"), history).map_err(io)?;
+        Ok(format!(
+            "{p}: the lead {sid} stopped; a fresh lead {new} reads memory.md and goes on (claude attach {new})"
+        ))
+    }
+
+    fn ask_lead_health(&self, p: &str, sid: &str, question: &str) -> Result<(), ApiError> {
+        let feed =
+            fs::read_to_string(self.state().join(squad_core::feed::FEED)).unwrap_or_default();
+        let open = feed.lines().filter_map(|l| parse(l).ok()).any(|v| {
+            let field = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            field("kind") == "lead-health"
+                && field("session") == sid
+                && v.get("question").is_some()
+                && self.engine.ask_state(&field("id")).ok() == Some(AskState::Open)
+        });
+        if open {
+            return Ok(());
+        }
+        self.engine
+            .ask(&Ask {
+                project: p.into(),
+                session: sid.into(),
+                question: question.into(),
+                default: "the lead keeps running".into(),
+                kind: "lead-health".into(),
+                actor: "squad".into(),
+                ..Ask::default()
+            })
+            .map(drop)
+            .map_err(io)
     }
 
     fn stop_all(&self, p: &str) -> Result<Vec<String>, ApiError> {
@@ -1268,6 +1380,9 @@ impl Api for Lead {
             return usage("start");
         }
         self.ensure_project(p, &req.repos)?;
+        if req.fresh {
+            return text(self.fresh(p, req.why.trim(), req.session.trim())?);
+        }
         let (sid, kind) = self.engine.lead_ref(p);
         if sid.is_empty() {
             let free = lead_repos(&self.read(p, "SQUAD.md")).is_empty();
