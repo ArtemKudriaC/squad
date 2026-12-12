@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Built-in pipeline ship picks `gh` or `glab` by the repo's origin (the rule `squad ship` uses), not the first one on PATH, so a GitLab repo gets a merge request on a machine with both; when that CLI is missing the card ends `verified` naming it to install.
+
 ### Added
 
 - `squad chief memory --forget-id <id>` drops a note by a stable id (16 hex digits, derived from the note's text), and `squad chief memory --json` adds `notes: [{id, text}]` beside the unchanged `memory` list, so an app no longer removes the wrong note when a chief turn shifts the line numbers.
