@@ -1,5 +1,6 @@
 use crate::agent::{self, ClaudeCode, LIMIT_EXIT};
 use crate::evidence::{self, RepoChecks, TIMED_OUT};
+use crate::forge::{cli_at, origin_of};
 use crate::ship::{merge_check, risk_by_code, Run};
 use crate::{card_prompt, jail, wall_now, FileStore, Held, SystemClock, STATE_DIR};
 use squad_core::card::Card;
@@ -599,8 +600,22 @@ impl Worker<'_> {
     ) -> Result<End, String> {
         let sha = git(wt, &["rev-parse", "HEAD"])?.trim().to_string();
         let stop = |why: String| Ok(("verified", vec![("reason", Value::Str(why))]));
-        let Some(forge) = ["gh", "glab"].into_iter().find(|n| on_path(n)) else {
-            return stop(NO_FORGE.to_string());
+        let path = env::var_os("PATH").unwrap_or_default();
+        // The origin names the forge (as `squad ship` reads it); only an origin that says nothing falls back to PATH.
+        let named = origin_of(wt, &path).and_then(|o| cli_at(wt, &path, &o));
+        let forge = match named {
+            Ok(f) if on_path(f.program()) => f.program(),
+            Ok(f) => {
+                let prog = f.program();
+                return stop(format!(
+                    "ship stopped: origin is a {} repo but {prog} is not on PATH; install {prog}, then run the card again",
+                    if prog == "gh" { "GitHub" } else { "GitLab" }
+                ));
+            }
+            Err(_) => match ["gh", "glab"].into_iter().find(|n| on_path(n)) {
+                Some(f) => f,
+                None => return stop(NO_FORGE.to_string()),
+            },
         };
         if let Err(e) = git(wt, &["push", "-q", "-u", "origin", branch]) {
             return stop(format!("ship stopped: git push failed: {e}"));
@@ -671,7 +686,7 @@ impl Worker<'_> {
                         risk: Some(level),
                     },
                     &url,
-                    &env::var_os("PATH").unwrap_or_default(),
+                    &path,
                 ),
             };
             shipped.set(

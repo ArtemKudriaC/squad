@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- Built-in pipeline ship picks `gh` or `glab` by the repo's origin (the rule `squad ship` uses), not the first one on PATH, so a GitLab repo gets a merge request on a machine with both; when that CLI is missing the card ends `verified` naming it to install.
+
 ### Added
 
 - Built-in pipeline merge by rules (`spec.ship.merge: rules` in squad.yaml, default `off` keeps open-and-wait): squad works out the run's risk by code (`high` when a criterion is not met, `low` for a fully met change of at most 200 lines in 10 files, else `medium`), records `risk` and `risk_why` in the worker record and `SHIPPED.json` and in the pull request body, then applies the repo file's `merge:` rules (owners, hold, max_risk, CI) and merges when they all pass.
