@@ -510,3 +510,118 @@ fn an_ask_without_a_thread_has_no_thread_field_and_an_unknown_thread_writes_noth
         1
     );
 }
+
+#[test]
+fn a_lead_schedule_needs_a_known_thread_and_the_owner_does_not() {
+    let root = world("sched");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    let r = squad(
+        &root,
+        &["schedule", "app", "add", "in", "1m", "hello"],
+        &LEAD,
+    );
+    assert_eq!(r.code, "1");
+    assert!(
+        r.err.starts_with("ERROR [squad-lead-thread]: "),
+        "{}",
+        r.err
+    );
+    assert!(r.err.contains("--thread <thread>"), "{}", r.err);
+    assert!(!root.join(".claude/squad/app/schedules.json").exists());
+    let r = squad(
+        &root,
+        &[
+            "schedule", "app", "add", "in", "1m", "hello", "--thread", "nope",
+        ],
+        &LEAD,
+    );
+    assert_eq!(r.code, "1");
+    assert_eq!(r.err, "squad: no thread nope in #app\n");
+    assert!(!root.join(".claude/squad/app/schedules.json").exists());
+    let r = squad(
+        &root,
+        &[
+            "schedule", "app", "add", "in", "1m", "hello", "--thread", "t1",
+        ],
+        &LEAD,
+    );
+    assert_eq!(r.code, "0", "{}", r.err);
+    let v = json(&r);
+    assert_eq!(
+        (s(&v, "thread"), s(&v, "text")),
+        ("t1".into(), "hello".into())
+    );
+    let r = squad(&root, &["schedule", "app", "add", "in", "1m", "owner"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert!(json(&r).get("thread") == Some(&Value::Null));
+}
+
+#[test]
+fn an_ask_and_an_answer_reopen_a_resolved_thread() {
+    let root = world("askreopen");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    let r = squad(&root, &["resolve", "app", "t1"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    let r = squad(&root, &["ask", "app", "again?", "--thread", "t1"], &LEAD);
+    assert_eq!(r.code, "0", "{}", r.err);
+    let types = |root: &Path| -> Vec<String> {
+        state(root, "app/threads/t1.events.jsonl")
+            .lines()
+            .map(|l| s(&parse(l).unwrap(), "type"))
+            .collect()
+    };
+    assert_eq!(types(&root), ["message", "resolve", "reopen", "message"]);
+    let r = squad(&root, &["resolve", "app", "t1"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    let r = squad(&root, &["answer", "q1", "yes"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert_eq!(
+        types(&root),
+        ["message", "resolve", "reopen", "message", "resolve", "reopen", "message"]
+    );
+}
+
+#[test]
+fn an_answer_does_not_recreate_a_thread_whose_file_is_gone() {
+    let root = world("answergone");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    let r = squad(&root, &["ask", "app", "which?", "--thread", "t1"], &LEAD);
+    assert_eq!(r.code, "0", "{}", r.err);
+    fs::remove_file(root.join(".claude/squad/app/threads/t1.events.jsonl")).unwrap();
+    let r = squad(&root, &["answer", "q1", "this"], &[]);
+    assert_eq!(r.code, "0", "{}", r.err);
+    assert!(!root
+        .join(".claude/squad/app/threads/t1.events.jsonl")
+        .exists());
+    assert!(state(&root, "needs-you.jsonl").contains("\"status\": \"answered\""));
+    assert_eq!(
+        fs::read_dir(root.join(".claude/squad/app/inbox"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_failed_thread_event_leaves_no_ask_line_and_no_answered_line() {
+    let root = world("order");
+    put(&root, "app/threads/t1.events.jsonl", &ev(1, "t1"));
+    put(&root, "app/threads/t2.events.jsonl", &ev(1, "t2"));
+    let r = squad(&root, &["ask", "app", "one?", "--thread", "t2"], &LEAD);
+    assert_eq!(r.code, "0", "{}", r.err);
+    let before = state(&root, "needs-you.jsonl");
+    let lock = |f: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        let f = root.join(".claude/squad/app/threads").join(f);
+        fs::set_permissions(f, fs::Permissions::from_mode(0o444)).unwrap();
+    };
+    lock("t1.events.jsonl");
+    let r = squad(&root, &["ask", "app", "two?", "--thread", "t1"], &LEAD);
+    assert_eq!(r.code, "1");
+    assert!(r.err.starts_with("squad: ask: "), "{}", r.err);
+    assert_eq!(state(&root, "needs-you.jsonl"), before);
+    lock("t2.events.jsonl");
+    let r = squad(&root, &["answer", "q1", "yes"], &[]);
+    assert_eq!(r.code, "1");
+    assert_eq!(state(&root, "needs-you.jsonl"), before);
+}

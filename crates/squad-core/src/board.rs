@@ -150,6 +150,13 @@ fn with_project(p: &str, ev: Value) -> Value {
     Value::Obj(out)
 }
 
+pub(crate) fn lead_thread(ops: &dyn Ops, fix: &str) -> Exit {
+    Exit(format!(
+        "ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.\nFIX: {fix}\nREF: {}",
+        ops.head_ref()
+    ))
+}
+
 fn strs(v: Option<&Value>) -> Vec<String> {
     match v {
         Some(Value::Arr(a)) => a
@@ -585,13 +592,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
         }
         let role = who.split('-').next().unwrap_or("");
         if t == "-" && matches!(role, "lead" | "coordinator") {
-            return Err(Exit(
-                "ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.\n\
-                 FIX: squad post <p> <thread> \"<text>\" in the thread the task named; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>.\n\
-                 REF: "
-                    .to_string()
-                    + &ops.head_ref(),
-            ));
+            return Err(lead_thread(ops, "squad post <p> <thread> \"<text>\" in the thread the task named; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>."));
         }
         if matches!(role, "lead" | "coordinator")
             && said.chars().count() > 140
@@ -639,9 +640,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
             )));
         }
         let files = self.attachments(p, &t, &attach, ops)?;
-        if resolved(&self.events(p, &t)) {
-            self.event(p, &t, "reopen", &who, Value::Null, Vec::new())?;
-        }
+        self.reopen_if_resolved(p, &t, &who)?;
         let data = vec![
             ("mentions", list(&named)),
             ("attachments", Value::Arr(files)),

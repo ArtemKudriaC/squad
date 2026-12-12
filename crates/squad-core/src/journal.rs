@@ -209,6 +209,13 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 .is_ok_and(|names| names.iter().any(|n| *n == format!("{t}.events.jsonl")))
     }
 
+    pub fn reopen_if_resolved(&self, p: &str, t: &str, who: &str) -> io::Result<()> {
+        if resolved(&self.events(p, t)) {
+            self.event(p, t, "reopen", who, Value::Null, Vec::new())?;
+        }
+        Ok(())
+    }
+
     pub fn journal(&self, p: &str, t: &str) -> String {
         let t = self.thread(p, t);
         let card = format!("{p}/cards/{t}");

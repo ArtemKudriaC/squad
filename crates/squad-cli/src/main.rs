@@ -960,14 +960,6 @@ fn state_engine() -> Result<(Engine<FileStore, SystemClock>, PathBuf), ExitCode>
     Ok((engine, root))
 }
 
-fn caller(root: &Path) -> String {
-    let ops = SystemOps {
-        root: root.to_path_buf(),
-        state: root.join(STATE_DIR),
-    };
-    ops.actor()
-}
-
 fn ask(a: &[String]) -> ExitCode {
     let mut q = Ask::default();
     let mut words = Vec::new();
@@ -1003,7 +995,7 @@ fn ask(a: &[String]) -> ExitCode {
         Ok(e) => e,
         Err(code) => return code,
     };
-    q.actor = caller(&root);
+    q.actor = chief_ask::actor(&root, &root.join(STATE_DIR));
     match engine.ask(&q) {
         Ok(line) => println!("{}", dumps(&line, None)),
         Err(e) => return fail(Exit(format!("squad: ask: {e}"))),

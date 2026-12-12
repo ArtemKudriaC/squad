@@ -14,6 +14,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- `squad schedule <p> add ... --thread <t>` stores the thread the message is posted in; a lead or coordinator must give a known thread (the same `squad-lead-thread` refusal as `post -`), so a schedule cannot open a new thread.
 - A lead or coordinator can no longer open a thread with `squad post <p> -`: it exits 1 with `ERROR [squad-lead-thread]` before anything is written, because only the owner or the chief opens a topic. The owner, workers and other callers keep `-`.
 
 ### Added

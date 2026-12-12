@@ -76,13 +76,11 @@ impl<S: Store, C: Clock> Engine<S, C> {
         line.set("link", Value::str(&a.link));
         if !a.thread.is_empty() {
             line.set("thread", Value::str(&a.thread));
-        }
-        self.append_feed(&line)?;
-        if !a.thread.is_empty() {
             let mut offer = obj();
             offer.set("id", Value::str(text(&line, "id")));
             offer.set("options", line.get("options").cloned().unwrap_or_else(obj));
             offer.set("default", Value::str(&a.default));
+            self.reopen_if_resolved(&a.project, &a.thread, &a.actor)?;
             self.event(
                 &a.project,
                 &a.thread,
@@ -95,6 +93,7 @@ impl<S: Store, C: Clock> Engine<S, C> {
                 ],
             )?;
         }
+        self.append_feed(&line)?;
         Ok(line)
     }
 
@@ -147,6 +146,18 @@ impl<S: Store, C: Clock> Engine<S, C> {
             .collect();
         let inbox = format!("{p}/inbox/{}-answer-{safe}.md", self.clock.stamp(now));
         self.store.write(&inbox, words.as_bytes())?;
+        let thread = text(item, "thread");
+        if !thread.is_empty() && self.known_thread(p, thread) {
+            self.reopen_if_resolved(p, thread, "owner")?;
+            self.event(
+                p,
+                thread,
+                "message",
+                "owner",
+                Value::str(words),
+                vec![("answers", Value::str(id))],
+            )?;
+        }
         let mut line = obj();
         for (k, s) in [
             ("id", id),
@@ -160,17 +171,6 @@ impl<S: Store, C: Clock> Engine<S, C> {
             line.set(k, Value::str(s));
         }
         self.append_feed(&line)?;
-        let thread = text(item, "thread");
-        if !thread.is_empty() {
-            self.event(
-                p,
-                thread,
-                "message",
-                "owner",
-                Value::str(words),
-                vec![("answers", Value::str(id))],
-            )?;
-        }
         line.set("inbox", Value::Str(inbox));
         Ok(line)
     }

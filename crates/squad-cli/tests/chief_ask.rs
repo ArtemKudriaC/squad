@@ -1040,6 +1040,20 @@ fn a_bad_attachment_exits_1_and_the_agent_never_runs() {
             && se.ends_with("); attach it without the value\n"),
         "{se}"
     );
+    fs::write(
+        root.join("ctl.txt"),
+        concat!("token sk-\u{1}", "abcdefghijklmnopqrstuvwxyz0123\n"),
+    )
+    .unwrap();
+    let (code, so, se) = owner(&root, &["chief", "ask", "q", "--attach", &p("ctl.txt")]);
+    assert_eq!(
+        (code.as_str(), so.as_str(), se.as_str()),
+        (
+            "1",
+            "",
+            "squad: chief: ctl.txt holds control characters; attach plain text\n"
+        )
+    );
     let all = [p("ok.txt"), p("ok.txt"), p("ok.txt"), p("ok.txt")];
     let mut argv = vec!["chief", "ask", "q"];
     for f in &all {
