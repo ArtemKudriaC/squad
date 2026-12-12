@@ -2999,6 +2999,10 @@ impl<S: Store, C: Clock> Engine<S, C> {
         if !crate::result::finished(w) || !slug(key, 81) {
             return Ok(());
         }
+        let card = format!("{p}/cards/{key}");
+        if !self.exists(&format!("{card}.md")) && !self.exists(&format!("{card}.events.jsonl")) {
+            return Ok(());
+        }
         let events = self.events(p, key);
         if crate::result::label_of(w, &events).is_some() {
             return Ok(());
