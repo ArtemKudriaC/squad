@@ -584,6 +584,15 @@ impl<S: Store, C: Clock> Engine<S, C> {
             return Err(Exit(POST_USAGE.into()));
         }
         let role = who.split('-').next().unwrap_or("");
+        if t == "-" && matches!(role, "lead" | "coordinator") {
+            return Err(Exit(
+                "ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.\n\
+                 FIX: squad post <p> <thread> \"<text>\" in the thread the task named; for a choice, squad ask <p> <question> --thread <thread> --option <a> --option <b>.\n\
+                 REF: "
+                    .to_string()
+                    + &ops.head_ref(),
+            ));
+        }
         if matches!(role, "lead" | "coordinator")
             && said.chars().count() > 140
             && !opens_with_state(&said)

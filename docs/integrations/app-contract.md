@@ -593,6 +593,10 @@ string per member told (`<name>: <inbox file>`, or `<name>: not woken: <why>`); 
   your decision; a reply that reworks it is not supported by this binary`); a free
   channel's own thread session (`a free channel's thread session is not supported by this binary`, when no member is
   named and the channel has no responder).
+- A lead or coordinator may not open a thread: `-` from one exits 1 before anything is written, with
+  `ERROR [squad-lead-thread]: a lead answers in the thread it was addressed in; only the owner or the chief opens a topic.`,
+  a `FIX:` line (post in the thread the task named, or `squad ask <p> <question> --thread <thread> --option ...`) and
+  a `REF:` line. The owner, workers and other callers keep `-`.
 - Files: appends to the thread's journal; attachments go to `<project>/threads/<thread>/<name>`; `woke` files go to the
   lead's `inbox/`. A post to a resolved thread appends a `reopen` event first.
 

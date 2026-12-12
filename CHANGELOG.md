@@ -12,6 +12,10 @@ All notable changes to this project are listed here. The format follows
 - Built-in pipeline acceptance tests wait for the watcher to exit before counting agent calls, remove their temp directory when they pass, and CI clears temp directories older than 90 minutes on the self-hosted runner.
 - Built-in pipeline ship picks `gh` or `glab` by the repo's origin (the rule `squad ship` uses), not the first one on PATH, so a GitLab repo gets a merge request on a machine with both; when that CLI is missing the card ends `verified` naming it to install.
 
+### Changed
+
+- A lead or coordinator can no longer open a thread with `squad post <p> -`: it exits 1 with `ERROR [squad-lead-thread]` before anything is written, because only the owner or the chief opens a topic. The owner, workers and other callers keep `-`.
+
 ### Added
 
 - Built-in pipeline strict gates (`spec.test.diffGates: true` in squad.yaml, default off): after the checks squad reads `git diff` against the base commit and refuses new suppressions (`eslint-disable`, `@ts-ignore`, `noqa`, `type: ignore`, `nolint` and the like), disabled or focused tests, changes to linter, type-checker and test-runner config files (allowed by listing the file in the card's `touches:`), and removed or commented-out assertions (allowed by `removes: true` on the card); each finding names the file and line and goes back to the worker in the existing fix rounds as a `gate:diff` criterion.
