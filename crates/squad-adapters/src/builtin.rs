@@ -352,7 +352,7 @@ impl Worker<'_> {
         git(wt, &["add", "-A"])?;
         let judge = || {
             let mut judged = self.judge(src, wt, run, test_command, &test, checks.as_ref())?;
-            self.strict(src, wt, card, cfg, &mut judged)?;
+            self.strict(src, wt, run, card, cfg, &mut judged)?;
             Ok::<Judged, String>(judged)
         };
         let mut judged = judge()?;
@@ -464,11 +464,12 @@ impl Worker<'_> {
         &self,
         src: &Path,
         wt: &Path,
+        run: &Path,
         card: &Card,
         cfg: &squad_core::config::Config,
         judged: &mut Judged,
     ) -> Result<(), String> {
-        if !cfg.test_diff_gates {
+        if !cfg.test_diff_gates && !cfg.test_red_green {
             return Ok(());
         }
         let base = evidence::base_of(src, wt)?;
@@ -513,7 +514,56 @@ impl Worker<'_> {
                 }
             }
         }
+        let unmet = judged
+            .criteria
+            .iter()
+            .any(|c| c.get("status").and_then(Value::as_str) == Some("UNMET"));
+        if !cfg.test_red_green || unmet {
+            return Ok(());
+        }
+        let files = strict::test_files(&diffs);
+        let refactor = ["category", "kind"]
+            .iter()
+            .any(|k| card.get(k) == Some("refactor"));
+        let template = match (card_repo(card, cfg), files.is_empty() || refactor) {
+            (Some(repo), false) => self.test_files_command(&repo)?,
+            _ => None,
+        };
+        let on_base = |cmd: &str| strict::run_on_base(wt, &base, run, &files, cmd);
+        match strict::red_green(refactor, &files, template.as_deref(), on_base) {
+            strict::RedGreen::Off => {}
+            strict::RedGreen::Unverified(why) => {
+                judged
+                    .criteria
+                    .push(criterion("gate:redgreen", "not-verified", &why));
+                judged.unverified = Some(match judged.unverified.take() {
+                    Some(u) => format!("{u}; {why}"),
+                    None => why,
+                });
+            }
+            strict::RedGreen::Red(why) => judged.criteria.push(criterion(
+                "gate:redgreen",
+                "MET",
+                &format!("the new tests fail on the base commit: {why}"),
+            )),
+            strict::RedGreen::Passes(cmd) => {
+                let message = strict::passes_on_base(&files, &cmd);
+                judged
+                    .criteria
+                    .push(criterion("gate:redgreen", "UNMET", &message));
+                more_red(judged, message);
+            }
+        }
         Ok(())
+    }
+
+    fn test_files_command(&self, repo: &str) -> Result<Option<String>, String> {
+        let file = evidence::repo_file(self.root, self.p, repo);
+        let Ok(text) = fs::read_to_string(&file) else {
+            return Ok(None);
+        };
+        squad_core::config::test_files_command(crate::yaml::node, &text)
+            .map_err(|e| e.in_file(file.display().to_string()).to_string())
     }
 
     fn checkout(&self, card: &Card, cfg: &squad_core::config::Config) -> Result<PathBuf, String> {

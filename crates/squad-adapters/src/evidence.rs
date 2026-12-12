@@ -566,7 +566,7 @@ pub(crate) fn step(cmd: &str, dir: &Path, log: &Path, limit_s: u64) -> Result<Ra
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let o = Command::new("git")
         .args(args)
         .current_dir(dir)

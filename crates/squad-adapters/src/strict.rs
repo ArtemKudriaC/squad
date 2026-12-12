@@ -1,5 +1,9 @@
+use crate::evidence::Ran;
 use squad_core::cmds::record_path;
 use squad_core::verdict::test_path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
@@ -145,6 +149,21 @@ pub fn is_test_file(path: &str) -> bool {
                 || ["Test", "Tests", "IT"].iter().any(|s| stem.ends_with(s))))
 }
 
+const CODE: &[&str] = &[
+    "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "py", "go", "rs", "java", "kt", "swift",
+    "rb",
+];
+
+pub fn test_files(diffs: &[FileDiff]) -> Vec<String> {
+    diffs
+        .iter()
+        .filter(|d| {
+            d.change != Change::Deleted && is_test_file(&d.path) && CODE.contains(&ext(&d.path))
+        })
+        .map(|d| d.path.clone())
+        .collect()
+}
+
 fn is_comment(line: &str) -> bool {
     let t = line.trim_start();
     t.starts_with("//")
@@ -241,6 +260,127 @@ pub fn gate_message(found: &[String]) -> String {
     format!(
         "squad's strict gates refused your change. Undo each item, then stop. Do not commit or push; squad runs the checks again.\n\n{}",
         list.join("\n")
+    )
+}
+
+pub fn passes_on_base(files: &[String], command: &str) -> String {
+    format!(
+        "The new tests pass on the base commit without your change: they do not reproduce the problem or check the new logic. Test files: {}. Command run on the base commit: `{command}`. Change the tests so they fail without your change and pass with it, then stop. Do not commit or push; squad runs the checks again.",
+        files.join(", ")
+    )
+}
+
+#[derive(Debug, PartialEq)]
+pub enum RedGreen {
+    Off,
+    Unverified(String),
+    Red(String),
+    Passes(String),
+}
+
+fn quoted(file: &str) -> String {
+    format!("'{}'", file.replace('\'', "'\\''"))
+}
+
+pub(crate) fn red_green(
+    refactor: bool,
+    files: &[String],
+    template: Option<&str>,
+    on_base: impl FnOnce(&str) -> Result<Ran, String>,
+) -> RedGreen {
+    if refactor || files.is_empty() {
+        return RedGreen::Off;
+    }
+    let Some(template) = template else {
+        return RedGreen::Unverified(format!(
+            "red-green: no test_files command in the repo file, so {} new test file(s) were not run on the base commit",
+            files.len()
+        ));
+    };
+    let list: Vec<String> = files.iter().map(|f| quoted(f)).collect();
+    let command = template.replace("{files}", &list.join(" "));
+    match on_base(&command) {
+        Err(why) => RedGreen::Unverified(format!("red-green: the base run failed to start: {why}")),
+        Ok(r) if r.timed_out => {
+            RedGreen::Unverified("red-green: the run on the base commit timed out".into())
+        }
+        Ok(r) if r.exit == 0 => RedGreen::Passes(command),
+        Ok(r) => RedGreen::Red(format!("`{command}` exited {} on the base commit", r.exit)),
+    }
+}
+
+struct Scratch<'a> {
+    wt: &'a Path,
+    dir: PathBuf,
+    links: Vec<PathBuf>,
+}
+
+impl Drop for Scratch<'_> {
+    fn drop(&mut self) {
+        for l in &self.links {
+            let _ = fs::remove_file(l);
+        }
+        let _ = Command::new("git")
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.dir)
+            .current_dir(self.wt)
+            .output();
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = Command::new("git")
+            .args(["worktree", "prune"])
+            .current_dir(self.wt)
+            .output();
+    }
+}
+
+pub(crate) fn run_on_base(
+    wt: &Path,
+    base: &str,
+    run: &Path,
+    files: &[String],
+    command: &str,
+) -> Result<Ran, String> {
+    let mut scratch = Scratch {
+        wt,
+        dir: run.join("redgreen"),
+        links: Vec::new(),
+    };
+    let _ = fs::remove_dir_all(&scratch.dir);
+    let shown = scratch.dir.to_string_lossy().into_owned();
+    crate::evidence::git(wt, &["worktree", "add", "-q", "--detach", &shown, base])?;
+    for f in files {
+        let to = scratch.dir.join(f);
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        fs::copy(wt.join(f), &to).map_err(|e| format!("test file {f}: {e}"))?;
+    }
+    let ignored = crate::evidence::git(
+        wt,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )?;
+    for entry in ignored.split('\0').filter(|e| !e.is_empty()) {
+        let name = entry.trim_end_matches('/');
+        let to = scratch.dir.join(name);
+        if !name.contains('/')
+            && !to.exists()
+            && std::os::unix::fs::symlink(wt.join(name), &to).is_ok()
+        {
+            scratch.links.push(to);
+        }
+    }
+    crate::evidence::step(
+        command,
+        &scratch.dir,
+        &run.join("redgreen.log"),
+        squad_core::config::STEP_TIMEOUT_S,
     )
 }
 
@@ -454,5 +594,94 @@ mod tests {
         assert!(run(&[swapped], &[], false).is_empty());
         let source = diff("src/a.ts", Change::Modified, &[], &["assert(x)"]);
         assert!(run(&[source], &[], false).is_empty());
+    }
+
+    #[test]
+    fn test_files_are_told_by_path_and_name_and_deleted_ones_are_left_out() {
+        let ds = [
+            diff("web/a.test.ts", Change::Added, &["x"], &[]),
+            diff("tests/test_a.py", Change::Modified, &["x"], &[]),
+            diff("pkg/a_test.go", Change::Added, &["x"], &[]),
+            diff("crates/x/tests/it.rs", Change::Added, &["x"], &[]),
+            diff("src/test/java/ATest.java", Change::Added, &["x"], &[]),
+            diff("src/main/java/BTests.java", Change::Added, &["x"], &[]),
+            diff("tests/fixtures/data.json", Change::Added, &["x"], &[]),
+            diff("src/a.ts", Change::Modified, &["x"], &[]),
+            diff("tests/old.test.ts", Change::Deleted, &[], &["x"]),
+        ];
+        assert_eq!(
+            test_files(&ds),
+            vec![
+                "web/a.test.ts",
+                "tests/test_a.py",
+                "pkg/a_test.go",
+                "crates/x/tests/it.rs",
+                "src/test/java/ATest.java",
+                "src/main/java/BTests.java"
+            ]
+        );
+    }
+
+    fn ran(exit: i32, timed_out: bool) -> Result<Ran, String> {
+        Ok(Ran {
+            exit,
+            timed_out,
+            secs: 0.0,
+        })
+    }
+
+    fn files() -> Vec<String> {
+        vec!["a b.test.ts".into(), "it's.test.ts".into()]
+    }
+
+    #[test]
+    fn red_on_the_base_is_valid_and_any_non_zero_exit_counts_including_a_compile_error() {
+        for exit in [1, 2, 101, 127] {
+            let got = red_green(false, &files(), Some("run {files}"), |_| ran(exit, false));
+            assert_eq!(
+                got,
+                RedGreen::Red(format!(
+                    "`run 'a b.test.ts' 'it'\\''s.test.ts'` exited {exit} on the base commit"
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn tests_that_pass_on_the_base_fail_the_gate_with_the_worker_message() {
+        let got = red_green(false, &files(), Some("jest {files}"), |_| ran(0, false));
+        let RedGreen::Passes(cmd) = got else {
+            panic!("{got:?}")
+        };
+        let msg = passes_on_base(&files(), &cmd);
+        assert!(msg.starts_with("The new tests pass on the base commit without your change: they do not reproduce the problem or check the new logic."), "{msg}");
+        assert!(msg.contains("a b.test.ts, it's.test.ts"), "{msg}");
+    }
+
+    #[test]
+    fn a_refactor_card_no_test_files_and_no_command_do_not_run_or_pass_silently() {
+        let boom = |_: &str| -> Result<Ran, String> { panic!("must not run") };
+        assert_eq!(
+            red_green(true, &files(), Some("t {files}"), boom),
+            RedGreen::Off
+        );
+        assert_eq!(
+            red_green(false, &[], Some("t {files}"), boom),
+            RedGreen::Off
+        );
+        let got = red_green(false, &files(), None, boom);
+        assert!(
+            matches!(&got, RedGreen::Unverified(w) if w.contains("no test_files command")),
+            "{got:?}"
+        );
+        let got = red_green(false, &files(), Some("t {files}"), |_| ran(124, true));
+        assert!(matches!(got, RedGreen::Unverified(_)), "{got:?}");
+        let got = red_green(
+            false,
+            &files(),
+            Some("t {files}"),
+            |_| Err("no bash".into()),
+        );
+        assert!(matches!(got, RedGreen::Unverified(_)), "{got:?}");
     }
 }
