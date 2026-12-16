@@ -6,6 +6,10 @@ All notable changes to this project are listed here. The format follows
 
 ## Unreleased
 
+### Security
+
+- CI runs every job on GitHub-hosted runners. A pull request from a fork used to run its code on the project's own self-hosted server, which is unsafe on a public repo.
+
 ### Fixed
 
 - `squad start <project> --fresh [--why <text>] [--session <id>]` replaces a lead whose context degraded with a new session that reads `memory.md`; after 2 fresh restarts in a row that did not help, or for a lead in the owner's own session, it asks the owner once (kind `lead-health`) instead.
